@@ -51,7 +51,8 @@ class AccountRepository(
                 name = data.optString("uname", "Bilibili 用户"),
                 avatar = data.optString("face"),
             )
-            sessions.save(temporary.copy(id = mid))
+            val verifiedSession = sessions.get(temporaryId)
+            sessions.save(verifiedSession.copy(id = mid))
             sessions.remove(temporaryId)
             sessions.setActiveAccount(mid)
             return profile
