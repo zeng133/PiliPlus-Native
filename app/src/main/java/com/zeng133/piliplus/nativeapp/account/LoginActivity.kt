@@ -101,6 +101,10 @@ class LoginActivity : Activity() {
             setOnClickListener { refreshQr() }
         }, lp(-1, dp(48)))
         root.addView(Button(this).apply {
+            text = "账号密码 / 短信验证码登录"
+            setOnClickListener { startActivityForResult(android.content.Intent(this@LoginActivity, PasswordSmsLoginActivity::class.java), 2101) }
+        }, lp(-1, dp(48)))
+        root.addView(Button(this).apply {
             text = "使用 Cookie 登录"
             setOnClickListener { showCookieDialog() }
         }, lp(-1, dp(48)))
