@@ -1,0 +1,106 @@
+package com.zeng133.piliplus.nativeapp.network
+
+import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
+import okhttp3.Cookie
+import okhttp3.CookieJar
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import java.io.Closeable
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+/** One cookie jar and HTTP client per account slot. */
+class BiliHttpClient(private val sessions: AccountSessionStore) : Closeable {
+    private data class ClientSlot(val client: OkHttpClient)
+    private val slots = ConcurrentHashMap<String, ClientSlot>()
+
+    @Throws(IOException::class)
+    fun get(
+        pathOrUrl: String,
+        accountId: String? = null,
+        query: Map<String, String> = emptyMap(),
+        headers: Map<String, String> = emptyMap(),
+    ): Response {
+        val session = sessions.get(accountId)
+        val base = if (pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://")) {
+            pathOrUrl.toHttpUrl()
+        } else {
+            ("https://api.bilibili.com/" + pathOrUrl.trimStart('/')).toHttpUrl()
+        }
+        val url = base.newBuilder().apply {
+            query.forEach { (key, value) -> addQueryParameter(key, value) }
+        }.build()
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json, text/plain, */*")
+            .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+            .header("Referer", "https://www.bilibili.com/")
+            .apply {
+                if (!session.accessKey.isNullOrBlank()) header("x-bili-accesskey", session.accessKey)
+                headers.forEach { (key, value) -> header(key, value) }
+            }
+            .get()
+            .build()
+        return slot(session.id).client.newCall(request).execute()
+    }
+
+    private fun slot(accountId: String): ClientSlot = slots.getOrPut(accountId) {
+        val session = sessions.get(accountId)
+        val jar = object : CookieJar {
+            private val lock = Any()
+            private val values = LinkedHashMap<String, Cookie>()
+
+            init {
+                session.cookies.forEach { (name, value) ->
+                    Cookie.Builder().name(name).value(value).domain("bilibili.com").path("/")
+                        .build().also { values[name] = it }
+                }
+            }
+
+            override fun loadForRequest(url: HttpUrl): List<Cookie> = synchronized(lock) {
+                values.values.filter { it.matches(url) }
+            }
+
+            override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+                if (cookies.isEmpty()) return
+                val snapshot = synchronized(lock) {
+                    cookies.forEach { cookie ->
+                        if (cookie.expiresAt <= System.currentTimeMillis()) values.remove(cookie.name)
+                        else values[cookie.name] = cookie
+                    }
+                    values.mapValues { it.value.value }
+                }
+                sessions.saveCookieValues(accountId, snapshot)
+            }
+        }
+        ClientSlot(
+            OkHttpClient.Builder()
+                .cookieJar(jar)
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .writeTimeout(20, TimeUnit.SECONDS)
+                .callTimeout(30, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .build()
+        )
+    }
+
+    override fun close() {
+        slots.values.forEach { slot ->
+            slot.client.dispatcher.cancelAll()
+            slot.client.connectionPool.evictAll()
+            slot.client.dispatcher.executorService.shutdown()
+        }
+        slots.clear()
+    }
+
+    companion object {
+        private const val USER_AGENT =
+            "Mozilla/5.0 (Linux; Android 8.0.0) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"
+    }
+}
