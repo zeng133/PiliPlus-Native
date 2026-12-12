@@ -18,6 +18,7 @@ import android.widget.TextView
 import android.widget.Toast
 import com.zeng133.piliplus.nativeapp.account.AccountRepository
 import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
+import com.zeng133.piliplus.nativeapp.account.LoginActivity
 import com.zeng133.piliplus.nativeapp.data.RecommendationRepository
 import com.zeng133.piliplus.nativeapp.model.VideoItem
 import com.zeng133.piliplus.nativeapp.nativeui.RecommendationFeedView
@@ -217,8 +218,8 @@ class MainActivity : Activity() {
         })
 
         content.addView(Button(this).apply {
-            text = "导入 Cookie 登录"
-            setOnClickListener { showCookieImportDialog() }
+            text = "登录 / 添加账号"
+            setOnClickListener { startActivity(Intent(this@MainActivity, LoginActivity::class.java)) }
         }, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(48)
         ))
