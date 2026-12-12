@@ -1,12 +1,9 @@
 package com.zeng133.piliplus.nativeapp.nativeui
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.util.LruCache
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -19,12 +16,6 @@ import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.zeng133.piliplus.nativeapp.model.VideoItem
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.ThreadPoolExecutor
-import java.util.concurrent.TimeUnit
 
 /** Fully native recommendation grid. No Flutter view or PlatformView is involved. */
 class RecommendationFeedView(
@@ -66,9 +57,6 @@ class RecommendationFeedView(
         addView(status, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
         recycler.addOnScrollListener(object : RecyclerView.OnScrollListener() {
-            override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
-                adapter.setScrolling(newState != RecyclerView.SCROLL_STATE_IDLE, rv)
-            }
 
             override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
                 if (dy <= 0 || requestingMore || adapter.itemCount == 0) return
@@ -117,16 +105,7 @@ class RecommendationFeedView(
         private val onClick: (VideoItem) -> Unit,
     ) : RecyclerView.Adapter<FeedHolder>() {
         private val items = ArrayList<VideoItem>()
-        private val cache = object : LruCache<String, Bitmap>(6 * 1024) {
-            override fun sizeOf(key: String, value: Bitmap) = (value.byteCount / 1024).coerceAtLeast(1)
-        }
-        private val inFlight = ConcurrentHashMap.newKeySet<String>()
-        private val pool = ThreadPoolExecutor(
-            2, 2, 0L, TimeUnit.MILLISECONDS,
-            ArrayBlockingQueue(20),
-            ThreadPoolExecutor.AbortPolicy(),
-        )
-        @Volatile private var scrolling = false
+        private val imageLoader = NativeImageLoader.get(context)
 
         fun submit(next: List<VideoItem>, append: Boolean) {
             if (append) {
@@ -137,20 +116,6 @@ class RecommendationFeedView(
                 items.clear()
                 items.addAll(next)
                 notifyDataSetChanged()
-            }
-        }
-
-        fun setScrolling(value: Boolean, recycler: RecyclerView) {
-            if (scrolling == value) return
-            scrolling = value
-            if (value) {
-                pool.queue.clear()
-                inFlight.clear()
-            } else {
-                val manager = recycler.layoutManager as? GridLayoutManager ?: return
-                val first = manager.findFirstVisibleItemPosition()
-                val last = manager.findLastVisibleItemPosition()
-                if (first >= 0 && last >= first) notifyItemRangeChanged(first, last - first + 1, "cover")
             }
         }
 
@@ -201,55 +166,11 @@ class RecommendationFeedView(
             holder.title.text = item.title
             holder.meta.text = listOf(item.ownerName, compact(item.viewCount), duration(item.durationSeconds))
                 .filter(String::isNotBlank).joinToString(" · ")
-            holder.cover.tag = item.cover
-            holder.cover.setImageBitmap(null)
-            val cached = cache.get(item.cover)
-            if (cached != null) {
-                holder.cover.setImageBitmap(cached)
-            } else if (item.cover.isNotBlank() && !scrolling && inFlight.add(item.cover)) {
-                val targetWidth = holder.cover.width.takeIf { it > 0 } ?: dp(180)
-                try {
-                    pool.execute {
-                        val bitmap = download(item.cover, targetWidth)
-                        inFlight.remove(item.cover)
-                        if (bitmap != null) {
-                            cache.put(item.cover, bitmap)
-                            holder.cover.post {
-                                if (holder.cover.tag == item.cover) holder.cover.setImageBitmap(bitmap)
-                            }
-                        }
-                    }
-                } catch (_: Exception) {
-                    inFlight.remove(item.cover)
-                }
-            }
+            // Keep the previous drawable visible until the replacement arrives.
+            // This matches PiliPlus's gaplessPlayback behavior and avoids white flashes.
+            val targetWidth = holder.cover.width.takeIf { it > 0 } ?: dp(180)
+            imageLoader.load(item.cover, holder.cover, targetWidth)
             holder.itemView.setOnClickListener { onClick(item) }
-        }
-
-        private fun download(url: String, targetWidth: Int): Bitmap? {
-            var connection: HttpURLConnection? = null
-            return try {
-                connection = (URL(url).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 8000
-                    readTimeout = 10000
-                    instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 8.0.0) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
-                    setRequestProperty("Referer", "https://www.bilibili.com/")
-                }
-                val bytes = connection.inputStream.use { it.readBytes() }
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
-                var sample = 1
-                while (bounds.outWidth / (sample * 2) >= targetWidth * 2) sample *= 2
-                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
-                    inSampleSize = sample
-                    inPreferredConfig = Bitmap.Config.RGB_565
-                })
-            } catch (_: Exception) {
-                null
-            } finally {
-                connection?.disconnect()
-            }
         }
 
         private fun compact(value: Long): String = when {
