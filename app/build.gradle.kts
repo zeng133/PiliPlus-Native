@@ -14,6 +14,9 @@ android {
         versionCode = 1
         versionName = "0.1.0"
         vectorDrawables.useSupportLibrary = true
+        ndk {
+            abiFilters.add("armeabi-v7a")
+        }
     }
 
     buildTypes {
@@ -34,9 +37,6 @@ android {
         jvmTarget = "17"
     }
 
-    ndk {
-        abiFilters += listOf("armeabi-v7a")
-    }
 }
 
 dependencies {
