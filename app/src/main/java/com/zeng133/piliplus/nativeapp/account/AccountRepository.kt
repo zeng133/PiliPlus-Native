@@ -111,7 +111,7 @@ class AccountRepository(
                 if (separator <= 0) null else {
                     val name = token.substring(0, separator).trim()
                     val value = token.substring(separator + 1).trim()
-                    val validName = name.matches(Regex("[!#$%&'*+.^_\\u0060|~0-9A-Za-z_-]+"))
+                    val validName = name.matches(Regex("""[!#$%&'*+.^_`|~0-9A-Za-z_-]+"""))
                     if (!validName || value.isEmpty() || value.any { it == '\r' || it == '\n' }) null
                     else name to value
                 }
