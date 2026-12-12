@@ -758,7 +758,13 @@ class LoginActivity : Activity() {
 
     private class LoginPagerAdapter(private val pageFactories: List<() -> View>) : RecyclerView.Adapter<LoginPageHolder>() {
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): LoginPageHolder {
-            return LoginPageHolder(FrameLayout(parent.context))
+            val page = FrameLayout(parent.context).apply {
+                layoutParams = RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
+            }
+            return LoginPageHolder(page)
         }
         override fun onBindViewHolder(holder: LoginPageHolder, position: Int) {
             val container = holder.itemView as FrameLayout
