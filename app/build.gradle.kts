@@ -34,6 +34,13 @@ android {
         jvmTarget = "17"
     }
 
-    // Build both 32-bit ARM (MT6580 target) and common development architectures.
-    // The first device validation target is armeabi-v7a.
+    ndk {
+        abiFilters += listOf("armeabi-v7a")
+    }
+}
+
+dependencies {
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
+    implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
 }
