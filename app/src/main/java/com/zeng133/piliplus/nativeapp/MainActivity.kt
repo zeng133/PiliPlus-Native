@@ -1,6 +1,7 @@
 package com.zeng133.piliplus.nativeapp
 
 import android.app.Activity
+import android.content.Intent
 import android.app.AlertDialog
 import android.os.Bundle
 import android.os.Handler
@@ -134,7 +135,12 @@ class MainActivity : Activity() {
             onRefresh = { loadRecommendations(refresh = true) },
             onLoadMore = { loadRecommendations(refresh = false) },
             onVideoClick = { video ->
-                Toast.makeText(this, "${video.bvid} · 视频详情正在迁移", Toast.LENGTH_SHORT).show()
+                startActivity(Intent(this, VideoDetailActivity::class.java).apply {
+                    putExtra("bvid", video.bvid)
+                    putExtra("aid", video.aid)
+                    putExtra("cid", video.cid)
+                    putExtra("cover", video.cover)
+                })
             }
         ).also { feedView = it }
     }
