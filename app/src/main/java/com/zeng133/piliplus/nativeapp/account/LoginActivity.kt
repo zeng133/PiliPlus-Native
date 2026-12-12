@@ -745,9 +745,9 @@ class LoginActivity : Activity() {
         setResult(RESULT_OK); finish()
     }
     private fun statusView() = TextView(this).apply { gravity = Gravity.CENTER; textSize = 13f; setTextColor(0xff1685d5.toInt()) }
-    private fun disclaimer(value: String, params: LinearLayout.LayoutParams) = TextView(this).apply {
+    private fun disclaimer(value: String) = TextView(this).apply {
         text = value; textSize = 12f; gravity = Gravity.CENTER
-        setTextColor(0xff888888.toInt()); layoutParams = params
+        setTextColor(0xff888888.toInt())
     }
     private fun toast(message: String) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     private fun lp(w: Int, h: Int) = LinearLayout.LayoutParams(w, h)
