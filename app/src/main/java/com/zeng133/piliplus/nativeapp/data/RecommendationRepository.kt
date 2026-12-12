@@ -62,13 +62,27 @@ class RecommendationRepository(private val http: BiliHttpClient) {
     private fun fetchMixinKey(accountId: String?): String {
         val response = http.get("/x/web-interface/nav", accountId)
         val body = response.use { it.body?.string().orEmpty() }
-        if (!response.isSuccessful) throw IOException("WBI key request failed")
+        if (!response.isSuccessful) {
+            throw IOException("WBI key HTTP ${response.code}")
+        }
         val root = JSONObject(body)
-        if (root.optInt("code", -1) != 0) throw IOException("Unable to get WBI key")
+        val apiCode = root.optInt("code", -1)
+        val apiMessage = root.optString("message", "unknown API error")
+
+        // Bilibili returns code=-101 for anonymous visitors, but the WBI
+        // image keys are still present in data.wbi_img and remain usable.
+        if (apiCode != 0 && apiCode != -101) {
+            throw IOException("WBI key API error ($apiCode): $apiMessage")
+        }
         val images = root.optJSONObject("data")?.optJSONObject("wbi_img")
-            ?: throw IOException("WBI image data missing")
-        val img = fileName(images.optString("img_url"))
-        val sub = fileName(images.optString("sub_url"))
+            ?: throw IOException("WBI image data missing (API $apiCode: $apiMessage)")
+        val imgUrl = images.optString("img_url")
+        val subUrl = images.optString("sub_url")
+        val img = fileName(imgUrl)
+        val sub = fileName(subUrl)
+        if (img.length != 32 || sub.length != 32) {
+            throw IOException("Invalid WBI image keys (API $apiCode): img=${img.length}, sub=${sub.length}")
+        }
         return WbiSigner.mixinKey(img + sub)
     }
 
