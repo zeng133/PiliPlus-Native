@@ -264,6 +264,10 @@ class PasswordSmsLoginActivity : Activity() {
             setOnClickListener { showSmsDialog() }
         }, lp(-1, dp(50)))
         setContentView(root)
+        when (intent.getIntExtra("login_mode", -1)) {
+            0 -> showPasswordDialog()
+            1 -> showSmsDialog()
+        }
     }
 
     private fun showPasswordDialog() {
