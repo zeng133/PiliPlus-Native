@@ -17,5 +17,6 @@
         </activity>
             <activity android:name=".VideoDetailActivity" android:exported="false" />
             <activity android:name=".account.LoginActivity" android:exported="false" />
+            <activity android:name=".account.PasswordSmsLoginActivity" android:exported="false" />
     </application>
 </manifest>
