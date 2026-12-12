@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">PiliPlus Native</string>
+    <string name="tab_home">首页</string>
+    <string name="tab_dynamic">动态</string>
+    <string name="tab_favorites">收藏</string>
+    <string name="tab_profile">我的</string>
+</resources>
