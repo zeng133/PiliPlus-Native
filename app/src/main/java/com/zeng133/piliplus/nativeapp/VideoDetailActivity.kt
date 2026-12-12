@@ -10,12 +10,19 @@ import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import android.widget.Toast
 import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
 import com.zeng133.piliplus.nativeapp.data.VideoRepository
 import com.zeng133.piliplus.nativeapp.model.PlayStream
 import com.zeng133.piliplus.nativeapp.model.VideoDetail
 import com.zeng133.piliplus.nativeapp.network.BiliHttpClient
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.ui.PlayerView
 import java.util.concurrent.Executors
 
 /** Native video detail screen. Player rendering is a separate migration step. */
@@ -26,6 +33,8 @@ class VideoDetailActivity : Activity() {
     private lateinit var http: BiliHttpClient
     private lateinit var content: LinearLayout
     private lateinit var status: TextView
+    private lateinit var playerView: PlayerView
+    private var player: ExoPlayer? = null
     private var detail: VideoDetail? = null
     private var selectedCid = 0L
     private var selectedQuality = 80
@@ -49,6 +58,12 @@ class VideoDetailActivity : Activity() {
             setOnClickListener { finish() }
         }
         root.addView(toolbar)
+        playerView = PlayerView(this).apply {
+            useController = true
+            setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
+            setBackgroundColor(0xff000000.toInt())
+        }
+        root.addView(playerView, LinearLayout.LayoutParams(-1, dp(220)))
         val scroll = ScrollView(this)
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -64,6 +79,14 @@ class VideoDetailActivity : Activity() {
         }
         root.addView(status)
         setContentView(root)
+        player = ExoPlayer.Builder(this).build().also { exo ->
+            playerView.player = exo
+            exo.addListener(object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    status.text = "播放失败：" + error.errorCodeName + "（" + (error.message ?: "") + "）"
+                }
+            })
+        }
 
         val bvid = intent.getStringExtra("bvid").orEmpty()
         selectedCid = intent.getLongExtra("cid", 0L)
@@ -110,7 +133,7 @@ class VideoDetailActivity : Activity() {
                 content.addView(button, LinearLayout.LayoutParams(-1, dp(44)))
             }
         }
-        addText("播放信息", 17f, true)
+        addText("播放清晰度", 17f, true)
         addText("正在获取可用清晰度…", 13f)
     }
 
@@ -165,7 +188,29 @@ class VideoDetailActivity : Activity() {
         addText("音频轨道：${value.audioStreams.size} 条", 12f)
         addText("视频轨道：${value.videoStreams.size} 条", 12f)
         addText("播放时长：${formatDuration(value.durationSeconds)}", 12f)
-        addText("说明：播放地址和清晰度解析已迁移，原生播放器正在下一阶段接入。", 12f)
+        preparePlayback(value)
+    }
+
+    private fun preparePlayback(value: PlayStream) {
+        val exo = player ?: return
+        val video = value.videoStreams.maxByOrNull { it.bandwidth } ?: run {
+            status.text = "没有可用的视频轨道"
+            return
+        }
+        val audio = value.audioStreams.maxByOrNull { it.bandwidth }
+        val dataSourceFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent("Mozilla/5.0 (Linux; Android 8.0.0) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
+            .setConnectTimeoutMs(15000)
+            .setReadTimeoutMs(20000)
+            .setAllowCrossProtocolRedirects(true)
+            .setDefaultRequestProperties(mapOf("Referer" to "https://www.bilibili.com/", "Origin" to "https://www.bilibili.com", "Accept" to "*/*"))
+        val factory = ProgressiveMediaSource.Factory(dataSourceFactory)
+        val videoSource = factory.createMediaSource(MediaItem.fromUri(video.url))
+        val source = if (audio != null) MergingMediaSource(videoSource, factory.createMediaSource(MediaItem.fromUri(audio.url))) else videoSource
+        exo.setMediaSource(source)
+        exo.prepare()
+        exo.playWhenReady = true
+        status.text = "正在缓冲：" + qualityName(value.quality)
     }
 
     private fun addText(value: String, size: Float, bold: Boolean = false) {
@@ -212,6 +257,9 @@ class VideoDetailActivity : Activity() {
 
     override fun onDestroy() {
         io.shutdownNow()
+        playerView.player = null
+        player?.release()
+        player = null
         http.close()
         super.onDestroy()
     }
