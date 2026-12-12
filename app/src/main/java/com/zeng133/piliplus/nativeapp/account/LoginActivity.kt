@@ -325,7 +325,10 @@ class LoginActivity : Activity() {
             orientation = ViewPager2.ORIENTATION_HORIZONTAL
             offscreenPageLimit = 3
             adapter = LoginPagerAdapter(listOf(
-                buildPasswordPage(), buildSmsPage(), buildQrPage(), buildCookiePage()
+                { buildPasswordPage() },
+                { buildSmsPage() },
+                { buildQrPage() },
+                { buildCookiePage() }
             ))
             registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
                 override fun onPageSelected(position: Int) {
@@ -753,17 +756,16 @@ class LoginActivity : Activity() {
     private fun lp(w: Int, h: Int) = LinearLayout.LayoutParams(w, h)
     private fun dp(v: Int) = (v * resources.displayMetrics.density + 0.5f).toInt()
 
-    private class LoginPagerAdapter(private val pages: List<View>) : RecyclerView.Adapter<LoginPageHolder>() {
+    private class LoginPagerAdapter(private val pageFactories: List<() -> View>) : RecyclerView.Adapter<LoginPageHolder>() {
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): LoginPageHolder {
             return LoginPageHolder(FrameLayout(parent.context))
         }
         override fun onBindViewHolder(holder: LoginPageHolder, position: Int) {
-            (holder.itemView as FrameLayout).removeAllViews()
-            val page = pages[position]
-            (page.parent as? ViewGroup)?.removeView(page)
-            (holder.itemView as FrameLayout).addView(page, FrameLayout.LayoutParams(-1, -1))
+            val container = holder.itemView as FrameLayout
+            container.removeAllViews()
+            container.addView(pageFactories[position](), FrameLayout.LayoutParams(-1, -1))
         }
-        override fun getItemCount() = pages.size
+        override fun getItemCount() = pageFactories.size
     }
     private class LoginPageHolder(view: View) : RecyclerView.ViewHolder(view)
 
