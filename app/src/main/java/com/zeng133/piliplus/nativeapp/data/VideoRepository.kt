@@ -1,0 +1,181 @@
+package com.zeng133.piliplus.nativeapp.data
+
+import com.zeng133.piliplus.nativeapp.model.MediaStream
+import com.zeng133.piliplus.nativeapp.model.PlayQuality
+import com.zeng133.piliplus.nativeapp.model.PlayStream
+import com.zeng133.piliplus.nativeapp.model.VideoDetail
+import com.zeng133.piliplus.nativeapp.model.VideoPage
+import com.zeng133.piliplus.nativeapp.network.BiliHttpClient
+import com.zeng133.piliplus.nativeapp.network.WbiSigner
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+
+/** Mirrors PiliPlus VideoHttp.videoIntro and VideoHttp.videoUrl for UGC videos. */
+class VideoRepository(private val http: BiliHttpClient) {
+    private val mixinKeys = ConcurrentHashMap<String, String>()
+
+    fun loadDetail(bvid: String, accountId: String? = null): VideoDetail {
+        val params = sign(mapOf("bvid" to bvid), accountId)
+        val response = http.get("/x/web-interface/wbi/view", accountId, params)
+        val body = response.use { it.body?.string().orEmpty() }
+        if (!response.isSuccessful) throw IOException("Video detail HTTP ${response.code}")
+        val root = JSONObject(body)
+        if (root.optInt("code", -1) != 0) {
+            throw IOException(root.optString("message", "视频详情获取失败"))
+        }
+        val data = root.optJSONObject("data") ?: throw IOException("视频详情数据为空")
+        val owner = data.optJSONObject("owner") ?: JSONObject()
+        val stat = data.optJSONObject("stat") ?: JSONObject()
+        val pagesJson = data.optJSONArray("pages")
+        val pages = ArrayList<VideoPage>()
+        if (pagesJson != null) {
+            for (i in 0 until pagesJson.length()) {
+                val page = pagesJson.optJSONObject(i) ?: continue
+                val dimension = page.optJSONObject("dimension") ?: JSONObject()
+                pages += VideoPage(
+                    page = page.optInt("page", i + 1),
+                    cid = page.optLong("cid"),
+                    title = page.optString("part", "P${i + 1}"),
+                    durationSeconds = page.optInt("duration"),
+                    width = dimension.optInt("width"),
+                    height = dimension.optInt("height"),
+                )
+            }
+        }
+        return VideoDetail(
+            aid = data.optLong("aid"),
+            bvid = data.optString("bvid", bvid),
+            title = data.optString("title"),
+            cover = normalizeUrl(data.optString("pic")),
+            description = data.optString("desc"),
+            durationSeconds = data.optInt("duration"),
+            ownerName = owner.optString("name"),
+            ownerMid = owner.optLong("mid"),
+            viewCount = stat.optLong("view"),
+            danmakuCount = stat.optLong("danmaku"),
+            likeCount = stat.optLong("like"),
+            coinCount = stat.optLong("coin"),
+            favoriteCount = stat.optLong("favorite"),
+            pages = pages,
+        )
+    }
+
+    fun loadPlayStream(
+        bvid: String,
+        aid: Long,
+        cid: Long,
+        quality: Int = 80,
+        accountId: String? = null,
+    ): PlayStream {
+        val params = sign(
+            linkedMapOf(
+                "bvid" to bvid,
+                "cid" to cid.toString(),
+                "qn" to quality.toString(),
+                "fnval" to "4048",
+                "fnver" to "0",
+                "fourk" to "1",
+                "voice_balance" to "0",
+                "gaia_source" to "pre-load",
+                "isGaiaAvoided" to "true",
+                "web_location" to "1315873",
+                "try_look" to "1",
+                "dm_img_list" to "[]",
+                "dm_img_str" to "1111111111111111",
+                "dm_cover_img_str" to "11111111111111111111111111111111",
+                "dm_img_inter" to """{"ds":[],"wh":[0,0,0],"of":[0,0,0]}""",
+            ),
+            accountId,
+        )
+        val response = http.get("/x/player/wbi/playurl", accountId, params)
+        val body = response.use { it.body?.string().orEmpty() }
+        if (!response.isSuccessful) throw IOException("Play URL HTTP ${response.code}")
+        val root = JSONObject(body)
+        if (root.optInt("code", -1) != 0) {
+            throw IOException(root.optString("message", "播放地址获取失败"))
+        }
+        val data = root.optJSONObject("data") ?: throw IOException("播放数据为空")
+        val dash = data.optJSONObject("dash")
+        val videos = parseStreams(dash?.optJSONArray("video"))
+        val audios = parseStreams(dash?.optJSONArray("audio"))
+        val formats = ArrayList<PlayQuality>()
+        val formatJson = data.optJSONArray("support_formats")
+        if (formatJson != null) {
+            for (i in 0 until formatJson.length()) {
+                val item = formatJson.optJSONObject(i) ?: continue
+                val codecs = item.optJSONArray("codecs")
+                formats += PlayQuality(
+                    id = item.optInt("quality"),
+                    description = item.optString("new_description", item.optString("display_desc")),
+                    format = item.optString("format"),
+                    codecs = if (codecs == null) emptyList() else
+                        (0 until codecs.length()).map { codecs.optString(it) },
+                )
+            }
+        }
+        if (videos.isEmpty()) {
+            throw IOException("接口未返回 DASH 视频流；可能需要登录或当前视频不可播放")
+        }
+        return PlayStream(
+            quality = data.optInt("quality", quality),
+            durationSeconds = (dash?.optInt("duration") ?: data.optInt("timelength") / 1000),
+            videoStreams = videos,
+            audioStreams = audios,
+            acceptedQualities = formats,
+        )
+    }
+
+    private fun parseStreams(array: org.json.JSONArray?): List<MediaStream> {
+        if (array == null) return emptyList()
+        val result = ArrayList<MediaStream>(array.length())
+        for (i in 0 until array.length()) {
+            val item = array.optJSONObject(i) ?: continue
+            val backups = item.optJSONArray("backupUrl") ?: item.optJSONArray("backup_url")
+            result += MediaStream(
+                id = item.optInt("id"),
+                url = item.optString("baseUrl", item.optString("base_url")),
+                backupUrls = if (backups == null) emptyList() else
+                    (0 until backups.length()).map { backups.optString(it) },
+                mimeType = item.optString("mimeType", item.optString("mime_type")),
+                codecs = item.optString("codecs"),
+                width = item.optInt("width"),
+                height = item.optInt("height"),
+                bandwidth = item.optLong("bandwidth", item.optLong("bandWidth")),
+            )
+        }
+        return result.filter { it.url.isNotBlank() }
+    }
+
+    private fun sign(params: Map<String, String>, accountId: String?): Map<String, String> {
+        val key = accountId ?: "anonymous"
+        val mixin = mixinKeys[key] ?: fetchMixinKey(accountId).also { mixinKeys[key] = it }
+        return WbiSigner.sign(params, mixin, System.currentTimeMillis() / 1000L)
+    }
+
+    private fun fetchMixinKey(accountId: String?): String {
+        val response = http.get("/x/web-interface/nav", accountId)
+        val body = response.use { it.body?.string().orEmpty() }
+        if (!response.isSuccessful) throw IOException("WBI key HTTP ${response.code}")
+        val root = JSONObject(body)
+        val code = root.optInt("code", -1)
+        if (code != 0 && code != -101) {
+            throw IOException("WBI key API error ($code): ${root.optString("message")}")
+        }
+        val images = root.optJSONObject("data")?.optJSONObject("wbi_img")
+            ?: throw IOException("WBI image data missing")
+        val img = fileName(images.optString("img_url"))
+        val sub = fileName(images.optString("sub_url"))
+        if (img.length != 32 || sub.length != 32) throw IOException("Invalid WBI key")
+        return WbiSigner.mixinKey(img + sub)
+    }
+
+    private fun fileName(url: String) =
+        url.substringBefore('?').substringAfterLast('/').substringBeforeLast('.')
+
+    private fun normalizeUrl(value: String): String = when {
+        value.startsWith("//") -> "https:$value"
+        value.startsWith("http://", true) -> "https://" + value.substring(7)
+        else -> value
+    }
+}
