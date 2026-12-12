@@ -1,20 +1,24 @@
 package com.zeng133.piliplus.nativeapp
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
-import com.zeng133.piliplus.nativeapp.data.VideoRepository
-import com.zeng133.piliplus.nativeapp.model.PlayStream
-import com.zeng133.piliplus.nativeapp.model.VideoDetail
-import com.zeng133.piliplus.nativeapp.network.BiliHttpClient
+import android.widget.Toast
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -23,67 +27,101 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.ui.PlayerView
+import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
+import com.zeng133.piliplus.nativeapp.data.VideoRepository
+import com.zeng133.piliplus.nativeapp.model.PlayStream
+import com.zeng133.piliplus.nativeapp.model.VideoDetail
+import com.zeng133.piliplus.nativeapp.network.BiliHttpClient
+import com.zeng133.piliplus.nativeapp.nativeui.NativeImageLoader
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
-/** Native video detail screen. Player rendering is a separate migration step. */
+/** Native UGC detail page following PiliPlus' player / uploader / title / stats / actions / intro / parts hierarchy. */
 class VideoDetailActivity : Activity() {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
+    private val destroyed = AtomicBoolean(false)
     private lateinit var repository: VideoRepository
     private lateinit var http: BiliHttpClient
+    private lateinit var playerView: PlayerView
     private lateinit var content: LinearLayout
     private lateinit var status: TextView
-    private lateinit var playerView: PlayerView
+    private lateinit var titleView: TextView
+    private lateinit var introView: TextView
+    private lateinit var introToggle: TextView
+    private lateinit var qualityRow: LinearLayout
     private var player: ExoPlayer? = null
     private var detail: VideoDetail? = null
     private var selectedCid = 0L
     private var selectedQuality = 80
     private var stream: PlayStream? = null
     private var loadingStream = false
+    private var introExpanded = false
+    private var requestGeneration = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val sessions = AccountSessionStore(this)
         http = BiliHttpClient(sessions)
         repository = VideoRepository(http)
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(color(android.R.attr.colorBackground, 0xff303030.toInt()))
+            setBackgroundColor(bgColor())
         }
-        val toolbar = TextView(this).apply {
-            text = "‹    视频详情"
-            textSize = 20f
-            setPadding(dp(16), dp(14), dp(16), dp(14))
-            setTextColor(color(android.R.attr.textColorPrimary, -1))
+        val top = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), 0, dp(14), 0)
+            setBackgroundColor(bgColor())
+        }
+        val back = TextView(this).apply {
+            text = "‹"
+            textSize = 34f
+            gravity = Gravity.CENTER
+            setTextColor(textColor())
             setOnClickListener { finish() }
         }
-        root.addView(toolbar)
+        top.addView(back, LinearLayout.LayoutParams(dp(42), dp(48)))
+        top.addView(TextView(this).apply {
+            text = "视频详情"
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(textColor())
+        })
+        root.addView(top)
+
         playerView = PlayerView(this).apply {
             useController = true
             setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-            setBackgroundColor(0xff000000.toInt())
+            setBackgroundColor(Color.BLACK)
         }
         root.addView(playerView, LinearLayout.LayoutParams(-1, dp(220)))
-        val scroll = ScrollView(this)
+
+        val scroll = ScrollView(this).apply { clipToPadding = false }
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(8), dp(16), dp(28))
+            setPadding(dp(16), dp(12), dp(16), dp(28))
         }
         scroll.addView(content)
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         status = TextView(this).apply {
-            textSize = 14f
+            textSize = 12f
             gravity = Gravity.CENTER
-            setPadding(dp(16), dp(8), dp(16), dp(8))
-            setTextColor(color(android.R.attr.textColorSecondary, 0xffaaaaaa.toInt()))
+            setTextColor(secondaryColor())
+            setPadding(dp(12), dp(5), dp(12), dp(5))
         }
         root.addView(status)
         setContentView(root)
+
         player = ExoPlayer.Builder(this).build().also { exo ->
             playerView.player = exo
             exo.addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
-                    status.text = "播放失败：" + error.errorCodeName + "（" + (error.message ?: "") + "）"
+                    if (!destroyed.get()) status.text =
+                        "播放失败：${error.errorCodeName}（${error.message.orEmpty()}）"
                 }
             })
         }
@@ -95,99 +133,228 @@ class VideoDetailActivity : Activity() {
             return
         }
         status.text = "正在加载视频详情…"
+        val accountId = sessions.activeAccountId()
         io.execute {
-            val result = runCatching { repository.loadDetail(bvid, sessions.activeAccountId()) }
+            val result = runCatching { repository.loadDetail(bvid, accountId) }
             main.post {
+                if (!canUpdateUi()) return@post
                 result.onSuccess { video ->
                     detail = video
                     if (selectedCid == 0L) selectedCid = video.pages.firstOrNull()?.cid ?: 0L
                     renderDetail(video)
                     loadStream()
-                }.onFailure {
-                    status.text = "视频详情加载失败：${it.message}"
-                }
+                }.onFailure { status.text = "视频详情加载失败：${it.message}" }
             }
         }
     }
 
     private fun renderDetail(video: VideoDetail) {
         content.removeAllViews()
-        addText(video.title, 20f, true)
-        addText("${video.ownerName}  ·  ${compact(video.viewCount)}播放  ·  ${compact(video.danmakuCount)}弹幕", 13f)
-        addText("BV：${video.bvid}    AV：${video.aid}", 12f)
-        addText("点赞 ${compact(video.likeCount)}    投币 ${compact(video.coinCount)}    收藏 ${compact(video.favoriteCount)}", 13f)
-        addText(video.description.ifBlank { "暂无简介" }, 14f)
+
+        // Uploader row: avatar, name and follow action, matching the original intro panel.
+        val ownerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val avatar = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(0xff555555.toInt())
+            }
+            clipToOutline = true
+        }
+        ownerRow.addView(avatar, LinearLayout.LayoutParams(dp(40), dp(40)))
+        if (video.ownerFace.isNotBlank()) NativeImageLoader.get(this).load(video.ownerFace, avatar, dp(40))
+        val ownerText = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), 0, dp(8), 0)
+        }
+        ownerText.addView(label(video.ownerName.ifBlank { "UP主" }, 14f, true))
+        ownerText.addView(label("UID ${video.ownerMid}", 11f, false, secondaryColor()))
+        ownerRow.addView(ownerText, LinearLayout.LayoutParams(0, dp(48), 1f))
+        val follow = Button(this).apply {
+            text = "+ 关注"
+            isAllCaps = false
+            textSize = 12f
+            minHeight = dp(34)
+            setOnClickListener { toast("关注功能正在迁移") }
+        }
+        ownerRow.addView(follow)
+        content.addView(ownerRow)
+
+        titleView = label(video.title, 17f, true)
+        titleView.maxLines = 2
+        titleView.setOnClickListener {
+            titleView.maxLines = if (titleView.maxLines == 2) Int.MAX_VALUE else 2
+        }
+        content.addView(titleView, margin(top = 10, bottom = 6))
+
+        val stats = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        stats.addView(label("${compact(video.viewCount)}播放", 12f, false, secondaryColor()))
+        stats.addView(label("  ·  ${compact(video.danmakuCount)}弹幕", 12f, false, secondaryColor()))
+        stats.addView(label("  ·  ${formatDate(video.publishTime)}", 12f, false, secondaryColor()))
+        content.addView(stats)
+
+        // Original action strip order: like, dislike, coin, favorite, cache, later, share.
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(13), 0, dp(12))
+        }
+        val actionItems = listOf(
+            "♡" to "点赞\n${compact(video.likeCount)}",
+            "⌄" to "点踩",
+            "B" to "投币\n${compact(video.coinCount)}",
+            "☆" to "收藏\n${compact(video.favoriteCount)}",
+            "↓" to "缓存",
+            "◷" to "再看",
+            "↗" to "分享\n${compact(video.shareCount)}",
+        )
+        actionItems.forEachIndexed { index, item ->
+            val cell = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    when (index) {
+                        6 -> copyText("https://www.bilibili.com/video/${video.bvid}")
+                        else -> toast("${item.second.substringBefore('\n')}功能正在迁移")
+                    }
+                }
+            }
+            cell.addView(label(item.first, 22f, false, textColor()))
+            cell.addView(label(item.second.substringAfter("\n", ""), 10f, false, secondaryColor()).apply {
+                if (!item.second.contains("\n")) text = item.second
+            })
+            actions.addView(cell, LinearLayout.LayoutParams(0, dp(58), 1f))
+        }
+        content.addView(actions)
+        content.addView(divider())
+
+        // Expandable description and identifiers, mirroring the original intro panel.
+        introView = label(video.description.ifBlank { "暂无简介" }, 13f, false)
+        introView.maxLines = 3
+        content.addView(introView)
+        introToggle = label("展开更多 ⌄", 12f, false, secondaryColor()).apply {
+            gravity = Gravity.END
+            setOnClickListener {
+                introExpanded = !introExpanded
+                introView.maxLines = if (introExpanded) Int.MAX_VALUE else 3
+                text = if (introExpanded) "收起 ⌃" else "展开更多 ⌄"
+            }
+        }
+        content.addView(introToggle)
+        val ids = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val bvidText = label(video.bvid, 12f, false, secondaryColor())
+        bvidText.setOnClickListener { copyText(video.bvid) }
+        val aidText = label("  AV${video.aid}", 12f, false, secondaryColor())
+        aidText.setOnClickListener { copyText("av${video.aid}") }
+        ids.addView(bvidText)
+        ids.addView(aidText)
+        content.addView(ids, margin(top = 5, bottom = 8))
+
         if (video.pages.size > 1) {
-            addText("分P选择", 17f, true)
+            content.addView(sectionTitle("选集"))
+            val horizontal = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             video.pages.forEach { page ->
-                val button = Button(this).apply {
-                    text = "P${page.page}  ${page.title}  (${formatDuration(page.durationSeconds)})"
-                    isAllCaps = false
+                val selected = page.cid == selectedCid
+                val item = TextView(this).apply {
+                    text = "P${page.page}\n${page.title}\n${formatDuration(page.durationSeconds)}"
+                    textSize = 12f
+                    gravity = Gravity.CENTER
+                    setTextColor(if (selected) Color.WHITE else textColor())
+                    setPadding(dp(14), dp(9), dp(14), dp(9))
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = dp(8).toFloat()
+                        setColor(if (selected) 0xff00a1d6.toInt() else cardColor())
+                    }
                     setOnClickListener {
+                        if (selectedCid == page.cid) return@setOnClickListener
                         selectedCid = page.cid
                         stream = null
                         renderDetail(video)
                         loadStream()
                     }
                 }
-                content.addView(button, LinearLayout.LayoutParams(-1, dp(44)))
+                row.addView(item, LinearLayout.LayoutParams(dp(150), dp(76)).apply {
+                    rightMargin = dp(8)
+                })
             }
+            horizontal.addView(row)
+            content.addView(horizontal)
         }
-        addText("播放清晰度", 17f, true)
-        addText("正在获取可用清晰度…", 13f)
+
+        sectionTitle("播放设置").also(content::addView)
+        qualityRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        content.addView(qualityRow)
+        stream?.let(::renderStream)
     }
 
     private fun loadStream() {
-        if (loadingStream || selectedCid <= 0) return
-        loadingStream = true
-        status.text = "正在获取播放地址…"
         val video = detail ?: return
+        if (loadingStream || selectedCid <= 0 || destroyed.get()) return
+        loadingStream = true
+        val generation = ++requestGeneration
+        status.text = "正在获取播放地址…"
         val accountId = AccountSessionStore(this).activeAccountId()
         val cid = selectedCid
         val quality = selectedQuality
         io.execute {
-            val result = runCatching {
-                repository.loadPlayStream(video.bvid, video.aid, cid, quality, accountId)
-            }
+            val result = runCatching { repository.loadPlayStream(video.bvid, video.aid, cid, quality, accountId) }
             main.post {
+                if (!canUpdateUi() || generation != requestGeneration) return@post
                 loadingStream = false
                 result.onSuccess {
                     stream = it
                     status.text = "已获取播放流信息"
                     renderStream(it)
-                }.onFailure {
-                    status.text = "播放信息获取失败：${it.message}"
-                }
+                }.onFailure { status.text = "播放信息获取失败：${it.message}" }
             }
         }
     }
 
     private fun renderStream(value: PlayStream) {
-        val heading = TextView(this).apply {
-            text = "当前返回清晰度：${qualityName(value.quality)}"
-            textSize = 14f
-            setTextColor(color(android.R.attr.textColorPrimary, -1))
-            setPadding(0, dp(8), 0, dp(8))
-        }
-        content.addView(heading)
+        if (!::qualityRow.isInitialized) return
+        qualityRow.removeAllViews()
         value.acceptedQualities.forEach { quality ->
-            val button = Button(this).apply {
+            val chip = TextView(this).apply {
                 text = quality.description.ifBlank { qualityName(quality.id) }
-                isAllCaps = false
-                isEnabled = quality.id != selectedQuality
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+                setTextColor(if (quality.id == selectedQuality) Color.WHITE else textColor())
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(18).toFloat()
+                    setColor(if (quality.id == selectedQuality) 0xff00a1d6.toInt() else cardColor())
+                }
                 setOnClickListener {
+                    if (quality.id == selectedQuality) return@setOnClickListener
                     selectedQuality = quality.id
                     stream = null
-                    detail?.let(::renderDetail)
+                    player?.pause()
                     loadStream()
                 }
             }
-            content.addView(button, LinearLayout.LayoutParams(-1, dp(42)))
+            qualityRow.addView(chip, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)
+            ).apply { rightMargin = dp(7) })
         }
-        addText("视频编码：${value.videoStreams.joinToString { it.codecs.ifBlank { "未知" } }}", 12f)
-        addText("音频轨道：${value.audioStreams.size} 条", 12f)
-        addText("视频轨道：${value.videoStreams.size} 条", 12f)
-        addText("播放时长：${formatDuration(value.durationSeconds)}", 12f)
+        if (value.acceptedQualities.isEmpty()) {
+            qualityRow.addView(label(qualityName(value.quality), 12f, false, secondaryColor()))
+        }
         preparePlayback(value)
     }
 
@@ -203,41 +370,51 @@ class VideoDetailActivity : Activity() {
             .setConnectTimeoutMs(15000)
             .setReadTimeoutMs(20000)
             .setAllowCrossProtocolRedirects(true)
-            .setDefaultRequestProperties(mapOf("Referer" to "https://www.bilibili.com/", "Origin" to "https://www.bilibili.com", "Accept" to "*/*"))
+            .setDefaultRequestProperties(mapOf(
+                "Referer" to "https://www.bilibili.com/",
+                "Origin" to "https://www.bilibili.com",
+                "Accept" to "*/*"
+            ))
         val factory = ProgressiveMediaSource.Factory(dataSourceFactory)
         val videoSource = factory.createMediaSource(MediaItem.fromUri(video.url))
-        val source = if (audio != null) MergingMediaSource(videoSource, factory.createMediaSource(MediaItem.fromUri(audio.url))) else videoSource
+        val source = if (audio != null) MergingMediaSource(
+            videoSource,
+            factory.createMediaSource(MediaItem.fromUri(audio.url))
+        ) else videoSource
         exo.setMediaSource(source)
         exo.prepare()
         exo.playWhenReady = true
-        status.text = "正在缓冲：" + qualityName(value.quality)
+        status.text = "正在缓冲：${qualityName(value.quality)}"
     }
 
-    private fun addText(value: String, size: Float, bold: Boolean = false) {
-        val view = TextView(this).apply {
-            text = value
-            textSize = size
-            setTextColor(color(android.R.attr.textColorPrimary, -1))
-            if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
-            setPadding(0, dp(7), 0, dp(7))
+    private fun sectionTitle(value: String) = label(value, 15f, true).apply {
+        setPadding(0, dp(12), 0, dp(8))
+    }
+
+    private fun label(
+        value: String,
+        size: Float,
+        bold: Boolean,
+        color: Int = textColor(),
+    ) = TextView(this).apply {
+        text = value
+        textSize = size
+        setTextColor(color)
+        if (bold) setTypeface(typeface, Typeface.BOLD)
+        setPadding(0, dp(3), 0, dp(3))
+    }
+
+    private fun divider() = View(this).apply {
+        setBackgroundColor(if (isNight()) 0xff414141.toInt() else 0xffe8e8e8.toInt())
+        layoutParams = LinearLayout.LayoutParams(-1, dp(1)).apply {
+            topMargin = dp(5); bottomMargin = dp(9)
         }
-        content.addView(view)
     }
 
-    private fun qualityName(id: Int): String = when (id) {
-        127 -> "8K"
-        126 -> "杜比视界"
-        125 -> "HDR"
-        120 -> "4K"
-        116 -> "1080P 60帧"
-        112 -> "1080P 高码率"
-        80 -> "1080P"
-        74 -> "720P 60帧"
-        64 -> "720P"
-        32 -> "480P"
-        16 -> "360P"
-        else -> "${id}P"
-    }
+    private fun margin(top: Int = 0, bottom: Int = 0) =
+        LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            topMargin = dp(top); bottomMargin = dp(bottom)
+        }
 
     private fun compact(value: Long): String = when {
         value >= 100_000_000 -> "${value / 100_000_000}亿"
@@ -245,17 +422,42 @@ class VideoDetailActivity : Activity() {
         else -> value.toString()
     }
 
-    private fun formatDuration(seconds: Int): String =
-        "%d:%02d".format(seconds / 60, seconds % 60)
+    private fun formatDate(seconds: Long): String =
+        if (seconds <= 0) "" else SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(seconds * 1000))
 
+    private fun formatDuration(seconds: Int): String = "%d:%02d".format(seconds / 60, seconds % 60)
+
+    private fun qualityName(id: Int): String = when (id) {
+        127 -> "8K"; 126 -> "杜比视界"; 125 -> "HDR"; 120 -> "4K"
+        116 -> "1080P 60帧"; 112 -> "1080P 高码率"; 80 -> "1080P"
+        74 -> "720P 60帧"; 64 -> "720P"; 32 -> "480P"; 16 -> "360P"
+        else -> "${id}P"
+    }
+
+    private fun copyText(value: String) {
+        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("PiliPlus", value))
+        toast("已复制")
+    }
+
+    private fun toast(value: String) = Toast.makeText(this, value, Toast.LENGTH_SHORT).show()
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
+    private fun isNight() = (resources.configuration.uiMode and 0x30) == 0x20
+    private fun bgColor() = if (isNight()) 0xff303030.toInt() else Color.WHITE
+    private fun cardColor() = if (isNight()) 0xff424242.toInt() else 0xfff1f2f3.toInt()
+    private fun textColor() = if (isNight()) Color.WHITE else 0xff212121.toInt()
+    private fun secondaryColor() = if (isNight()) 0xffaaaaaa.toInt() else 0xff666666.toInt()
 
-    private fun color(attribute: Int, fallback: Int): Int {
-        val value = android.util.TypedValue()
-        return if (theme.resolveAttribute(attribute, value, true)) value.data else fallback
+    private fun canUpdateUi(): Boolean = !destroyed.get() && !isFinishing && !isDestroyed
+
+    override fun onStop() {
+        player?.pause()
+        super.onStop()
     }
 
     override fun onDestroy() {
+        destroyed.set(true)
+        requestGeneration++
         io.shutdownNow()
         playerView.player = null
         player?.release()
