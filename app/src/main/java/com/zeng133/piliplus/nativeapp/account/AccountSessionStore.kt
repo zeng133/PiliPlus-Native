@@ -31,7 +31,7 @@ class AccountSessionStore(context: Context) {
 
     fun get(id: String? = activeAccountId()): Session {
         if (id.isNullOrBlank()) return anonymous()
-        val raw = prefs.getString(ACCOUNT_PREFIX + id, null) ?: return anonymous()
+        val raw = prefs.getString(ACCOUNT_PREFIX + id, null) ?: return Session(id, emptyMap(), null, null, null, false)
         return runCatching {
             val json = JSONObject(raw)
             val cookieJson = json.optJSONObject("cookies") ?: JSONObject()
