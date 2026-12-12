@@ -10,6 +10,8 @@ import android.view.Gravity
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
+import android.widget.FrameLayout
+import android.widget.ScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -32,6 +34,9 @@ class LoginActivity : Activity() {
     private lateinit var qrImage: ImageView
     private lateinit var status: TextView
     private lateinit var timer: TextView
+    private lateinit var page: FrameLayout
+    private lateinit var tabButtons: List<Button>
+    private var activeTab = 2
     private var authCode: String? = null
     private var leftSeconds = 180
     private var polling = false
@@ -60,61 +65,159 @@ class LoginActivity : Activity() {
     }
 
     private fun render() {
-        val root = LinearLayout(this).apply {
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val toolbar = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), 0, dp(16), 0)
+        }
+        toolbar.addView(Button(this).apply {
+            text = "×"
+            textSize = 24f
+            setOnClickListener { finish() }
+        }, lp(dp(48), dp(52)))
+        toolbar.addView(TextView(this).apply {
+            text = "登录"
+            textSize = 20f
+            gravity = Gravity.CENTER_VERTICAL
+        }, LinearLayout.LayoutParams(0, dp(52), 1f))
+        root.addView(toolbar, lp(-1, dp(56)))
+
+        val tabBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(dp(8), 0, dp(8), 0)
+        }
+        tabButtons = listOf("密码", "短信", "扫码", "Cookie").mapIndexed { index, label ->
+            Button(this).apply {
+                text = label
+                isAllCaps = false
+                textSize = 14f
+                setOnClickListener { selectTab(index) }
+                tabBar.addView(this, LinearLayout.LayoutParams(0, dp(48), 1f))
+            }
+        }
+        root.addView(tabBar, lp(-1, dp(48)))
+        page = FrameLayout(this)
+        root.addView(page, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(root)
+        selectTab(activeTab)
+    }
+
+    private fun selectTab(index: Int) {
+        activeTab = index
+        tabButtons.forEachIndexed { i, button ->
+            button.setTextColor(if (i == index) 0xff1685d5.toInt() else 0xff666666.toInt())
+            button.setBackgroundColor(if (i == index) 0x1f1685d5 else 0x00000000)
+        }
+        when (index) {
+            0, 1 -> {
+                // Keep the password/SMS workflows in their dedicated native form controller.
+                startActivityForResult(
+                    android.content.Intent(this, PasswordSmsLoginActivity::class.java).putExtra("login_mode", index),
+                    2101
+                )
+                activeTab = 2
+                tabButtons.forEachIndexed { i, button ->
+                    button.setTextColor(if (i == 2) 0xff1685d5.toInt() else 0xff666666.toInt())
+                    button.setBackgroundColor(if (i == 2) 0x1f1685d5 else 0x00000000)
+                }
+                showQrPage()
+            }
+            2 -> showQrPage()
+            else -> showCookiePage()
+        }
+    }
+
+    private fun showQrPage() {
+        main.removeCallbacks(tick)
+        val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(20), dp(16), dp(20), dp(24))
         }
-        root.addView(TextView(this).apply {
-            text = "登录 PiliPlus"
-            textSize = 22f
-            setTextColor(0xff202020.toInt())
-            gravity = Gravity.CENTER
-        }, lp(-1, dp(52)))
-        root.addView(TextView(this).apply {
-            text = "使用哔哩哔哩官方 App 扫码登录"
+        content.addView(TextView(this).apply {
+            text = "使用 bilibili 官方 App 扫码登录"
             textSize = 15f
             gravity = Gravity.CENTER
             setTextColor(0xff555555.toInt())
         }, lp(-1, dp(44)))
+        timer = TextView(this).apply { textSize = 13f; gravity = Gravity.CENTER; setTextColor(0xff666666.toInt()) }
+        content.addView(timer, lp(-1, dp(32)))
+        content.addView(Button(this).apply {
+            text = "刷新二维码"
+            setOnClickListener { refreshQr() }
+        }, lp(dp(150), dp(44)))
         qrImage = ImageView(this).apply {
-            setBackgroundColor(0xffffffff.toInt())
+            setBackgroundColor(-1)
             scaleType = ImageView.ScaleType.FIT_CENTER
             setPadding(dp(8), dp(8), dp(8), dp(8))
         }
-        root.addView(qrImage, lp(dp(220), dp(220)))
-        timer = TextView(this).apply {
-            textSize = 13f
-            gravity = Gravity.CENTER
-            setTextColor(0xff666666.toInt())
-        }
-        root.addView(timer, lp(-1, dp(36)))
+        content.addView(qrImage, lp(dp(220), dp(220)))
         status = TextView(this).apply {
             text = "正在获取二维码…"
             textSize = 14f
             gravity = Gravity.CENTER
             setTextColor(0xff1685d5.toInt())
         }
-        root.addView(status, lp(-1, dp(44)))
-        root.addView(Button(this).apply {
-            text = "刷新二维码"
-            setOnClickListener { refreshQr() }
-        }, lp(-1, dp(48)))
-        root.addView(Button(this).apply {
-            text = "账号密码 / 短信验证码登录"
-            setOnClickListener { startActivityForResult(android.content.Intent(this@LoginActivity, PasswordSmsLoginActivity::class.java), 2101) }
-        }, lp(-1, dp(48)))
-        root.addView(Button(this).apply {
-            text = "使用 Cookie 登录"
-            setOnClickListener { showCookieDialog() }
-        }, lp(-1, dp(48)))
-        root.addView(TextView(this).apply {
-            text = "扫码登录使用官方 Android-HD 授权接口；Cookie 登录格式与原版 PiliPlus 一致。"
+        content.addView(status, lp(-1, dp(44)))
+        content.addView(TextView(this).apply {
+            text = "请务必在 PiliPlus 开源仓库等可信渠道下载安装。"
             textSize = 12f
             gravity = Gravity.CENTER
             setTextColor(0xff888888.toInt())
-        }, lp(-1, dp(60)))
-        setContentView(root)
+        }, lp(-1, dp(56)))
+        page.removeAllViews()
+        page.addView(ScrollView(this).apply { addView(content) }, FrameLayout.LayoutParams(-1, -1))
+        if (authCode == null) refreshQr() else main.postDelayed(tick, 1000)
+    }
+
+    private fun showCookiePage() {
+        main.removeCallbacks(tick)
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(20), dp(24), dp(20), dp(24))
+        }
+        content.addView(TextView(this).apply {
+            text = "使用 Cookie 登录"
+            textSize = 16f
+            gravity = Gravity.CENTER
+        }, lp(-1, dp(44)))
+        content.addView(TextView(this).apply {
+            text = "使用 App 端 API 实现的功能将不可用"
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setTextColor(0xff1685d5.toInt())
+        }, lp(-1, dp(40)))
+        val input = EditText(this).apply {
+            hint = "Cookie"
+            minLines = 1
+            maxLines = 10
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            setTextSize(14f)
+        }
+        content.addView(input, lp(-1, dp(180)))
+        content.addView(Button(this).apply {
+            text = "登录"
+            setOnClickListener {
+                val raw = input.text.toString()
+                if (raw.isBlank()) return@setOnClickListener
+                status.text = "正在验证 Cookie…"
+                worker.execute {
+                    val result = runCatching { accountRepository.importCookie(raw) }
+                    main.post {
+                        result.onSuccess {
+                            Toast.makeText(this@LoginActivity, "登录成功：${it.name}（${it.mid}）", Toast.LENGTH_LONG).show()
+                            setResult(RESULT_OK)
+                            finish()
+                        }.onFailure { status.text = "Cookie 登录失败：${it.message}" }
+                    }
+                }
+            }
+        }, lp(dp(132), dp(48)))
+        status = TextView(this).apply { gravity = Gravity.CENTER; textSize = 13f }
+        content.addView(status, lp(-1, dp(44)))
+        page.removeAllViews()
+        page.addView(ScrollView(this).apply { addView(content) }, FrameLayout.LayoutParams(-1, -1))
     }
 
     private fun refreshQr() {
@@ -124,7 +227,7 @@ class LoginActivity : Activity() {
         worker.execute {
             runCatching { QrLoginApi.requestCode() }.onSuccess { result ->
                 main.post {
-                    if (!pageActive) return@post
+                    if (!pageActive || activeTab != 2) return@post
                     authCode = result.first
                     leftSeconds = 180
                     qrImage.setImageBitmap(makeQr(result.second))
@@ -133,7 +236,7 @@ class LoginActivity : Activity() {
                     main.postDelayed(tick, 1000)
                 }
             }.onFailure { error ->
-                main.post { if (pageActive) status.text = "获取二维码失败：${error.message}" }
+                main.post { if (pageActive && activeTab == 2) status.text = "获取二维码失败：${error.message}" }
             }
         }
     }
@@ -145,7 +248,7 @@ class LoginActivity : Activity() {
             val result = runCatching { QrLoginApi.poll(code) }
             main.post {
                 polling = false
-                if (!pageActive || authCode != code) return@post
+                if (!pageActive || activeTab != 2 || authCode != code) return@post
                 result.onSuccess { response ->
                     when (response.optInt("code", -1)) {
                         0 -> {
