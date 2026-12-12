@@ -16,5 +16,6 @@
             </intent-filter>
         </activity>
             <activity android:name=".VideoDetailActivity" android:exported="false" />
+            <activity android:name=".account.LoginActivity" android:exported="false" />
     </application>
 </manifest>
