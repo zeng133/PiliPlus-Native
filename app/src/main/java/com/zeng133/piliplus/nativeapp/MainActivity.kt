@@ -244,7 +244,8 @@ class MainActivity : Activity() {
                             resetFeedForAccountChange()
                             Toast.makeText(this@MainActivity, "已切换账号", Toast.LENGTH_SHORT).show()
                             renderAccountCenter()
-                        })
+                        }
+                    })
                 }
                 row.addView(Button(this).apply {
                     text = "移除"
