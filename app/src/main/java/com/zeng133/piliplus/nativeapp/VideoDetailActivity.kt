@@ -155,6 +155,7 @@ class VideoDetailActivity : Activity() {
                 setOnClickListener {
                     selectedQuality = quality.id
                     stream = null
+                    detail?.let(::renderDetail)
                     loadStream()
                 }
             }
