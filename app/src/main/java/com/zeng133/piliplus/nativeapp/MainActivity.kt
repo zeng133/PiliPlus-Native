@@ -240,7 +240,7 @@ class MainActivity : Activity() {
                         text = "切换"
                         setOnClickListener {
                             accountRepository.switchAccount(id)
-                            hasLoaded = false
+                            resetFeedForAccountChange()
                             Toast.makeText(this@MainActivity, "已切换账号", Toast.LENGTH_SHORT).show()
                             renderAccountCenter()
                         })
@@ -253,7 +253,7 @@ class MainActivity : Activity() {
                             .setNegativeButton("取消", null)
                             .setPositiveButton("移除") { _, _ ->
                                 accountRepository.removeAccount(id)
-                                hasLoaded = false
+                                resetFeedForAccountChange()
                                 renderAccountCenter()
                             }
                             .show()
@@ -268,7 +268,7 @@ class MainActivity : Activity() {
                 text = "退出当前账号"
                 setOnClickListener {
                     accountRepository.removeAccount(activeId)
-                    hasLoaded = false
+                    resetFeedForAccountChange()
                     renderAccountCenter()
                 }
             }, LinearLayout.LayoutParams(
@@ -309,7 +309,7 @@ class MainActivity : Activity() {
                     val result = runCatching { accountRepository.importCookie(cookie) }
                     mainHandler.post {
                         result.onSuccess { profile ->
-                            hasLoaded = false
+                            resetFeedForAccountChange()
                             Toast.makeText(
                                 this,
                                 "登录成功：${profile.name}（${profile.mid}）",
@@ -327,6 +327,14 @@ class MainActivity : Activity() {
                 }
             }
             .show()
+    }
+
+    private fun resetFeedForAccountChange() {
+        videos.clear()
+        nextFreshIndex = 0
+        hasLoaded = false
+        lastLoadedAccountId = null
+        feedView?.submit(emptyList(), append = false)
     }
 
     private fun getColorCompat(colorId: Int): Int {
