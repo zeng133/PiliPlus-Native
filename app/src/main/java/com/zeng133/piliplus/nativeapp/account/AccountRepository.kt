@@ -99,16 +99,23 @@ class AccountRepository(
                 }
             }
         }
-        return text.replace("\n", ";")
+        // Original PiliPlus input is a plain Cookie header:
+        // SESSDATA=...; bili_jct=...; DedeUserID=...
+        // Filter malformed items like Cookie.fromSetCookieValue does, while
+        // preserving '=' characters that legitimately occur inside values.
+        return text.replace("\\r", ";").replace("\\n", ";")
             .split(';')
             .mapNotNull { part ->
-                val separator = part.indexOf('=')
+                val token = part.trim()
+                val separator = token.indexOf('=')
                 if (separator <= 0) null else {
-                    val name = part.substring(0, separator).trim()
-                    val value = part.substring(separator + 1).trim()
-                    if (name.isBlank()) null else name to value
+                    val name = token.substring(0, separator).trim()
+                    val value = token.substring(separator + 1).trim()
+                    val validName = name.matches(Regex("[!#$%&'*+.^_\\u0060|~0-9A-Za-z_-]+"))
+                    if (!validName || value.isEmpty() || value.any { it == '\\r' || it == '\\n' }) null
+                    else name to value
                 }
             }
-            .toMap()
+            .toMap(LinkedHashMap())
     }
 }
