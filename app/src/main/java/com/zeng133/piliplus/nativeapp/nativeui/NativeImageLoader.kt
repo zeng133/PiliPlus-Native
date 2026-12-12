@@ -35,7 +35,7 @@ internal class NativeImageLoader private constructor(context: Context) {
     private val executor = ThreadPoolExecutor(
         3, 3, 30L, TimeUnit.SECONDS,
         LinkedBlockingQueue(80),
-        ThreadPoolExecutor.DiscardOldestPolicy(),
+        ThreadPoolExecutor.AbortPolicy(),
     )
 
     fun load(url: String, target: ImageView, targetWidth: Int) {
