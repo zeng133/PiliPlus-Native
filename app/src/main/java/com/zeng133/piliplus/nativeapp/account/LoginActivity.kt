@@ -360,7 +360,7 @@ class LoginActivity : Activity() {
 
     private fun pageScroll(content: LinearLayout): View = ScrollView(this).apply {
         isFillViewport = true
-        addView(content, ScrollView.LayoutParams(-1, -2))
+        addView(content, ViewGroup.LayoutParams(-1, -2))
     }
 
     private fun heading(text: String) = TextView(this).apply {
