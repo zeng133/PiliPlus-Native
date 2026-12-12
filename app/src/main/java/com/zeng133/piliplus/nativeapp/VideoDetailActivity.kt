@@ -23,6 +23,7 @@ class VideoDetailActivity : Activity() {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private lateinit var repository: VideoRepository
+    private lateinit var http: BiliHttpClient
     private lateinit var content: LinearLayout
     private lateinit var status: TextView
     private var detail: VideoDetail? = null
@@ -34,7 +35,8 @@ class VideoDetailActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val sessions = AccountSessionStore(this)
-        repository = VideoRepository(BiliHttpClient(sessions))
+        http = BiliHttpClient(sessions)
+        repository = VideoRepository(http)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(color(android.R.attr.colorBackground, 0xff303030.toInt()))
@@ -209,6 +211,7 @@ class VideoDetailActivity : Activity() {
 
     override fun onDestroy() {
         io.shutdownNow()
+        http.close()
         super.onDestroy()
     }
 }
