@@ -185,6 +185,7 @@ class MainActivity : Activity() {
     }
 
     private fun renderAccountCenter() {
+        contentContainer.removeAllViews()
         val scroll = ScrollView(this)
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
