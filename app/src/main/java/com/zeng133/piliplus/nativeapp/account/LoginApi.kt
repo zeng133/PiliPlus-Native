@@ -10,7 +10,7 @@ import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.spec.X509EncodedKeySpec
 import javax.crypto.Cipher
-import java.util.Base64
+import android.util.Base64
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -160,11 +160,11 @@ class LoginApi {
     private fun rsaEncrypt(value: String, pem: String): String {
         val clean = pem.replace("-----BEGIN PUBLIC KEY-----", "")
             .replace("-----END PUBLIC KEY-----", "").replace("\\s".toRegex(), "")
-        val keyBytes = Base64.getDecoder().decode(clean)
+        val keyBytes = Base64.decode(clean, Base64.DEFAULT)
         val publicKey = KeyFactory.getInstance("RSA").generatePublic(X509EncodedKeySpec(keyBytes))
         val cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding")
         cipher.init(Cipher.ENCRYPT_MODE, publicKey)
-        return Base64.getEncoder().encodeToString(cipher.doFinal(value.toByteArray(Charsets.UTF_8)))
+        return Base64.encodeToString(cipher.doFinal(value.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
     }
 
     private fun randomString(length: Int): String {
