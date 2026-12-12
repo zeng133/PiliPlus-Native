@@ -1,6 +1,7 @@
 package com.zeng133.piliplus.nativeapp.account
 
 import okhttp3.OkHttpClient
+import okhttp3.FormBody
 import okhttp3.Request
 import org.json.JSONObject
 import java.net.URLEncoder
@@ -43,7 +44,7 @@ object QrLoginApi {
             .url("$BASE$path?$query")
             .header("User-Agent", "Mozilla/5.0 BiliDroid/2.0.1 (bbcallen@gmail.com) os/android model/android_hd mobi_app/android_hd build/2001100 channel/master innerVer/2001100 osVer/15 network/2")
             .header("Accept", "application/json")
-            .get().build()
+            .post(FormBody.Builder().build()).build()
         client.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) error("HTTP ${response.code}")
