@@ -61,7 +61,6 @@ class LoginActivity : Activity() {
         sessions = AccountSessionStore(this)
         accountRepository = AccountRepository(sessions, com.zeng133.piliplus.nativeapp.network.BiliHttpClient(sessions))
         render()
-        refreshQr()
     }
 
     private fun render() {
