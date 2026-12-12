@@ -1,15 +1,21 @@
 package com.zeng133.piliplus.nativeapp
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import com.zeng133.piliplus.nativeapp.account.AccountRepository
 import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
 import com.zeng133.piliplus.nativeapp.data.RecommendationRepository
 import com.zeng133.piliplus.nativeapp.model.VideoItem
@@ -24,7 +30,7 @@ class MainActivity : Activity() {
         Tab("首页", "推荐视频"),
         Tab("动态", "动态功能正在迁移"),
         Tab("收藏", "收藏功能正在迁移"),
-        Tab("我的", "账户与个人中心正在迁移")
+        Tab("我的", "账户与个人中心")
     )
 
     private lateinit var toolbarTitle: TextView
@@ -32,6 +38,7 @@ class MainActivity : Activity() {
     private lateinit var contentContainer: FrameLayout
     private lateinit var sessions: AccountSessionStore
     private lateinit var http: BiliHttpClient
+    private lateinit var accountRepository: AccountRepository
     private lateinit var recommendationRepository: RecommendationRepository
     private val io = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -41,6 +48,7 @@ class MainActivity : Activity() {
     private var nextFreshIndex = 0
     private var isLoading = false
     private var hasLoaded = false
+    private var lastLoadedAccountId: String? = null
     private val videos = ArrayList<VideoItem>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -53,6 +61,7 @@ class MainActivity : Activity() {
 
         sessions = AccountSessionStore(this)
         http = BiliHttpClient(sessions)
+        accountRepository = AccountRepository(sessions, http)
         recommendationRepository = RecommendationRepository(http)
 
         selectedTab = savedInstanceState?.getInt("selected_tab") ?: 0
@@ -89,25 +98,32 @@ class MainActivity : Activity() {
         }
 
         contentContainer.removeAllViews()
-        if (selectedTab == 0) {
-            val feed = getOrCreateFeed()
-            (feed.parent as? android.view.ViewGroup)?.removeView(feed)
-            contentContainer.addView(feed, FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            ))
-            if (!hasLoaded && !isLoading) loadRecommendations(refresh = true)
-        } else {
-            val placeholder = TextView(this).apply {
-                text = tab.subtitle
-                gravity = Gravity.CENTER
-                textSize = 15f
-                setTextColor(getColorCompat(R.color.text_secondary))
+        when (selectedTab) {
+            0 -> {
+                val feed = getOrCreateFeed()
+                (feed.parent as? android.view.ViewGroup)?.removeView(feed)
+                contentContainer.addView(feed, FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                ))
+                val activeId = sessions.activeAccountId()
+                if ((!hasLoaded || activeId != lastLoadedAccountId) && !isLoading) {
+                    loadRecommendations(refresh = true)
+                }
             }
-            contentContainer.addView(placeholder, FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT
-            ))
+            3 -> renderAccountCenter()
+            else -> {
+                val placeholder = TextView(this).apply {
+                    text = tab.subtitle
+                    gravity = Gravity.CENTER
+                    textSize = 15f
+                    setTextColor(getColorCompat(R.color.text_secondary))
+                }
+                contentContainer.addView(placeholder, FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                ))
+            }
         }
     }
 
@@ -130,6 +146,7 @@ class MainActivity : Activity() {
         }
         isLoading = true
         val requestedIndex = if (refresh) 0 else nextFreshIndex
+        val requestedAccountId = sessions.activeAccountId()
         feedView?.setLoading(true)
         if (refresh) feedView?.setRefreshing(true)
 
@@ -138,7 +155,7 @@ class MainActivity : Activity() {
                 recommendationRepository.load(
                     freshIndex = requestedIndex,
                     pageSize = 20,
-                    accountId = sessions.activeAccountId()
+                    accountId = requestedAccountId
                 )
             }
             mainHandler.post {
@@ -152,6 +169,7 @@ class MainActivity : Activity() {
                     videos.addAll(page)
                     nextFreshIndex = requestedIndex + 1
                     hasLoaded = true
+                    lastLoadedAccountId = requestedAccountId
                     feedView?.submit(videos.toList(), append = false)
                 }.onFailure { error ->
                     feedView?.showError(
@@ -164,6 +182,151 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun renderAccountCenter() {
+        val scroll = ScrollView(this)
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(20), dp(20), dp(24))
+        }
+        scroll.addView(content)
+        contentContainer.addView(scroll, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+
+        val activeId = sessions.activeAccountId()
+        content.addView(TextView(this).apply {
+            text = if (activeId == null) "未登录" else "当前账号 UID：$activeId"
+            textSize = 18f
+            setTextColor(getColorCompat(R.color.text_primary))
+        })
+        content.addView(TextView(this).apply {
+            text = "账号登录与切换已迁移到原生界面。Cookie 仅保存在本机应用数据中。"
+            textSize = 13f
+            setTextColor(getColorCompat(R.color.text_secondary))
+            setPadding(0, dp(8), 0, dp(16))
+        })
+
+        content.addView(Button(this).apply {
+            text = "导入 Cookie 登录"
+            setOnClickListener { showCookieImportDialog() }
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(48)
+        ))
+
+        val ids = sessions.accountIds()
+        if (ids.isNotEmpty()) {
+            content.addView(TextView(this).apply {
+                text = "已保存的账号"
+                textSize = 16f
+                setTextColor(getColorCompat(R.color.text_primary))
+                setPadding(0, dp(20), 0, dp(8))
+            })
+            ids.forEach { id ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(4), 0, dp(4))
+                }
+                row.addView(TextView(this).apply {
+                    text = if (id == activeId) "UID $id（当前）" else "UID $id"
+                    textSize = 14f
+                    setTextColor(getColorCompat(R.color.text_primary))
+                }, LinearLayout.LayoutParams(0, dp(44), 1f))
+                if (id != activeId) {
+                    row.addView(Button(this).apply {
+                        text = "切换"
+                        setOnClickListener {
+                            accountRepository.switchAccount(id)
+                            hasLoaded = false
+                            Toast.makeText(this@MainActivity, "已切换账号", Toast.LENGTH_SHORT).show()
+                            renderAccountCenter()
+                        })
+                }
+                row.addView(Button(this).apply {
+                    text = "移除"
+                    setOnClickListener {
+                        AlertDialog.Builder(this@MainActivity)
+                            .setMessage("确定移除账号 $id？")
+                            .setNegativeButton("取消", null)
+                            .setPositiveButton("移除") { _, _ ->
+                                accountRepository.removeAccount(id)
+                                hasLoaded = false
+                                renderAccountCenter()
+                            }
+                            .show()
+                    }
+                })
+                content.addView(row)
+            }
+        }
+
+        if (activeId != null) {
+            content.addView(Button(this).apply {
+                text = "退出当前账号"
+                setOnClickListener {
+                    accountRepository.removeAccount(activeId)
+                    hasLoaded = false
+                    renderAccountCenter()
+                }
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48)
+            ).apply { topMargin = dp(16) })
+        }
+    }
+
+    private fun showCookieImportDialog() {
+        val input = EditText(this).apply {
+            hint = "SESSDATA=...; bili_jct=...; DedeUserID=..."
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 4
+            maxLines = 8
+            gravity = Gravity.TOP or Gravity.START
+            setTextSize(14f)
+        }
+        val padding = dp(20)
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padding, dp(8), padding, 0)
+            addView(input, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(144)
+            ))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("导入 Bilibili Cookie")
+            .setView(wrapper)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("验证并登录") { _, _ ->
+                val cookie = input.text.toString()
+                if (cookie.isBlank()) {
+                    Toast.makeText(this, "请先粘贴 Cookie", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                Toast.makeText(this, "正在验证账号…", Toast.LENGTH_SHORT).show()
+                io.execute {
+                    val result = runCatching { accountRepository.importCookie(cookie) }
+                    mainHandler.post {
+                        result.onSuccess { profile ->
+                            hasLoaded = false
+                            Toast.makeText(
+                                this,
+                                "登录成功：${profile.name}（${profile.mid}）",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            renderAccountCenter()
+                        }.onFailure { error ->
+                            Toast.makeText(
+                                this,
+                                "登录失败：${error.message ?: "Cookie 无效"}",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }
+            }
+            .show()
     }
 
     private fun getColorCompat(colorId: Int): Int {
