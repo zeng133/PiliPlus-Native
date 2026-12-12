@@ -114,7 +114,11 @@ class LoginApi {
         return post("/x/passport-login/login/sms", data)
     }
 
-    fun preCapture(): JSONObject = post("/x/safecenter/captcha/pre", emptyMap())
+    fun preCapture(): JSONObject {
+        val result = post("/x/safecenter/captcha/pre", emptyMap())
+        return JSONObject().put("code", result.code)
+            .put("message", result.message).put("data", result.data)
+    }
 
     fun safeCenterInfo(tmpCode: String): JSONObject =
         get("/x/safecenter/user/info?tmp_code=${percentEncode(tmpCode)}")
