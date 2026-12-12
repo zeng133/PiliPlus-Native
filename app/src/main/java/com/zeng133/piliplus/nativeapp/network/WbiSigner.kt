@@ -1,6 +1,5 @@
 package com.zeng133.piliplus.nativeapp.network
 
-import java.net.URLEncoder
 import java.security.MessageDigest
 
 object WbiSigner {
@@ -26,7 +25,16 @@ object WbiSigner {
         return params
     }
 
-    private fun encode(value: String) = URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
+    private fun encode(value: String): String = buildString {
+        value.toByteArray(Charsets.UTF_8).forEach { byte ->
+            val unsigned = byte.toInt() and 0xff
+            val unreserved = unsigned in 0x41..0x5a || unsigned in 0x61..0x7a ||
+                unsigned in 0x30..0x39 || unsigned == 0x2d ||
+                unsigned == 0x5f || unsigned == 0x2e || unsigned == 0x7e
+            if (unreserved) append(unsigned.toChar())
+            else append("%%%02X".format(unsigned))
+        }
+    }
     private fun md5(value: String): String {
         val bytes = MessageDigest.getInstance("MD5").digest(value.toByteArray(Charsets.UTF_8))
         return bytes.joinToString("") { "%02x".format(it) }
