@@ -51,12 +51,15 @@ class VideoRepository(private val http: BiliHttpClient) {
             description = data.optString("desc"),
             durationSeconds = data.optInt("duration"),
             ownerName = owner.optString("name"),
+            ownerFace = normalizeUrl(owner.optString("face")),
             ownerMid = owner.optLong("mid"),
             viewCount = stat.optLong("view"),
             danmakuCount = stat.optLong("danmaku"),
             likeCount = stat.optLong("like"),
             coinCount = stat.optLong("coin"),
             favoriteCount = stat.optLong("favorite"),
+            shareCount = stat.optLong("share"),
+            publishTime = data.optLong("pubdate"),
             pages = pages,
         )
     }
