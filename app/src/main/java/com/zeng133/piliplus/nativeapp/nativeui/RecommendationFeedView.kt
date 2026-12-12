@@ -124,7 +124,7 @@ class RecommendationFeedView(
         private val pool = ThreadPoolExecutor(
             2, 2, 0L, TimeUnit.MILLISECONDS,
             ArrayBlockingQueue(20),
-            ThreadPoolExecutor.DiscardPolicy(),
+            ThreadPoolExecutor.AbortPolicy(),
         )
         @Volatile private var scrolling = false
 
@@ -207,9 +207,10 @@ class RecommendationFeedView(
             if (cached != null) {
                 holder.cover.setImageBitmap(cached)
             } else if (item.cover.isNotBlank() && !scrolling && inFlight.add(item.cover)) {
+                val targetWidth = holder.cover.width.takeIf { it > 0 } ?: dp(180)
                 try {
                     pool.execute {
-                        val bitmap = download(item.cover, holder.cover.width.takeIf { it > 0 } ?: dp(180))
+                        val bitmap = download(item.cover, targetWidth)
                         inFlight.remove(item.cover)
                         if (bitmap != null) {
                             cache.put(item.cover, bitmap)
