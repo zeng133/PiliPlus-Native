@@ -37,6 +37,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Native UGC detail page following PiliPlus' player / uploader / title / stats / actions / intro / parts hierarchy. */
@@ -61,6 +62,7 @@ class VideoDetailActivity : Activity() {
     private var loadingStream = false
     private var introExpanded = false
     private var requestGeneration = 0
+    private var finishingPage = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -82,7 +84,7 @@ class VideoDetailActivity : Activity() {
             textSize = 34f
             gravity = Gravity.CENTER
             setTextColor(textColor())
-            setOnClickListener { finish() }
+            setOnClickListener { closeDetailPage() }
         }
         top.addView(back, LinearLayout.LayoutParams(dp(42), dp(48)))
         top.addView(TextView(this).apply {
@@ -450,19 +452,36 @@ class VideoDetailActivity : Activity() {
 
     private fun canUpdateUi(): Boolean = !destroyed.get() && !isFinishing && !isDestroyed
 
+    private fun closeDetailPage() {
+        if (finishingPage) return
+        finishingPage = true
+        runCatching { player?.playWhenReady = false }
+        runCatching { player?.pause() }
+        finish()
+    }
+
+    @Deprecated("Deprecated in Android API")
+    override fun onBackPressed() { closeDetailPage() }
+
     override fun onStop() {
-        player?.pause()
+        runCatching { player?.pause() }
         super.onStop()
     }
 
     override fun onDestroy() {
         destroyed.set(true)
         requestGeneration++
+        main.removeCallbacksAndMessages(null)
         io.shutdownNow()
-        playerView.player = null
-        player?.release()
+        runCatching { player?.playWhenReady = false }
+        runCatching { player?.stop() }
+        runCatching { playerView.player = null }
+        runCatching { player?.release() }
         player = null
-        http.close()
+        Thread({
+            runCatching { io.awaitTermination(2, TimeUnit.SECONDS) }
+            runCatching { http.close() }
+        }, "detail-http-cleanup").start()
         super.onDestroy()
     }
 }
