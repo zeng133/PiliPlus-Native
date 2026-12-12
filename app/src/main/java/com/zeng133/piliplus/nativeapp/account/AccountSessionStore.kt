@@ -22,7 +22,7 @@ class AccountSessionStore(context: Context) {
         val raw = prefs.getString(KEY_IDS, null) ?: return@synchronized emptyList()
         runCatching {
             val json = JSONArray(raw)
-            (0 until json.length()).map { json.getString(it) }
+            (0 until json.length()).map { json.getString(it) }.filterNot { it == ANONYMOUS_ID }
         }.getOrDefault(emptyList())
     }
 
@@ -71,7 +71,7 @@ class AccountSessionStore(context: Context) {
                 .put("buvid", session.buvid ?: "")
                 .put("loggedIn", session.loggedIn)
             val ids = accountIds().toMutableSet()
-            ids.add(session.id)
+            if (session.id != ANONYMOUS_ID) ids.add(session.id)
             prefs.edit()
                 .putString(ACCOUNT_PREFIX + session.id, json.toString())
                 .putString(KEY_IDS, JSONArray(ids.toList()).toString())
