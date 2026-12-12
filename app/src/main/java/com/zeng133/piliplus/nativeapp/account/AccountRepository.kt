@@ -103,7 +103,7 @@ class AccountRepository(
         // SESSDATA=...; bili_jct=...; DedeUserID=...
         // Filter malformed items like Cookie.fromSetCookieValue does, while
         // preserving '=' characters that legitimately occur inside values.
-        return text.replace("\\r", ";").replace("\\n", ";")
+        return text.replace("\r", ";").replace("\n", ";")
             .split(';')
             .mapNotNull { part ->
                 val token = part.trim()
@@ -112,7 +112,7 @@ class AccountRepository(
                     val name = token.substring(0, separator).trim()
                     val value = token.substring(separator + 1).trim()
                     val validName = name.matches(Regex("[!#$%&'*+.^_\\u0060|~0-9A-Za-z_-]+"))
-                    if (!validName || value.isEmpty() || value.any { it == '\\r' || it == '\\n' }) null
+                    if (!validName || value.isEmpty() || value.any { it == '\r' || it == '\n' }) null
                     else name to value
                 }
             }
