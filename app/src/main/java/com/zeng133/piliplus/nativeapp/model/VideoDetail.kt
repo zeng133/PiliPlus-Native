@@ -8,12 +8,15 @@ data class VideoDetail(
     val description: String,
     val durationSeconds: Int,
     val ownerName: String,
+    val ownerFace: String,
     val ownerMid: Long,
     val viewCount: Long,
     val danmakuCount: Long,
     val likeCount: Long,
     val coinCount: Long,
     val favoriteCount: Long,
+    val shareCount: Long,
+    val publishTime: Long,
     val pages: List<VideoPage>,
 )
 
