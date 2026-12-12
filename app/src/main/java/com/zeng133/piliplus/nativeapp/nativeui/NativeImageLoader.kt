@@ -44,20 +44,21 @@ internal class NativeImageLoader private constructor(context: Context) {
             target.setImageDrawable(null)
             return
         }
-        target.tag = url
-        memory.get(url)?.let {
+        val imageUrl = thumbnailUrl(url, DEFAULT_QUALITY)
+        target.tag = imageUrl
+        memory.get(imageUrl)?.let {
             target.setImageBitmap(it)
             return
         }
 
-        val subscribers = pending[url]
+        val subscribers = pending[imageUrl]
         if (subscribers != null) {
             subscribers.add(WeakReference(target))
             return
         }
         val newSubscribers = CopyOnWriteArrayList<WeakReference<ImageView>>()
         newSubscribers.add(WeakReference(target))
-        val existing = pending.putIfAbsent(url, newSubscribers)
+        val existing = pending.putIfAbsent(imageUrl, newSubscribers)
         if (existing != null) {
             existing.add(WeakReference(target))
             return
@@ -65,13 +66,15 @@ internal class NativeImageLoader private constructor(context: Context) {
 
         try {
             executor.execute {
-                val bitmap = runCatching { readDisk(url, targetWidth) ?: download(url, targetWidth) }.getOrNull()
-                if (bitmap != null) memory.put(url, bitmap)
-                val targets = pending.remove(url).orEmpty()
+                val bitmap = runCatching {
+                    readDisk(imageUrl, targetWidth) ?: download(imageUrl, targetWidth)
+                }.getOrNull()
+                if (bitmap != null) memory.put(imageUrl, bitmap)
+                val targets = pending.remove(imageUrl).orEmpty()
                 targets.forEach { reference ->
                     val imageView = reference.get() ?: return@forEach
                     imageView.post {
-                        if (imageView.tag == url) {
+                        if (imageView.tag == imageUrl) {
                             if (bitmap != null) imageView.setImageBitmap(bitmap)
                             else imageView.setImageDrawable(null)
                         }
@@ -79,7 +82,21 @@ internal class NativeImageLoader private constructor(context: Context) {
                 }
             }
         } catch (_: Exception) {
-            pending.remove(url)
+            pending.remove(imageUrl)
+        }
+    }
+
+    /** Mirrors PiliPlus ImageUtils.thumbnailUrl with its default quality preference (10). */
+    private fun thumbnailUrl(source: String, quality: Int): String {
+        val url = source.replaceFirst(Regex("^http://", RegexOption.IGNORE_CASE), "https://")
+        val suffix = Regex("(@(\\d+[a-z]_?)*)(\\..*)?$", RegexOption.IGNORE_CASE)
+        val match = suffix.find(url)
+        return if (match != null) {
+            val extension = match.groups[3]?.value ?: ".webp"
+            url.substring(0, match.range.first) + (match.groups[1]?.value ?: "") +
+                "_" + quality + "q" + extension
+        } else {
+            url + "@" + quality + "q.webp"
         }
     }
 
@@ -155,6 +172,7 @@ internal class NativeImageLoader private constructor(context: Context) {
 
     companion object {
         private const val MAX_DISK_BYTES = 120L * 1024L * 1024L
+        private const val DEFAULT_QUALITY = 10
         private const val USER_AGENT =
             "Mozilla/5.0 (Linux; Android 8.0.0) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36"
 
