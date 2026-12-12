@@ -367,16 +367,26 @@ class VideoDetailActivity : Activity() {
             return
         }
         val audio = value.audioStreams.maxByOrNull { it.bandwidth }
+        // Bilibili CDN streams can reject generic/mobile headers. Match the
+        // browser-style request headers used by PiliPlus and include the active session.
+        val sessionStore = AccountSessionStore(this)
+        val activeSession = sessionStore.get(sessionStore.activeAccountId())
+        val requestHeaders = linkedMapOf(
+            "Referer" to "https://www.bilibili.com/video/${detail?.bvid.orEmpty()}",
+            "Origin" to "https://www.bilibili.com",
+            "Accept" to "*/*",
+            "Accept-Encoding" to "identity",
+            "Connection" to "keep-alive"
+        )
+        if (activeSession.cookies.isNotEmpty()) {
+            requestHeaders["Cookie"] = activeSession.cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        }
         val dataSourceFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("Mozilla/5.0 (Linux; Android 8.0.0) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36")
-            .setConnectTimeoutMs(15000)
-            .setReadTimeoutMs(20000)
+            .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+            .setConnectTimeoutMs(20000)
+            .setReadTimeoutMs(30000)
             .setAllowCrossProtocolRedirects(true)
-            .setDefaultRequestProperties(mapOf(
-                "Referer" to "https://www.bilibili.com/",
-                "Origin" to "https://www.bilibili.com",
-                "Accept" to "*/*"
-            ))
+            .setDefaultRequestProperties(requestHeaders)
         val factory = ProgressiveMediaSource.Factory(dataSourceFactory)
         val videoSource = factory.createMediaSource(MediaItem.fromUri(video.url))
         val source = if (audio != null) MergingMediaSource(
