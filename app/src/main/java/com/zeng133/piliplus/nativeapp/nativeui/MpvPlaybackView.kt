@@ -276,21 +276,23 @@ class MpvPlaybackView @JvmOverloads constructor(
 
         mpv.addObserver(observer)
         mpv.addLogObserver(logObserver)
-        setRuntimeOption("hwdec", "auto")
+        // Match media_kit NativePlayer initialization. It configures HTTP first,
+        // then passes cache options per Media via loadfile extras.
+        setRuntimeOption("hwdec", "auto-safe")
         setRuntimeOption("vo", "gpu")
         setRuntimeOption("video-sync", "audio")
         setRuntimeOption("interpolation", "no")
-        setRuntimeOption("deband", "no")
         setRuntimeOption("scale", "bilinear")
-        setRuntimeOption("cscale", "bilinear")
         setRuntimeOption("dscale", "bilinear")
-        // Match the original PiliPlus defaults (4 MiB / 16 seconds), rather than
-        // reserving 40 MiB of demux cache on low-memory MT6580 hardware.
-        setRuntimeOption("cache", "yes")
-        setRuntimeOption("cache-secs", "16")
-        setRuntimeOption("demuxer-hysteresis-secs", "10.667")
-        setRuntimeOption("demuxer-max-bytes", "4194304")
-        setRuntimeOption("demuxer-max-back-bytes", "4194304")
+        setRuntimeOption("dither", "no")
+        setRuntimeOption("correct-downscaling", "no")
+        setRuntimeOption("linear-downscaling", "no")
+        setRuntimeOption("sigmoid-upscaling", "no")
+        setRuntimeOption("hdr-compute-peak", "no")
+        setRuntimeOption("keep-open", "yes")
+        setRuntimeOption("audio-display", "no")
+        setRuntimeOption("network-timeout", "5")
+        setRuntimeOption("demuxer-lavf-o", "seg_max_retry=5,strict=experimental,allowed_extensions=ALL,protocol_whitelist=[udp,rtp,tcp,tls,data,file,http,https,crypto]")
         setRuntimeOption("force-window", "no")
         setRuntimeOption("user-agent", PC_USER_AGENT)
         setRuntimeOption("referrer", BILIBILI_REFERER)
