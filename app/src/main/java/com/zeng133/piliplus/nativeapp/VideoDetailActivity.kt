@@ -132,6 +132,7 @@ class VideoDetailActivity : Activity() {
                 override fun onNext() = switchPart(1)
                 override fun onSettings() = showPlaybackSettings()
                 override fun onFullscreen() = toggleFullscreen()
+                override fun onFullscreenRequest(enter: Boolean) = setFullscreen(enter)
             }
         }
         normalPlayerHeight = dp(220)
@@ -653,31 +654,33 @@ class VideoDetailActivity : Activity() {
 
     private fun canUpdateUi(): Boolean = !destroyed.get() && !isFinishing && !isDestroyed
 
-    private fun toggleFullscreen() {
-        if (!::playerView.isInitialized) return
-        val decor = window.decorView
-        if (!fullscreen) {
-            fullscreen = true
-            savedSystemUiVisibility = decor.systemUiVisibility
-            normalPlayerHeight = playerView.layoutParams.height.takeIf { it > 0 } ?: dp(220)
-            toolbarView.visibility = View.GONE
-            detailScrollView.visibility = View.GONE
-            if (::status.isInitialized) status.visibility = View.GONE
-            (playerView.layoutParams as? LinearLayout.LayoutParams)?.let {
-                it.height = LinearLayout.LayoutParams.MATCH_PARENT
-                playerView.layoutParams = it
-            }
-            decor.systemUiVisibility = (
-                View.SYSTEM_UI_FLAG_FULLSCREEN
-                    or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-                    or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
-                    or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-                    or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-                )
-        } else {
+    private fun toggleFullscreen() = setFullscreen(!fullscreen)
+
+    private fun setFullscreen(enter: Boolean) {
+        if (!::playerView.isInitialized || enter == fullscreen) return
+        if (!enter) {
             exitFullscreen()
+            return
         }
+        val decor = window.decorView
+        fullscreen = true
+        savedSystemUiVisibility = decor.systemUiVisibility
+        normalPlayerHeight = playerView.layoutParams.height.takeIf { it > 0 } ?: dp(220)
+        toolbarView.visibility = View.GONE
+        detailScrollView.visibility = View.GONE
+        if (::status.isInitialized) status.visibility = View.GONE
+        (playerView.layoutParams as? LinearLayout.LayoutParams)?.let {
+            it.height = LinearLayout.LayoutParams.MATCH_PARENT
+            playerView.layoutParams = it
+        }
+        decor.systemUiVisibility = (
+            View.SYSTEM_UI_FLAG_FULLSCREEN
+                or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            )
         playerView.requestLayout()
     }
 
