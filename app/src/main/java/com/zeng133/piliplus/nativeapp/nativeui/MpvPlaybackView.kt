@@ -19,6 +19,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import `is`.xyz.mpv.MPV
 import `is`.xyz.mpv.MPVNode
+import com.zeng133.piliplus.nativeapp.model.DanmakuItem
 import java.util.Locale
 import kotlin.math.abs
 import java.util.concurrent.atomic.AtomicBoolean
@@ -43,6 +44,7 @@ class MpvPlaybackView @JvmOverloads constructor(
     private val main = Handler(Looper.getMainLooper())
     private val released = AtomicBoolean(false)
     private val surface = SurfaceView(context).apply { setBackgroundColor(Color.BLACK) }
+    private val danmakuOverlay = DanmakuOverlayView(context)
     private val controls = FrameLayout(context)
     private val playButton = TextView(context)
     private val seekBar = SeekBar(context)
@@ -236,6 +238,7 @@ class MpvPlaybackView @JvmOverloads constructor(
             true
         }
         addView(surface, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(danmakuOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         buildControls()
         addView(controls, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
@@ -347,6 +350,12 @@ class MpvPlaybackView @JvmOverloads constructor(
         stateLabel.textSize = 11f
         stateLabel.setTextColor(0xffcfcfcf.toInt())
         row.addView(stateLabel)
+        addTransport(row, "弹", 38) {
+            val enabled = !danmakuOverlay.isDanmakuEnabled()
+            danmakuOverlay.setDanmakuEnabled(enabled)
+            stateLabel.text = if (enabled) "弹幕已开启" else "弹幕已关闭"
+            main.postDelayed({ if (!longPressing) stateLabel.text = "" }, 900)
+        }
         addTransport(row, "⚙", 38) { listener?.onSettings() }
         addTransport(row, "⛶", 38) { listener?.onFullscreen() }
         bottom.addView(row)
@@ -449,6 +458,16 @@ class MpvPlaybackView @JvmOverloads constructor(
         seekTo(((current * 1000.0).toLong() + deltaMs).coerceIn(0L, max))
     }
 
+    fun setDanmakuItems(items: List<DanmakuItem>) {
+        if (released.get()) return
+        danmakuOverlay.setDanmaku(items)
+    }
+
+    fun setDanmakuEnabled(enabled: Boolean) {
+        if (released.get()) return
+        danmakuOverlay.setDanmakuEnabled(enabled)
+    }
+
     data class Track(
         val id: Int,
         val type: String,
@@ -507,12 +526,13 @@ class MpvPlaybackView @JvmOverloads constructor(
     private fun postState() {
         main.post {
             if (released.get()) return@post
+            danmakuOverlay.setPosition(positionMs)
             if (!seekingByUser) {
                 seekBar.progress = if (durationMs > 0L)
                     (positionMs * 1000L / durationMs).toInt().coerceIn(0, 1000) else 0
                 timeLabel.text = "${formatTime(positionMs)}  ·  ${formatTime(durationMs)}"
             }
-            stateLabel.text = if (buffering) "正在缓冲" else ""
+            if (buffering) stateLabel.text = "正在缓冲"
             listener?.onPlaybackState(paused, buffering, positionMs, durationMs)
         }
     }
