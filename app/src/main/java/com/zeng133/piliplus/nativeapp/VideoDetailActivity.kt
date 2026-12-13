@@ -320,12 +320,15 @@ class VideoDetailActivity : Activity() {
             main.post {
                 if (!canUpdateUi() || detail?.aid != video.aid) return@post
                 commentsLoadingAid = 0L
-                content.removeViews(
-                    (0 until content.childCount).firstOrNull {
-                        (content.getChildAt(it) as? TextView)?.text?.toString() == "评论"
-                    } ?: content.childCount,
-                    2.coerceAtMost(content.childCount)
-                )
+                val commentHeaderIndex = (0 until content.childCount).firstOrNull {
+                    (content.getChildAt(it) as? TextView)?.text?.toString() == "评论"
+                }
+                if (commentHeaderIndex != null) {
+                    content.removeViews(
+                        commentHeaderIndex,
+                        2.coerceAtMost(content.childCount - commentHeaderIndex)
+                    )
+                }
                 result.onSuccess { comments ->
                     commentsLoadedAid = video.aid
                     content.addView(sectionTitle("评论（${comments.size}）"))
