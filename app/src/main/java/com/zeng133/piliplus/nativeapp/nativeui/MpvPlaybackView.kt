@@ -6,6 +6,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.util.AttributeSet
+import android.util.Log
 import android.view.Gravity
 import android.view.GestureDetector
 import android.view.MotionEvent
@@ -130,8 +131,11 @@ class MpvPlaybackView @JvmOverloads constructor(
 
     private val logObserver = object : MPV.LogObserver {
         override fun logMessage(prefix: String, level: Int, text: String) {
+            // MPV can emit several low-level HTTP/demux log lines for one failure.
+            // Retry only on END_FILE; otherwise one HTTP response can consume many
+            // backup URLs in a burst.
             if (level <= MPV.mpvLogLevel.MPV_LOG_LEVEL_ERROR) {
-                main.post { listener?.onPlaybackError("$prefix: ${text.trim()}") }
+                Log.e("PiliPlus-MPV", "$prefix: ${text.trim()}")
             }
         }
     }
