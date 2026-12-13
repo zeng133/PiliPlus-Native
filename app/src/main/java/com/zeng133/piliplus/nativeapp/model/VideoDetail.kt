@@ -42,6 +42,7 @@ data class PlayStream(
     val videoStreams: List<MediaStream>,
     val audioStreams: List<MediaStream>,
     val acceptedQualities: List<PlayQuality>,
+    val legacyStreams: List<MediaStream> = emptyList(),
 )
 
 data class MediaStream(
