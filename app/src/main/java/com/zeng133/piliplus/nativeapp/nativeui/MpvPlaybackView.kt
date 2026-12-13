@@ -528,6 +528,16 @@ class MpvPlaybackView @JvmOverloads constructor(
             checkProperty(mpv.setPropertyBoolean("pause", true), "暂停旧媒体")
             val playlistFile = File.createTempFile("piliplus-mpv-", ".playlist", context.filesDir)
             playlistFile.writeText(source, Charsets.UTF_8)
+            // The one-line playlist entry is an EDL URI (edl://...), not an
+            // ordinary HTTP URL. mpv treats special schemes loaded from a
+            // playlist as unsafe by default and rejects them with
+            // "Refusing to load potentially unsafe URL from a playlist".
+            // This playlist is created inside this app's private filesDir from
+            // the Bilibili playurl response; allow its EDL entry to be opened.
+            checkProperty(
+                mpv.setPropertyBoolean("load-unsafe-playlists", true),
+                "允许加载应用生成的 EDL 播放列表",
+            )
             val result = mpv.command("loadlist", playlistFile.absolutePath, "append")
             if (result < 0) {
                 playlistFile.delete()
