@@ -61,6 +61,8 @@ class MpvPlaybackView @JvmOverloads constructor(
     private val timeLabel = TextView(context)
     private val stateLabel = TextView(context)
     private var surfaceAttached = false
+    private var loadSequence = 0
+    private var loadTimeoutRunnable: Runnable? = null
     private var paused = true
     private var buffering = false
     private var positionMs = 0L
@@ -204,14 +206,22 @@ class MpvPlaybackView @JvmOverloads constructor(
                 val error = errorNode?.asInt()?.toInt()
                     ?: errorNode?.asString()?.toIntOrNull()
                 val failed = reason == 4 || reasonText == "error" || (error != null && error < 0)
-                if (failed) {
-                    val details = data.toJson()
-                    main.post { listener?.onPlaybackError("libmpv 播放错误：$details") }
+                val details = data.toJson()
+                main.post {
+                    if (released.get()) return@post
+                    cancelLoadTimeout()
+                    if (failed) {
+                        buffering = false
+                        paused = true
+                        postState()
+                        listener?.onPlaybackError("libmpv 播放错误：$details")
+                    }
                 }
             }
             if (eventId == MPV.mpvEvent.MPV_EVENT_FILE_LOADED) {
                 main.post {
                     if (released.get()) return@post
+                    cancelLoadTimeout()
                     durationMs = ((mpv.getPropertyDouble("duration") ?: 0.0) * 1000.0).toLong()
                     buffering = false
                     postState()
@@ -413,29 +423,8 @@ class MpvPlaybackView @JvmOverloads constructor(
     fun playNetwork(videoUrl: String, audioUrl: String?) {
         if (released.get()) return
         val source = if (audioUrl.isNullOrBlank()) videoUrl else buildEdl(videoUrl, audioUrl)
-        val result = mpv.command("loadfile", source, "replace")
-        if (result < 0) {
-            val message = "MPV loadfile 失败：${mpv.errorString(result)}"
-            emitDiagnostic(message)
-            listener?.onPlaybackError(message)
-            return
-        }
-        val playResult = mpv.setPropertyBoolean("pause", false)
-        if (playResult < 0) {
-            val message = "MPV 启动播放失败：${mpv.errorString(playResult)}"
-            emitDiagnostic(message)
-            listener?.onPlaybackError(message)
-            return
-        }
-        main.post {
-            if (released.get()) return@post
-            buffering = true
-            paused = false
-            playButton.text = "Ⅱ"
-            showControls(true)
-            scheduleHide()
-            postState()
-        }
+        val kind = if (audioUrl.isNullOrBlank()) "DASH 单轨" else "DASH 音视频双轨"
+        loadSource(source, kind)
     }
 
     fun playLegacySegments(urls: List<String>) {
@@ -444,14 +433,62 @@ class MpvPlaybackView @JvmOverloads constructor(
             val bytes = url.toByteArray(Charsets.UTF_8).size
             "!no_chapters;%$bytes%$url"
         }
-        val result = mpv.command("loadfile", "edl://$segments", "replace")
-        if (result < 0) {
-            val message = "MPV DURL loadfile 失败：${mpv.errorString(result)}"
+        val source = "edl://$segments"
+        loadSource(source, "DURL ${urls.size} 段")
+    }
+
+    private fun loadSource(source: String, kind: String) {
+        if (released.get()) return
+        val sequence = ++loadSequence
+        cancelLoadTimeout()
+        val hosts = Regex("https?://([^/:;]+)").findAll(source)
+            .map { it.groupValues[1] }.distinct().take(4).joinToString(",")
+        val description = "$kind；host=${hosts.ifBlank { "unknown" }}；sourceLength=${source.length}"
+        val timeout = Runnable {
+            if (released.get() || sequence != loadSequence) return@Runnable
+            loadTimeoutRunnable = null
+            buffering = false
+            val idle = runCatching { mpv.getPropertyBoolean("idle-active") }.getOrNull()
+            val cache = runCatching { mpv.getPropertyLong("cache-buffering-state") }.getOrNull()
+            val demuxer = runCatching { mpv.getPropertyString("demuxer") }.getOrNull()
+            val format = runCatching { mpv.getPropertyString("file-format") }.getOrNull()
+            val cachedPause = runCatching { mpv.getPropertyBoolean("paused-for-cache") }.getOrNull()
+            val message = "MPV 载入超时（30秒）；$description；idle=$idle；paused-for-cache=$cachedPause；demuxer=${demuxer ?: "unknown"}；format=${format ?: "unknown"}；cache=${cache ?: "unknown"}"
+            Log.e("PiliPlus-MPV", message)
+            postState()
+            emitDiagnostic(message)
+        }
+        loadTimeoutRunnable = timeout
+        main.postDelayed(timeout, 30_000L)
+
+        try {
+            val result = mpv.command("loadfile", source, "replace")
+            if (result < 0) throw IllegalStateException("MPV loadfile 失败：${mpv.errorString(result)}")
+            val playResult = mpv.setPropertyBoolean("pause", false)
+            if (playResult < 0) throw IllegalStateException("MPV 启动播放失败：${mpv.errorString(playResult)}")
+            Log.i("PiliPlus-MPV", "loadfile accepted: $description")
+        } catch (error: Throwable) {
+            cancelLoadTimeout()
+            buffering = false
+            paused = true
+            val message = error.message ?: error.javaClass.simpleName
+            Log.e("PiliPlus-MPV", message, error)
             emitDiagnostic(message)
             listener?.onPlaybackError(message)
             return
         }
-        mpv.setPropertyBoolean("pause", false)
+
+        buffering = true
+        paused = false
+        playButton.text = "Ⅱ"
+        showControls(true)
+        scheduleHide()
+        postState()
+    }
+
+    private fun cancelLoadTimeout() {
+        loadTimeoutRunnable?.let(main::removeCallbacks)
+        loadTimeoutRunnable = null
     }
 
     private fun buildEdl(videoUrl: String, audioUrl: String): String {
@@ -474,6 +511,8 @@ class MpvPlaybackView @JvmOverloads constructor(
 
     fun stop() {
         if (released.get()) return
+        loadSequence++
+        cancelLoadTimeout()
         runCatching { mpv.command("stop") }
         paused = true
         buffering = false
@@ -632,6 +671,8 @@ class MpvPlaybackView @JvmOverloads constructor(
 
     fun release() {
         if (!released.compareAndSet(false, true)) return
+        loadSequence++
+        loadTimeoutRunnable = null
         main.removeCallbacksAndMessages(null)
         runCatching { surface.holder.removeCallback(this) }
         runCatching { if (surfaceAttached) mpv.detachSurface() }
