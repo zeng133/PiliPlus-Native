@@ -453,10 +453,10 @@ class MpvPlaybackView @JvmOverloads constructor(
         parent.addView(view, LinearLayout.LayoutParams(dp(widthDp), dp(54)))
     }
 
-    fun playNetwork(videoUrl: String, audioUrl: String?) {
+    fun playNetwork(videoUrl: String, audioUrl: String?, kindOverride: String? = null) {
         if (released.get()) return
         val source = if (audioUrl.isNullOrBlank()) videoUrl else buildEdl(videoUrl, audioUrl)
-        val kind = if (audioUrl.isNullOrBlank()) "DASH 单轨" else "DASH 音视频双轨"
+        val kind = kindOverride ?: if (audioUrl.isNullOrBlank()) "DASH 单轨" else "DASH 音视频双轨"
         loadSource(source, kind)
     }
 
