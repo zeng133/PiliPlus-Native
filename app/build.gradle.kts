@@ -9,7 +9,7 @@ android {
 
     defaultConfig {
         applicationId = "com.zeng133.piliplus.nativeapp"
-        minSdk = 21
+        minSdk = 24
         targetSdk = 28
         versionCode = 1
         versionName = "0.1.0"
@@ -45,7 +45,6 @@ dependencies {
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("androidx.viewpager2:viewpager2:1.1.0")
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
-    implementation("androidx.media3:media3-exoplayer:1.5.1")
-    implementation("androidx.media3:media3-exoplayer-dash:1.5.1")
-    implementation("androidx.media3:media3-ui:1.5.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("io.github.aryan447:mpv-android-lib-android:0.1.1")
 }
