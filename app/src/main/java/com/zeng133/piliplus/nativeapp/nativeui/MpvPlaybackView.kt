@@ -200,11 +200,14 @@ class MpvPlaybackView @JvmOverloads constructor(
                 }
             }
             if (eventId == MPV.mpvEvent.MPV_EVENT_FILE_LOADED) {
-                durationMs = ((mpv.getPropertyDouble("duration") ?: 0.0) * 1000.0).toLong()
-                buffering = false
-                postState()
-                showControls(true)
-                scheduleHide()
+                main.post {
+                    if (released.get()) return@post
+                    durationMs = ((mpv.getPropertyDouble("duration") ?: 0.0) * 1000.0).toLong()
+                    buffering = false
+                    postState()
+                    showControls(true)
+                    scheduleHide()
+                }
             }
         }
     }
