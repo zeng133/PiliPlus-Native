@@ -27,6 +27,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.dash.DefaultDashChunkSource
 import androidx.media3.ui.PlayerView
@@ -484,7 +485,8 @@ class VideoDetailActivity : Activity() {
             status.text = "没有可用的视频轨道"
             return
         }
-        playCandidate(0, value.durationSeconds)
+        runCatching { playCandidate(0, value.durationSeconds) }
+            .onFailure { status.text = "播放源初始化失败：" + (it.message ?: it.javaClass.simpleName) }
     }
 
     private fun buildTrackManifest(track: MediaStream, durationSeconds: Int, type: String): File {
@@ -522,6 +524,13 @@ class VideoDetailActivity : Activity() {
 
     private fun createTrackSource(track: MediaStream, type: String, durationSeconds: Int): androidx.media3.exoplayer.source.MediaSource {
         val httpFactory = playbackDataSourceFactory ?: error("播放网络请求尚未初始化")
+        val validRange = track.initializationRange.matches(Regex("\\d+-\\d+")) &&
+            track.indexRange.matches(Regex("\\d+-\\d+"))
+        if (!validRange) {
+            // Some legacy/special playurl responses omit SegmentBase ranges.
+            return ProgressiveMediaSource.Factory(httpFactory)
+                .createMediaSource(MediaItem.fromUri(track.url))
+        }
         val manifestFile = buildTrackManifest(track, durationSeconds, type)
         val chunkFactory = DefaultDashChunkSource.Factory(httpFactory)
         val dashFactory = DashMediaSource.Factory(chunkFactory, FileDataSource.Factory())
