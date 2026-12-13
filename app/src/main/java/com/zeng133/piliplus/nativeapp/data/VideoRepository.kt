@@ -112,7 +112,7 @@ class VideoRepository(private val http: BiliHttpClient) {
         val videos = parseStreams(dash?.optJSONArray("video"))
         val legacyStreams = parseLegacyStreams(data.optJSONArray("durl"))
         val audioItems = JSONArray()
-        dash?.optJSONObject("flac")?.optJSONObject("audio")?.let(audioItems::put)
+        dash?.optJSONObject("flac")?.optJSONObject("audio")?.let { audioItems.put(it) }
         dash?.optJSONObject("dolby")?.optJSONArray("audio")?.let { items ->
             for (i in 0 until items.length()) audioItems.put(items.optJSONObject(i))
         }
