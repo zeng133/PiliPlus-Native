@@ -273,6 +273,24 @@ class MpvPlaybackView @JvmOverloads constructor(
         postState()
     }
 
+    fun stop() {
+        if (released.get()) return
+        runCatching { mpv.command("stop") }
+        paused = true
+        buffering = false
+        positionMs = 0L
+        durationMs = 0L
+        main.post {
+            playButton.text = "▶"
+            seekBar.progress = 0
+            timeLabel.text = "00:00  ·  00:00"
+            stateLabel.text = ""
+            listener?.onPlaybackState(true, false, 0L, 0L)
+        }
+    }
+
+    fun clear() = stop()
+
     fun pause() {
         if (!released.get()) mpv.setPropertyBoolean("pause", true)
     }
