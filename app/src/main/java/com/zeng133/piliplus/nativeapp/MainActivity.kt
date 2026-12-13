@@ -311,6 +311,14 @@ class MainActivity : Activity() {
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(48)
             ).apply { topMargin = dp(16) })
         }
+        content.addView(Button(this).apply {
+            text = "开源许可证"
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, OpenSourceLicensesActivity::class.java))
+            }
+        }, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(48)
+        ).apply { topMargin = dp(20) })
     }
 
     private fun showCookieImportDialog() {
