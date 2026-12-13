@@ -1,6 +1,6 @@
 package com.zeng133.piliplus.nativeapp
 
-import android.app.Activity
+import androidx.fragment.app.FragmentActivity
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -29,7 +29,7 @@ import com.zeng133.piliplus.nativeapp.model.DanmakuItem
 import com.zeng133.piliplus.nativeapp.model.VideoDetail
 import com.zeng133.piliplus.nativeapp.network.BiliHttpClient
 import com.zeng133.piliplus.nativeapp.nativeui.NativeImageLoader
-import com.zeng133.piliplus.nativeapp.nativeui.MpvPlaybackView
+import com.zeng133.piliplus.nativeapp.nativeui.FlutterPlaybackView
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -38,13 +38,13 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Native UGC detail page following PiliPlus' player / uploader / title / stats / actions / intro / parts hierarchy. */
-class VideoDetailActivity : Activity() {
+class VideoDetailActivity : FragmentActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val destroyed = AtomicBoolean(false)
     private lateinit var repository: VideoRepository
     private lateinit var http: BiliHttpClient
-    private lateinit var playerView: MpvPlaybackView
+    private lateinit var playerView: FlutterPlaybackView
     private lateinit var toolbarView: View
     private lateinit var detailScrollView: View
     private lateinit var content: LinearLayout
@@ -114,7 +114,7 @@ class VideoDetailActivity : Activity() {
         toolbarView = top
         root.addView(top)
 
-        playerView = MpvPlaybackView(this).apply {
+        playerView = FlutterPlaybackView(this).apply {
             listener = object : MpvPlaybackView.Listener {
                 override fun onPlaybackState(
                     paused: Boolean,
@@ -174,6 +174,7 @@ class VideoDetailActivity : Activity() {
         }
         root.addView(status)
         setContentView(root)
+        playerView.attach()
 
         val bvid = intent.getStringExtra("bvid").orEmpty()
         selectedCid = intent.getLongExtra("cid", 0L)
