@@ -243,7 +243,7 @@ class VideoRepository(private val http: BiliHttpClient) {
             params,
             headers = mapOf(
                 "Referer" to if (bvid.isBlank()) "https://www.bilibili.com/" else "https://www.bilibili.com/video/$bvid",
-                "User-Agent" to DESKTOP_USER_AGENT,
+                "User-Agent" to DANMAKU_USER_AGENT,
             ),
         )
         val bytes = response.use { it.body?.bytes() ?: ByteArray(0) }
@@ -300,6 +300,11 @@ class VideoRepository(private val http: BiliHttpClient) {
             (0x26 + random.nextInt(0x59)).toByte()
         }
         return Base64.encodeToString(bytes, Base64.NO_WRAP).dropLast(2)
+    }
+
+    private companion object {
+        const val DANMAKU_USER_AGENT =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     }
 
     private fun sign(params: Map<String, String>, accountId: String?): Map<String, String> {
