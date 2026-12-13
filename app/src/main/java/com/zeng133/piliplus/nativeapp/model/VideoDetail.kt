@@ -53,6 +53,8 @@ data class MediaStream(
     val width: Int,
     val height: Int,
     val bandwidth: Long,
+    val initializationRange: String = "",
+    val indexRange: String = "",
 )
 
 data class VideoComment(
