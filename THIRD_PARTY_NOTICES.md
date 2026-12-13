@@ -12,11 +12,19 @@ This project is derived from [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlu
 | AndroidX ViewPager2 | 1.1.0 | Apache-2.0 |
 | AndroidX SwipeRefreshLayout | 1.1.0 | Apache-2.0 |
 | kotlinx-coroutines-android | 1.10.2 | Apache-2.0 |
+| AndroidX Fragment KTX | 1.8.6 | Apache-2.0 |
+| Flutter Engine / embedding | 3.47.9 | BSD-3-Clause |
 | Kotlin standard library | 2.3.0 (transitive) | Apache-2.0 |
 
 The Apache-2.0 license text is included at [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt).
 
-## MPV Android library and bundled native components
+## Flutter media_kit player and bundled native components
+
+The player uses the original PiliPlus media_kit fork. The Dart wrapper and video widget packages are MIT-licensed; the Android native libraries bundled by `media_kit_libs_android_video` include libmpv and FFmpeg and retain their own upstream licenses. Exact source revisions are listed in [SOURCE_CODE.md](SOURCE_CODE.md).
+
+The former `io.github.aryan447:mpv-android-lib-android` dependency has been removed. Only the media_kit-provided libmpv/FFmpeg stack is packaged.
+
+## Previous MPV Android dependency (historical reference)
 
 The application depends on:
 
