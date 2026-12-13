@@ -74,9 +74,11 @@ class VideoRepository(private val http: BiliHttpClient) {
         cid: Long,
         quality: Int = 80,
         accountId: String? = null,
+        expectedDurationSeconds: Int = 0,
     ): PlayStream {
         val params = sign(
             linkedMapOf(
+                "avid" to aid.toString(),
                 "bvid" to bvid,
                 "cid" to cid.toString(),
                 "qn" to quality.toString(),
@@ -141,9 +143,13 @@ class VideoRepository(private val http: BiliHttpClient) {
         if (videos.isEmpty() && legacyStreams.isEmpty()) {
             throw IOException("接口未返回 DASH 或 DURL 视频流；可能需要登录或当前视频不可播放")
         }
+        val durationSeconds = dash?.optInt("duration")?.takeIf { it > 0 }
+            ?: (data.optLong("timelength") / 1000L).takeIf { it > 0 }?.toInt()
+            ?: expectedDurationSeconds.takeIf { it > 0 }
+            ?: 1
         return PlayStream(
             quality = data.optInt("quality", quality),
-            durationSeconds = (dash?.optInt("duration") ?: data.optInt("timelength") / 1000),
+            durationSeconds = durationSeconds,
             videoStreams = videos,
             audioStreams = audios,
             acceptedQualities = formats,
