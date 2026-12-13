@@ -320,10 +320,8 @@ class MpvPlaybackView @JvmOverloads constructor(
 
     private fun setRuntimeOption(name: String, value: String) {
         runCatching {
-            // MPV options are exposed as runtime properties under options/<name>.
-            // Setting the bare name only works for real playback properties and
-            // silently leaves items such as user-agent/referrer/cache unchanged.
-            val result = mpv.command("set", "options/$name", value)
+            // Match media_kit's setPropertyString/setHeader path.
+            val result = mpv.setPropertyString(name, value)
             if (result < 0) {
                 emitDiagnostic("MPV 配置 $name=$value 失败：${mpv.errorString(result)}")
             }
