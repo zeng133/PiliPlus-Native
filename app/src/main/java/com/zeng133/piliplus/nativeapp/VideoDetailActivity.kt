@@ -25,7 +25,7 @@ import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MergingMediaSource
-import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.ui.PlayerView
 import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
 import com.zeng133.piliplus.nativeapp.data.VideoRepository
@@ -455,7 +455,7 @@ class VideoDetailActivity : Activity() {
             .setReadTimeoutMs(30000)
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(requestHeaders)
-        val factory = ProgressiveMediaSource.Factory(dataSourceFactory)
+        val factory = DashMediaSource.Factory(dataSourceFactory)
         val videoSource = factory.createMediaSource(MediaItem.fromUri(video.url))
         val source = if (audio != null) MergingMediaSource(
             videoSource,
