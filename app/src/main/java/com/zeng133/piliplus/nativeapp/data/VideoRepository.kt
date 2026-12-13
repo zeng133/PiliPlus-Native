@@ -110,6 +110,7 @@ class VideoRepository(private val http: BiliHttpClient) {
         val data = root.optJSONObject("data") ?: throw IOException("播放数据为空")
         val dash = data.optJSONObject("dash")
         val videos = parseStreams(dash?.optJSONArray("video"))
+        val legacyStreams = parseLegacyStreams(data.optJSONArray("durl"))
         val audioItems = JSONArray()
         dash?.optJSONObject("flac")?.optJSONObject("audio")?.let(audioItems::put)
         dash?.optJSONObject("dolby")?.optJSONArray("audio")?.let { items ->
@@ -134,8 +135,8 @@ class VideoRepository(private val http: BiliHttpClient) {
                 )
             }
         }
-        if (videos.isEmpty()) {
-            throw IOException("接口未返回 DASH 视频流；可能需要登录或当前视频不可播放")
+        if (videos.isEmpty() && legacyStreams.isEmpty()) {
+            throw IOException("接口未返回 DASH 或 DURL 视频流；可能需要登录或当前视频不可播放")
         }
         return PlayStream(
             quality = data.optInt("quality", quality),
@@ -143,7 +144,34 @@ class VideoRepository(private val http: BiliHttpClient) {
             videoStreams = videos,
             audioStreams = audios,
             acceptedQualities = formats,
+            legacyStreams = legacyStreams,
         )
+    }
+
+    /** Legacy FLV/MP4 durl fallback used by original PiliPlus when dash is absent. */
+    private fun parseLegacyStreams(array: JSONArray?): List<MediaStream> {
+        if (array == null) return emptyList()
+        return buildList {
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val backups = item.optJSONArray("backup_url") ?: item.optJSONArray("backupUrl")
+                val url = item.optString("url")
+                if (url.isBlank()) continue
+                add(
+                    MediaStream(
+                        id = item.optInt("order", i + 1),
+                        url = url,
+                        backupUrls = if (backups == null) emptyList() else
+                            (0 until backups.length()).map { backups.optString(it) },
+                        mimeType = "video/mp4",
+                        codecs = "avc1",
+                        width = 0,
+                        height = 0,
+                        bandwidth = item.optLong("size"),
+                    )
+                )
+            }
+        }
     }
 
     private fun parseStreams(array: org.json.JSONArray?): List<MediaStream> {
