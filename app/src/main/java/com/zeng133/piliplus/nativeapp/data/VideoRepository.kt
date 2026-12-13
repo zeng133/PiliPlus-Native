@@ -136,6 +136,9 @@ class VideoRepository(private val http: BiliHttpClient) {
         for (i in 0 until array.length()) {
             val item = array.optJSONObject(i) ?: continue
             val backups = item.optJSONArray("backupUrl") ?: item.optJSONArray("backup_url")
+            val segmentBase = item.optJSONObject("SegmentBase")
+                ?: item.optJSONObject("segment_base")
+                ?: JSONObject()
             result += MediaStream(
                 id = item.optInt("id"),
                 url = item.optString("baseUrl", item.optString("base_url")),
@@ -146,6 +149,12 @@ class VideoRepository(private val http: BiliHttpClient) {
                 width = item.optInt("width"),
                 height = item.optInt("height"),
                 bandwidth = item.optLong("bandwidth", item.optLong("bandWidth")),
+                initializationRange = segmentBase.optString(
+                    "Initialization", segmentBase.optString("initialization")
+                ),
+                indexRange = segmentBase.optString(
+                    "indexRange", segmentBase.optString("index_range")
+                ),
             )
         }
         return result.filter { it.url.isNotBlank() }
