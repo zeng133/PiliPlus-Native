@@ -1,0 +1,378 @@
+package com.zeng133.piliplus.nativeapp.nativeui
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
+import android.util.AttributeSet
+import android.view.Gravity
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.SeekBar
+import android.widget.TextView
+import is.xyz.mpv.MPV
+import is.xyz.mpv.MPVNode
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** MPV SurfaceView + compact controls. Video/audio pairs are passed as PiliPlus EDL inputs. */
+class MpvPlaybackView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+) : FrameLayout(context, attrs), SurfaceHolder.Callback {
+
+    interface Listener {
+        fun onPlaybackState(paused: Boolean, buffering: Boolean, positionMs: Long, durationMs: Long) {}
+        fun onPlaybackError(message: String) {}
+        fun onPrevious() {}
+        fun onNext() {}
+        fun onSettings() {}
+    }
+
+    var listener: Listener? = null
+    private val main = Handler(Looper.getMainLooper())
+    private val released = AtomicBoolean(false)
+    private val surface = SurfaceView(context).apply { setBackgroundColor(Color.BLACK) }
+    private val controls = FrameLayout(context)
+    private val playButton = TextView(context)
+    private val seekBar = SeekBar(context)
+    private val timeLabel = TextView(context)
+    private val stateLabel = TextView(context)
+    private var surfaceAttached = false
+    private var paused = true
+    private var buffering = false
+    private var positionMs = 0L
+    private var durationMs = 0L
+    private var seekingByUser = false
+    private var visible = true
+
+    private val mpv = MPV(context.applicationContext)
+    private val hideRunnable = Runnable { showControls(false) }
+
+    private val observer = object : MPV.EventObserver {
+        override fun eventProperty(property: String) = Unit
+        override fun eventProperty(property: String, value: Long) {
+            if (property == "cache-buffering-state") {
+                buffering = value in 1L..99L
+                postState()
+            }
+        }
+        override fun eventProperty(property: String, value: Boolean) {
+            when (property) {
+                "pause" -> {
+                    paused = value
+                    main.post { playButton.text = if (value) "▶" else "Ⅱ" }
+                    postState()
+                }
+                "paused-for-cache", "seeking" -> {
+                    buffering = value
+                    postState()
+                }
+            }
+        }
+        override fun eventProperty(property: String, value: String) = Unit
+        override fun eventProperty(property: String, value: Double) {
+            when (property) {
+                "time-pos" -> positionMs = (value * 1000.0).toLong().coerceAtLeast(0L)
+                "duration" -> durationMs = (value * 1000.0).toLong().coerceAtLeast(0L)
+            }
+            postState()
+        }
+        override fun eventProperty(property: String, value: MPVNode) = Unit
+        override fun event(eventId: Int, data: MPVNode) {
+            if (eventId == MPV.mpvEvent.MPV_EVENT_END_FILE) {
+                val reason = data["reason"]?.asInt()?.toInt()
+                val error = data["error"]?.asInt()?.toInt()
+                if (reason == 4 || (error != null && error < 0)) {
+                    main.post { listener?.onPlaybackError("libmpv 播放错误（reason=$reason, error=$error）") }
+                }
+            }
+            if (eventId == MPV.mpvEvent.MPV_EVENT_FILE_LOADED) {
+                durationMs = ((mpv.getPropertyDouble("duration") ?: 0.0) * 1000.0).toLong()
+                buffering = false
+                postState()
+                showControls(true)
+                scheduleHide()
+            }
+        }
+    }
+
+    private val logObserver = object : MPV.LogObserver {
+        override fun logMessage(prefix: String, level: Int, text: String) {
+            if (level <= MPV.mpvLogLevel.MPV_LOG_LEVEL_ERROR) {
+                main.post { listener?.onPlaybackError("$prefix: ${text.trim()}") }
+            }
+        }
+    }
+
+    init {
+        setBackgroundColor(Color.BLACK)
+        addView(surface, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        buildControls()
+        addView(controls, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+
+        mpv.addObserver(observer)
+        mpv.addLogObserver(logObserver)
+        setRuntimeOption("hwdec", "auto")
+        setRuntimeOption("vo", "gpu")
+        setRuntimeOption("video-sync", "audio")
+        setRuntimeOption("interpolation", "no")
+        setRuntimeOption("deband", "no")
+        setRuntimeOption("scale", "bilinear")
+        setRuntimeOption("cscale", "bilinear")
+        setRuntimeOption("dscale", "bilinear")
+        setRuntimeOption("cache", "yes")
+        setRuntimeOption("cache-secs", "18")
+        setRuntimeOption("demuxer-max-bytes", "32MiB")
+        setRuntimeOption("demuxer-max-back-bytes", "8MiB")
+        setRuntimeOption("force-window", "no")
+        setRuntimeOption("user-agent", PC_USER_AGENT)
+        setRuntimeOption("referrer", BILIBILI_REFERER)
+        mpv.observeProperty("time-pos", MPV.mpvFormat.MPV_FORMAT_DOUBLE)
+        mpv.observeProperty("duration", MPV.mpvFormat.MPV_FORMAT_DOUBLE)
+        mpv.observeProperty("pause", MPV.mpvFormat.MPV_FORMAT_FLAG)
+        mpv.observeProperty("paused-for-cache", MPV.mpvFormat.MPV_FORMAT_FLAG)
+        mpv.observeProperty("seeking", MPV.mpvFormat.MPV_FORMAT_FLAG)
+        mpv.observeProperty("cache-buffering-state", MPV.mpvFormat.MPV_FORMAT_INT64)
+
+        // Register after MPV has been created so an already-live Surface is attached.
+        surface.holder.addCallback(this)
+    }
+
+    private fun setRuntimeOption(name: String, value: String) {
+        runCatching { mpv.command("set", name, value) }
+    }
+
+    private fun buildControls() {
+        val center = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        addTransport(center, "|◀", 42) { listener?.onPrevious() }
+        addTransport(center, "↶5", 44) { seekBy(-5_000L) }
+        playButton.apply {
+            text = "▶"
+            textSize = 23f
+            gravity = Gravity.CENTER
+            setTextColor(Color.BLACK)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.WHITE)
+            }
+            setOnClickListener { togglePause() }
+        }
+        center.addView(playButton, LinearLayout.LayoutParams(dp(54), dp(54)).apply {
+            leftMargin = dp(5); rightMargin = dp(5)
+        })
+        addTransport(center, "↷15", 44) { seekBy(15_000L) }
+        addTransport(center, "▶|", 42) { listener?.onNext() }
+        controls.addView(center, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.CENTER
+        })
+
+        val bottom = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(4), dp(12), dp(7))
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0x00000000, 0xb0000000.toInt()))
+        }
+        seekBar.max = 1000
+        seekBar.progressTintList = android.content.res.ColorStateList.valueOf(0xff00a1d6.toInt())
+        seekBar.thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+        seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) {
+                if (fromUser && durationMs > 0) timeLabel.text =
+                    "${formatTime(durationMs * progress / 1000L)}  ·  ${formatTime(durationMs)}"
+            }
+            override fun onStartTrackingTouch(bar: SeekBar) {
+                seekingByUser = true
+                main.removeCallbacks(hideRunnable)
+            }
+            override fun onStopTrackingTouch(bar: SeekBar) {
+                if (durationMs > 0) seekTo(durationMs * bar.progress / 1000L)
+                seekingByUser = false
+                scheduleHide()
+            }
+        })
+        bottom.addView(seekBar, LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(26)))
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        timeLabel.text = "00:00  ·  00:00"
+        timeLabel.textSize = 13f
+        timeLabel.setTextColor(Color.WHITE)
+        row.addView(timeLabel, LinearLayout.LayoutParams(0, dp(28), 1f))
+        stateLabel.textSize = 11f
+        stateLabel.setTextColor(0xffcfcfcf.toInt())
+        row.addView(stateLabel)
+        addTransport(row, "⚙", 38) { listener?.onSettings() }
+        bottom.addView(row)
+        controls.addView(bottom, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.BOTTOM
+        })
+    }
+
+    private fun addTransport(parent: LinearLayout, label: String, widthDp: Int, action: () -> Unit) {
+        val view = TextView(context).apply {
+            text = label
+            textSize = 17f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setOnClickListener { action(); scheduleHide() }
+        }
+        parent.addView(view, LinearLayout.LayoutParams(dp(widthDp), dp(54)))
+    }
+
+    fun playNetwork(videoUrl: String, audioUrl: String?) {
+        if (released.get()) return
+        val source = if (audioUrl.isNullOrBlank()) videoUrl else buildEdl(videoUrl, audioUrl)
+        runCatching {
+            mpv.command("loadfile", source, "replace")
+            mpv.setPropertyBoolean("pause", false)
+        }.onFailure {
+            listener?.onPlaybackError(it.message ?: it.javaClass.simpleName)
+        }
+        main.post {
+            buffering = true
+            paused = false
+            playButton.text = "Ⅱ"
+            showControls(true)
+            scheduleHide()
+            postState()
+        }
+    }
+
+    fun playLegacySegments(urls: List<String>) {
+        if (urls.isEmpty()) return
+        val segments = urls.joinToString(";") { url ->
+            val bytes = url.toByteArray(Charsets.UTF_8).size
+            "!no_chapters;%$bytes%$url"
+        }
+        mpv.command("loadfile", "edl://$segments", "replace")
+        mpv.setPropertyBoolean("pause", false)
+    }
+
+    private fun buildEdl(videoUrl: String, audioUrl: String): String {
+        val videoLength = videoUrl.toByteArray(Charsets.UTF_8).size
+        val audioLength = audioUrl.toByteArray(Charsets.UTF_8).size
+        return "edl://!no_chapters;%$videoLength%$videoUrl;!new_stream;!no_chapters;%$audioLength%$audioUrl"
+    }
+
+    fun togglePause() {
+        if (released.get()) return
+        val next = !(mpv.getPropertyBoolean("pause") ?: paused)
+        mpv.setPropertyBoolean("pause", next)
+        paused = next
+        playButton.text = if (next) "▶" else "Ⅱ"
+        showControls(true)
+        scheduleHide()
+        postState()
+    }
+
+    fun pause() {
+        if (!released.get()) mpv.setPropertyBoolean("pause", true)
+    }
+
+    fun play() {
+        if (!released.get()) mpv.setPropertyBoolean("pause", false)
+    }
+
+    fun seekTo(positionMs: Long) {
+        if (released.get()) return
+        mpv.command("seek", (positionMs.coerceAtLeast(0L) / 1000.0).toString(), "absolute+exact")
+    }
+
+    private fun seekBy(deltaMs: Long) {
+        val current = mpv.getPropertyDouble("time-pos") ?: (positionMs / 1000.0)
+        val max = durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
+        seekTo(((current * 1000.0).toLong() + deltaMs).coerceIn(0L, max))
+    }
+
+    fun setVolumePercent(percent: Int) {
+        mpv.setPropertyInt("volume", percent.coerceIn(0, 100))
+    }
+
+    fun setPlaybackSpeed(speed: Double) {
+        mpv.setPropertyDouble("speed", speed.coerceIn(0.25, 4.0))
+    }
+
+    private fun postState() {
+        main.post {
+            if (released.get()) return@post
+            if (!seekingByUser) {
+                seekBar.progress = if (durationMs > 0L)
+                    (positionMs * 1000L / durationMs).toInt().coerceIn(0, 1000) else 0
+                timeLabel.text = "${formatTime(positionMs)}  ·  ${formatTime(durationMs)}"
+            }
+            stateLabel.text = if (buffering) "正在缓冲" else ""
+            listener?.onPlaybackState(paused, buffering, positionMs, durationMs)
+        }
+    }
+
+    private fun showControls(show: Boolean) {
+        visible = show
+        controls.animate().cancel()
+        controls.animate().alpha(if (show) 1f else 0f).setDuration(150).start()
+        controls.isEnabled = show
+    }
+
+    private fun scheduleHide() {
+        main.removeCallbacks(hideRunnable)
+        main.postDelayed(hideRunnable, 4_000)
+    }
+
+    private fun formatTime(ms: Long): String {
+        val seconds = ms.coerceAtLeast(0L) / 1000L
+        return String.format(Locale.US, "%02d:%02d", seconds / 60L, seconds % 60L)
+    }
+
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        if (released.get()) return
+        runCatching {
+            mpv.attachSurface(holder.surface)
+            surfaceAttached = true
+            mpv.setOptionString("force-window", "yes")
+            mpv.setPropertyString("vo", "gpu")
+        }.onFailure { listener?.onPlaybackError("libmpv 渲染初始化失败：${it.message}") }
+    }
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        if (!surfaceAttached || released.get()) return
+        mpv.setPropertyString("android-surface-size", "${width}x${height}")
+    }
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        if (released.get() || !surfaceAttached) return
+        runCatching {
+            mpv.setPropertyString("vo", "null")
+            mpv.setOptionString("force-window", "no")
+            mpv.detachSurface()
+        }
+        surfaceAttached = false
+    }
+
+    fun release() {
+        if (!released.compareAndSet(false, true)) return
+        main.removeCallbacksAndMessages(null)
+        runCatching { surface.holder.removeCallback(this) }
+        runCatching { if (surfaceAttached) mpv.detachSurface() }
+        runCatching { mpv.removeObserver(observer) }
+        runCatching { mpv.removeLogObserver(logObserver) }
+        Thread({ runCatching { mpv.close() } }, "MpvPlayback-release").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
+
+    companion object {
+        private const val PC_USER_AGENT =
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.2 Safari/605.1.15"
+        private const val BILIBILI_REFERER = "https://www.bilibili.com"
+    }
+}
