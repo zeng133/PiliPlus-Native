@@ -710,11 +710,73 @@ class VideoDetailActivity : Activity() {
     }
 
     private fun showPlaybackSettings() {
+        AlertDialog.Builder(this)
+            .setTitle("播放设置")
+            .setItems(arrayOf("播放速度", "音轨选择", "字幕选择", "画面比例")) { _, which ->
+                when (which) {
+                    0 -> showPlaybackSpeedDialog()
+                    1 -> showMpvTrackDialog("audio")
+                    2 -> showMpvTrackDialog("sub")
+                    3 -> showVideoAspectDialog()
+                }
+            }
+            .show()
+    }
+
+    private fun showPlaybackSpeedDialog() {
         val speeds = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0)
-        val labels = speeds.map { speed -> if (speed == 1.0) "1.0x（正常）" else "${speed}x" }.toTypedArray()
+        val labels = speeds.map { speed ->
+            if (speed == 1.0) "1.0x（正常）" else "${speed}x"
+        }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("播放速度")
             .setItems(labels) { _, which -> playerView.setPlaybackSpeed(speeds[which]) }
+            .show()
+    }
+
+    private fun showMpvTrackDialog(type: String) {
+        val tracks = playerView.getTracks().filter { it.type == type }
+        val disabledLabel = if (type == "audio") "关闭音频" else "关闭字幕"
+        val entries = listOf(disabledLabel) + tracks.map { track ->
+            buildString {
+                append(if (track.selected) "✓ " else "")
+                append(track.title.ifBlank { if (type == "audio") "音轨" else "字幕" })
+                if (track.language.isNotBlank()) append(" · ${track.language}")
+                if (track.codec.isNotBlank()) append(" · ${track.codec}")
+                if (track.external) append(" · 外挂")
+                append(" (#${track.id})")
+            }
+        }
+        if (tracks.isEmpty()) {
+            toast(if (type == "audio") "当前没有可切换的音轨" else "当前没有字幕轨")
+            return
+        }
+        val selected = tracks.indexOfFirst { it.selected }.let { if (it < 0) 0 else it + 1 }
+        AlertDialog.Builder(this)
+            .setTitle(if (type == "audio") "选择音轨" else "选择字幕")
+            .setSingleChoiceItems(entries.toTypedArray(), selected) { dialog, which ->
+                val track = tracks.getOrNull(which - 1)
+                if (type == "audio") playerView.selectAudioTrack(track?.id)
+                else playerView.selectSubtitleTrack(track?.id)
+                dialog.dismiss()
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun showVideoAspectDialog() {
+        val aspects = listOf(
+            "自动" to "-1",
+            "16:9" to "16:9",
+            "4:3" to "4:3",
+            "1:1" to "1:1",
+            "2.35:1" to "2.35:1",
+        )
+        AlertDialog.Builder(this)
+            .setTitle("画面比例")
+            .setItems(aspects.map { it.first }.toTypedArray()) { _, which ->
+                playerView.setVideoAspect(aspects[which].second)
+            }
             .show()
     }
 
