@@ -63,6 +63,8 @@ class MpvPlaybackView @JvmOverloads constructor(
     private var surfaceAttached = false
     private var loadSequence = 0
     private var loadTimeoutRunnable: Runnable? = null
+    private var activeLoadKind: String = "unknown"
+    private val recentMpvLogs = java.util.ArrayDeque<String>()
     private var paused = true
     private var buffering = false
     private var positionMs = 0L
@@ -207,10 +209,11 @@ class MpvPlaybackView @JvmOverloads constructor(
                     ?: errorNode?.asString()?.toIntOrNull()
                 val failed = reason == 4 || reasonText == "error" || (error != null && error < 0)
                 val details = data.toJson()
+                rememberMpvLog("EVENT_END_FILE: $details")
                 main.post {
                     if (released.get()) return@post
-                    cancelLoadTimeout()
                     if (failed) {
+                        cancelLoadTimeout()
                         buffering = false
                         paused = true
                         postState()
@@ -218,12 +221,19 @@ class MpvPlaybackView @JvmOverloads constructor(
                     }
                 }
             }
+            if (eventId == MPV.mpvEvent.MPV_EVENT_START_FILE) {
+                rememberMpvLog("EVENT_START_FILE: ${data.toJson()}")
+            }
             if (eventId == MPV.mpvEvent.MPV_EVENT_FILE_LOADED) {
+                rememberMpvLog("EVENT_FILE_LOADED: ${data.toJson()}")
                 main.post {
                     if (released.get()) return@post
                     cancelLoadTimeout()
                     durationMs = ((mpv.getPropertyDouble("duration") ?: 0.0) * 1000.0).toLong()
                     buffering = false
+                    if (activeLoadKind.contains("单视频轨诊断")) {
+                        listener?.onPlaybackDiagnostic("单视频轨已经成功打开；这说明 CDN/HTTP 基本可达，问题集中在 DASH 音视频 EDL 合流路径。当前诊断播放可能没有声音。")
+                    }
                     postState()
                     showControls(true)
                     scheduleHide()
@@ -236,16 +246,35 @@ class MpvPlaybackView @JvmOverloads constructor(
         override fun logMessage(prefix: String, level: Int, text: String) {
             // Keep the detailed libmpv reason visible. Retry still happens only once
             // through END_FILE, not for every HTTP/demux log line.
-            if (level <= MPV.mpvLogLevel.MPV_LOG_LEVEL_WARN) {
-                val message = "$prefix: ${text.trim()}".take(700)
+            val trimmed = text.trim()
+            val relevant = level <= MPV.mpvLogLevel.MPV_LOG_LEVEL_INFO ||
+                prefix.contains("ffmpeg", true) || prefix.contains("stream", true) ||
+                prefix.contains("demux", true) || prefix.contains("edl", true)
+            if (relevant && trimmed.isNotEmpty()) {
+                val message = "$prefix: $trimmed".take(700)
+                rememberMpvLog("L$level $message")
                 if (level <= MPV.mpvLogLevel.MPV_LOG_LEVEL_ERROR) {
                     Log.e("PiliPlus-MPV", message)
-                } else {
+                    emitDiagnostic(message)
+                } else if (level <= MPV.mpvLogLevel.MPV_LOG_LEVEL_WARN) {
                     Log.w("PiliPlus-MPV", message)
+                    emitDiagnostic(message)
+                } else {
+                    Log.i("PiliPlus-MPV", message)
                 }
-                emitDiagnostic(message)
             }
         }
+    }
+
+    private fun rememberMpvLog(message: String) {
+        synchronized(recentMpvLogs) {
+            if (recentMpvLogs.size >= 24) recentMpvLogs.removeFirst()
+            recentMpvLogs.addLast(message.take(500))
+        }
+    }
+
+    private fun recentMpvLogSummary(): String = synchronized(recentMpvLogs) {
+        recentMpvLogs.toList().takeLast(12).joinToString(" || ")
     }
 
     private fun emitDiagnostic(message: String) {
@@ -448,6 +477,7 @@ class MpvPlaybackView @JvmOverloads constructor(
         val hosts = Regex("https?://([^/:;]+)").findAll(source)
             .map { it.groupValues[1] }.distinct().take(4).joinToString(",")
         val description = "$kind；host=${hosts.ifBlank { "unknown" }}；sourceLength=${source.length}"
+        activeLoadKind = kind
         val timeout = Runnable {
             if (released.get() || sequence != loadSequence) return@Runnable
             loadTimeoutRunnable = null
@@ -458,15 +488,21 @@ class MpvPlaybackView @JvmOverloads constructor(
             val cacheTime = runCatching { mpv.getPropertyDouble("demuxer-cache-time") }.getOrNull()
             val demuxer = runCatching { mpv.getPropertyString("demuxer") }.getOrNull()
             val format = runCatching { mpv.getPropertyString("file-format") }.getOrNull()
+            val path = runCatching { mpv.getPropertyString("path") }.getOrNull()
+            val streamPath = runCatching { mpv.getPropertyString("stream-open-filename") }.getOrNull()
+            val playlistPos = runCatching { mpv.getPropertyInt("playlist-pos") }.getOrNull()
+            val playlistCount = runCatching { mpv.getPropertyInt("playlist-count") }.getOrNull()
             val cachedPause = runCatching { mpv.getPropertyBoolean("paused-for-cache") }.getOrNull()
             val networkTimeout = runCatching { mpv.getPropertyString("network-timeout") }.getOrNull()
-            val message = "MPV 载入超时（30秒）；$description；idle=$idle；core-idle=$coreIdle；paused-for-cache=$cachedPause；demuxer=${demuxer ?: "<empty>"}；format=${format ?: "<empty>"}；cache=${cache ?: "null"}；cacheTime=${cacheTime ?: "null"}；networkTimeout=${networkTimeout ?: "null"}"
+            val logs = recentMpvLogSummary()
+            val message = "MPV 载入超时（12秒）；$description；idle=$idle；core-idle=$coreIdle；paused-for-cache=$cachedPause；demuxer=${demuxer ?: "<empty>"}；format=${format ?: "<empty>"}；path=${path ?: "<empty>"}；stream=${streamPath ?: "<empty>"}；playlist=$playlistPos/$playlistCount；cache=${cache ?: "null"}；cacheTime=${cacheTime ?: "null"}；networkTimeout=${networkTimeout ?: "null"}；logs=$logs"
             Log.e("PiliPlus-MPV", message)
             postState()
             emitDiagnostic(message)
+            listener?.onPlaybackError(message)
         }
         loadTimeoutRunnable = timeout
-        main.postDelayed(timeout, 30_000L)
+        main.postDelayed(timeout, 12_000L)
 
         try {
             // Reproduce media_kit NativePlayer.open(): stop/clear the playlist,
@@ -484,8 +520,8 @@ class MpvPlaybackView @JvmOverloads constructor(
             ).joinToString(",")
             val result = mpv.command("loadfile", source, "append", "-1", perMediaOptions)
             if (result < 0) throw IllegalStateException("MPV loadfile 失败：${mpv.errorString(result)}")
-            checkProperty(mpv.setPropertyInt("playlist-pos", 0), "选择第一个媒体")
             checkProperty(mpv.setPropertyBoolean("pause", false), "启动播放")
+            checkProperty(mpv.setPropertyInt("playlist-pos", 0), "选择第一个媒体")
             Log.i("PiliPlus-MPV", "loadfile accepted: $description")
         } catch (error: Throwable) {
             cancelLoadTimeout()
