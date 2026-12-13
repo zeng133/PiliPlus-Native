@@ -115,7 +115,7 @@ class VideoDetailActivity : FragmentActivity() {
         root.addView(top)
 
         playerView = FlutterPlaybackView(this).apply {
-            listener = object : MpvPlaybackView.Listener {
+            listener = object : FlutterPlaybackView.Listener {
                 override fun onPlaybackState(
                     paused: Boolean,
                     buffering: Boolean,
