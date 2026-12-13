@@ -50,5 +50,7 @@ dependencies {
     implementation("androidx.viewpager2:viewpager2:1.1.0")
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
-    implementation("io.github.aryan447:mpv-android-lib-android:0.1.1")
+    implementation("androidx.fragment:fragment-ktx:1.8.6")
+    debugImplementation("com.zeng133.piliplus_player:flutter_debug:1.0")
+    releaseImplementation("com.zeng133.piliplus_player:flutter_release:1.0")
 }
