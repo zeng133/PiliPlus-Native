@@ -89,12 +89,14 @@ class VideoRepository(private val http: BiliHttpClient) {
                 "gaia_source" to "pre-load",
                 "isGaiaAvoided" to "true",
                 "web_location" to "1315873",
-                "try_look" to "1",
                 "dm_img_list" to "[]",
                 "dm_img_str" to randomDmString(16, 64),
                 "dm_cover_img_str" to randomDmString(32, 128),
                 "dm_img_inter" to """{"ds":[],"wh":[0,0,0],"of":[0,0,0]}""",
-            ),
+            ).apply {
+                // Original PiliPlus only enables try_look for anonymous playback.
+                if (accountId.isNullOrBlank()) put("try_look", "1")
+            },
             accountId,
         )
         val response = http.get(
