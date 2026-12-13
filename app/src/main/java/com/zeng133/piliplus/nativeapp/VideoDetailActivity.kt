@@ -27,6 +27,7 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ConcatenatingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.dash.DefaultDashChunkSource
@@ -74,6 +75,8 @@ class VideoDetailActivity : Activity() {
     private var commentsLoadingAid = 0L
     private var playbackCandidates: List<Pair<MediaStream, MediaStream?>> = emptyList()
     private var playbackCandidateIndex = 0
+    private var legacyPlaybackCandidates: List<List<MediaStream>> = emptyList()
+    private var legacyPlaybackIndex = 0
     private var playbackDataSourceFactory: DefaultHttpDataSource.Factory? = null
     private var activePlaybackQuality = 80
 
@@ -457,6 +460,13 @@ class VideoDetailActivity : Activity() {
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(requestHeaders)
 
+        playbackCandidates = emptyList()
+        legacyPlaybackCandidates = emptyList()
+        if (value.videoStreams.isEmpty() && value.legacyStreams.isNotEmpty()) {
+            prepareLegacyPlayback(value)
+            return
+        }
+
         // Port PiliPlus VideoUtils.findTargetVideo: choose the requested/nearest
         // supported quality first, then its codec preference (AVC before AV1).
         val availableVideoQualities = value.videoStreams.map { it.id }.distinct()
@@ -514,6 +524,42 @@ class VideoDetailActivity : Activity() {
         }
         runCatching { playCandidate(0, value.durationSeconds) }
             .onFailure { status.text = "播放源初始化失败：" + (it.message ?: it.javaClass.simpleName) }
+    }
+
+    /** Original PiliPlus falls back to durl when the playurl response has no DASH block. */
+    private fun prepareLegacyPlayback(value: PlayStream) {
+        val segments = value.legacyStreams
+        val maxBackupCount = segments.maxOfOrNull { it.backupUrls.size } ?: 0
+        legacyPlaybackCandidates = (0..maxBackupCount).map { backupIndex ->
+            segments.map { segment ->
+                val urls = listOf(segment.url) + segment.backupUrls
+                segment.copy(url = urls.getOrElse(backupIndex) { urls.first() })
+            }
+        }.take(8)
+        legacyPlaybackIndex = 0
+        if (legacyPlaybackCandidates.isEmpty()) {
+            status.text = "没有可用的 DURL 播放地址"
+            return
+        }
+        runCatching { playLegacyCandidate(0) }
+            .onFailure { status.text = "DURL 播放源初始化失败：" + (it.message ?: it.javaClass.simpleName) }
+    }
+
+    private fun playLegacyCandidate(index: Int) {
+        val exo = player ?: return
+        val httpFactory = playbackDataSourceFactory ?: error("播放网络请求尚未初始化")
+        val segments = legacyPlaybackCandidates.getOrNull(index) ?: return
+        legacyPlaybackIndex = index
+        val factory = ProgressiveMediaSource.Factory(httpFactory)
+        val sources = segments.map { segment ->
+            factory.createMediaSource(MediaItem.fromUri(segment.url))
+        }
+        val source = if (sources.size == 1) sources.first()
+            else ConcatenatingMediaSource(*sources.toTypedArray())
+        exo.setMediaSource(source)
+        exo.prepare()
+        exo.playWhenReady = true
+        status.text = "正在缓冲：兼容播放（线路 " + (index + 1) + "/" + legacyPlaybackCandidates.size + "）"
     }
 
     private fun buildTrackManifest(track: MediaStream, durationSeconds: Int, type: String): File {
@@ -577,8 +623,17 @@ class VideoDetailActivity : Activity() {
     }
 
     private fun tryNextPlaybackCandidate(): Boolean {
+        if (destroyed.get() || player == null) return false
+        if (playbackCandidates.isEmpty() && legacyPlaybackCandidates.isNotEmpty()) {
+            val next = legacyPlaybackIndex + 1
+            if (next >= legacyPlaybackCandidates.size) return false
+            return runCatching { playLegacyCandidate(next); true }.getOrElse {
+                legacyPlaybackIndex = next
+                tryNextPlaybackCandidate()
+            }
+        }
         val next = playbackCandidateIndex + 1
-        if (next >= playbackCandidates.size || destroyed.get() || player == null) return false
+        if (next >= playbackCandidates.size) return false
         return runCatching {
             playCandidate(next, stream?.durationSeconds ?: detail?.durationSeconds ?: 0)
             true
