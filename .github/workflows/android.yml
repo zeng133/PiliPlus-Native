@@ -42,6 +42,27 @@ jobs:
         run: |
           cd flutter_player
           flutter pub get
+          python3 - <<'PY'
+          from pathlib import Path
+
+          cache = Path.home() / ".pub-cache" / "git"
+          targets = {"media_kit_video", "media_kit_libs_android_video"}
+          patched = []
+          for gradle_file in cache.rglob("android/build.gradle"):
+              if gradle_file.parent.parent.name not in targets:
+                  continue
+              source = gradle_file.read_text()
+              updated = source.replace("compileSdkVersion 31", "compileSdkVersion 36")
+              if updated != source:
+                  gradle_file.write_text(updated)
+                  patched.append(str(gradle_file))
+          if len(patched) != 2:
+              raise SystemExit(
+                  f"Expected to patch both media_kit Android plugins, patched {len(patched)}: {patched}"
+              )
+          print("Updated media_kit Android plugin compileSdk to 36:")
+          print("\\n".join(patched))
+          PY
           flutter build aar
       - name: Build debug APK
         run: gradle --no-daemon assembleDebug
