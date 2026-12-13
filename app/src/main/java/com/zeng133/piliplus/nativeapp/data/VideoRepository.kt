@@ -4,6 +4,7 @@ import com.zeng133.piliplus.nativeapp.model.MediaStream
 import com.zeng133.piliplus.nativeapp.model.PlayQuality
 import com.zeng133.piliplus.nativeapp.model.PlayStream
 import com.zeng133.piliplus.nativeapp.model.VideoDetail
+import com.zeng133.piliplus.nativeapp.model.VideoComment
 import com.zeng133.piliplus.nativeapp.model.VideoPage
 import com.zeng133.piliplus.nativeapp.network.BiliHttpClient
 import com.zeng133.piliplus.nativeapp.network.WbiSigner
@@ -148,6 +149,48 @@ class VideoRepository(private val http: BiliHttpClient) {
             )
         }
         return result.filter { it.url.isNotBlank() }
+    }
+
+    /** Loads the first page of UGC comments using Bilibili's public reply endpoint. */
+    fun loadComments(aid: Long, accountId: String? = null, page: Int = 1): List<VideoComment> {
+        val response = http.get(
+            "/x/v2/reply/main",
+            accountId,
+            mapOf(
+                "oid" to aid.toString(),
+                "type" to "1",
+                "mode" to "3",
+                "next" to "0",
+                "pn" to page.toString(),
+                "ps" to "20",
+            ),
+        )
+        val body = response.use { it.body?.string().orEmpty() }
+        if (!response.isSuccessful) throw IOException("Comments HTTP ${response.code}")
+        val root = JSONObject(body)
+        if (root.optInt("code", -1) != 0) {
+            throw IOException(root.optString("message", "评论加载失败"))
+        }
+        val replies = root.optJSONObject("data")?.optJSONArray("replies")
+            ?: return emptyList()
+        return buildList {
+            for (i in 0 until replies.length()) {
+                val item = replies.optJSONObject(i) ?: continue
+                val member = item.optJSONObject("member") ?: JSONObject()
+                val content = item.optJSONObject("content") ?: JSONObject()
+                add(
+                    VideoComment(
+                        id = item.optLong("rpid"),
+                        username = member.optString("uname", "用户"),
+                        avatar = normalizeUrl(member.optString("avatar")),
+                        message = content.optString("message"),
+                        likeCount = item.optLong("like"),
+                        replyCount = item.optLong("rcount"),
+                        publishTime = item.optLong("ctime"),
+                    )
+                )
+            }
+        }
     }
 
     private fun sign(params: Map<String, String>, accountId: String?): Map<String, String> {
