@@ -3,8 +3,8 @@ package com.zeng133.piliplus.nativeapp
 import android.app.Activity
 import android.graphics.Typeface
 import android.os.Bundle
+import android.util.TypedValue
 import android.view.Gravity
-import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -14,9 +14,11 @@ class OpenSourceLicensesActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        val backgroundValue = TypedValue()
+        theme.resolveAttribute(android.R.attr.colorBackground, backgroundValue, true)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(resources.getColor(R.color.background))
+            setBackgroundColor(backgroundValue.data)
         }
         val toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
