@@ -574,7 +574,9 @@ class VideoDetailActivity : Activity() {
             }.thenByDescending { it.bandwidth }
         )
 
-        // PiliPlus mobile audio preference: 192K (id 30280), then lower fallback.
+        // Match PiliPlus' default Wi-Fi audio preference: Hi-Res first,
+        // then Dolby, 192K, 132K and 64K. The previous native code capped
+        // selection at rank 40, silently discarding Hi-Res and Dolby tracks.
         fun audioRank(id: Int): Int = when (id) {
             30251 -> 60
             30255, 30250 -> 50
@@ -584,8 +586,8 @@ class VideoDetailActivity : Activity() {
             else -> 0
         }
         val selectedAudioRank = value.audioStreams.map { audioRank(it.id) }
-            .filter { it <= 40 }.maxOrNull()
-            ?: value.audioStreams.minOfOrNull { audioRank(it.id) }
+            .filter { it <= 60 }.maxOrNull()
+            ?: value.audioStreams.maxOfOrNull { audioRank(it.id) }
         val orderedAudios = value.audioStreams
             .filter { selectedAudioRank == null || audioRank(it.id) == selectedAudioRank }
             .sortedByDescending { it.bandwidth }
