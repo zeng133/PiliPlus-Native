@@ -15,6 +15,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".OpenSourceLicensesActivity" android:exported="false" />
             <activity android:name=".SearchActivity" android:exported="false" />
             <activity android:name=".VideoDetailActivity" android:exported="false" />
             <activity android:name=".account.LoginActivity" android:exported="false" />
