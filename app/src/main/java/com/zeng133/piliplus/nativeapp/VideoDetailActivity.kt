@@ -44,6 +44,8 @@ class VideoDetailActivity : Activity() {
     private lateinit var repository: VideoRepository
     private lateinit var http: BiliHttpClient
     private lateinit var playerView: MpvPlaybackView
+    private lateinit var toolbarView: View
+    private lateinit var detailScrollView: View
     private lateinit var content: LinearLayout
     private lateinit var status: TextView
     private lateinit var titleView: TextView
@@ -60,6 +62,9 @@ class VideoDetailActivity : Activity() {
     private var introExpanded = false
     private var requestGeneration = 0
     private var finishingPage = false
+    private var fullscreen = false
+    private var savedSystemUiVisibility = 0
+    private var normalPlayerHeight = 0
     private var commentsLoadedAid = 0L
     private var commentsLoadingAid = 0L
     private var playbackCandidates: List<Pair<MediaStream, MediaStream?>> = emptyList()
@@ -97,6 +102,7 @@ class VideoDetailActivity : Activity() {
             setTypeface(null, Typeface.BOLD)
             setTextColor(textColor())
         })
+        toolbarView = top
         root.addView(top)
 
         playerView = MpvPlaybackView(this).apply {
@@ -125,11 +131,14 @@ class VideoDetailActivity : Activity() {
                 override fun onPrevious() = switchPart(-1)
                 override fun onNext() = switchPart(1)
                 override fun onSettings() = showPlaybackSettings()
+                override fun onFullscreen() = toggleFullscreen()
             }
         }
-        root.addView(playerView, LinearLayout.LayoutParams(-1, dp(220)))
+        normalPlayerHeight = dp(220)
+        root.addView(playerView, LinearLayout.LayoutParams(-1, normalPlayerHeight))
 
         val scroll = ScrollView(this).apply { clipToPadding = false }
+        detailScrollView = scroll
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(12), dp(16), dp(28))
@@ -666,7 +675,73 @@ class VideoDetailActivity : Activity() {
 
     private fun canUpdateUi(): Boolean = !destroyed.get() && !isFinishing && !isDestroyed
 
+    private fun toggleFullscreen() {
+        if (!::playerView.isInitialized) return
+        val decor = window.decorView
+        if (!fullscreen) {
+            fullscreen = true
+            savedSystemUiVisibility = decor.systemUiVisibility
+            normalPlayerHeight = playerView.layoutParams.height.takeIf { it > 0 } ?: dp(220)
+            toolbarView.visibility = View.GONE
+            detailScrollView.visibility = View.GONE
+            if (::status.isInitialized) status.visibility = View.GONE
+            (playerView.layoutParams as? LinearLayout.LayoutParams)?.let {
+                it.height = LinearLayout.LayoutParams.MATCH_PARENT
+                playerView.layoutParams = it
+            }
+            decor.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_FULLSCREEN
+                    or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                )
+        } else {
+            exitFullscreen()
+        }
+        playerView.requestLayout()
+    }
+
+    private fun exitFullscreen() {
+        if (!fullscreen) return
+        fullscreen = false
+        toolbarView.visibility = View.VISIBLE
+        detailScrollView.visibility = View.VISIBLE
+        if (::status.isInitialized) status.visibility = View.VISIBLE
+        (playerView.layoutParams as? LinearLayout.LayoutParams)?.let {
+            it.height = normalPlayerHeight.takeIf { height -> height > 0 } ?: dp(220)
+            playerView.layoutParams = it
+        }
+        window.decorView.systemUiVisibility = savedSystemUiVisibility
+        playerView.requestLayout()
+    }
+
+    private fun switchPart(offset: Int) {
+        val video = detail ?: return
+        val index = video.pages.indexOfFirst { it.cid == selectedCid }
+        val target = video.pages.getOrNull(index + offset) ?: return
+        if (target.cid == selectedCid) return
+        selectedCid = target.cid
+        resetPlaybackForNewRequest()
+        renderDetail(video)
+        loadStream()
+    }
+
+    private fun showPlaybackSettings() {
+        val speeds = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0)
+        val labels = speeds.map { speed -> if (speed == 1.0) "1.0x（正常）" else "\${speed}x" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("播放速度")
+            .setItems(labels) { _, which -> playerView.setPlaybackSpeed(speeds[which]) }
+            .show()
+    }
+
     private fun closeDetailPage() {
+        if (fullscreen) {
+            exitFullscreen()
+            return
+        }
         if (finishingPage) return
         finishingPage = true
         runCatching { if (::playerView.isInitialized) playerView.pause() }
