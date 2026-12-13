@@ -58,6 +58,9 @@ class MainActivity : Activity() {
         setContentView(R.layout.activity_main)
 
         toolbarTitle = findViewById(R.id.toolbar_title)
+        findViewById<TextView>(R.id.toolbar_search).setOnClickListener {
+            startActivity(Intent(this, SearchActivity::class.java))
+        }
         bottomNavigation = findViewById(R.id.bottom_navigation)
         contentContainer = findViewById(R.id.content_container)
 
