@@ -951,8 +951,14 @@ class SearchActivity : Activity() {
         private fun dp(value: Int) = (value * context.resources.displayMetrics.density + 0.5f).toInt()
         companion object {
             private fun resolveTextColor(context: Context, attr: Int, fallback: Int): Int {
-                val value = android.util.TypedValue()
-                return if (context.theme.resolveAttribute(attr, value, true)) value.data else fallback
+                val values = context.obtainStyledAttributes(intArrayOf(attr))
+                return try {
+                    values.getColorStateList(0)?.defaultColor ?: values.getColor(0, fallback)
+                } catch (_: Exception) {
+                    fallback
+                } finally {
+                    values.recycle()
+                }
             }
         }
     }
