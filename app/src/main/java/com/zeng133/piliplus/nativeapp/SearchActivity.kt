@@ -193,6 +193,11 @@ class SearchActivity : Activity() {
         resultArea.addView(refresh, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(resultArea, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
+        keywordInput.requestFocus()
+        keywordInput.post {
+            val inputManager = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+            inputManager.showSoftInput(keywordInput, InputMethodManager.SHOW_IMPLICIT)
+        }
 
         keywordInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
