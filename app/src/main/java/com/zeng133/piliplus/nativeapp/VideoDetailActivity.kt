@@ -135,6 +135,13 @@ class VideoDetailActivity : Activity() {
                     }
                 }
 
+                override fun onPlaybackDiagnostic(message: String) {
+                    if (!canUpdateUi()) return
+                    if (status.text.startsWith("正在缓冲") || status.text.startsWith("MPV 配置")) {
+                        status.text = "播放器诊断：$message"
+                    }
+                }
+
                 override fun onPrevious() = switchPart(-1)
                 override fun onNext() = switchPart(1)
                 override fun onSettings() = showPlaybackSettings()
