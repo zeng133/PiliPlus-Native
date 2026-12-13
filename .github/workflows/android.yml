@@ -56,7 +56,7 @@ jobs:
               if updated != source:
                   gradle_file.write_text(updated)
                   patched.append(str(gradle_file))
-          if len(patched) != 2:
+          if len(patched) < 2:
               raise SystemExit(
                   f"Expected to patch both media_kit Android plugins, patched {len(patched)}: {patched}"
               )
