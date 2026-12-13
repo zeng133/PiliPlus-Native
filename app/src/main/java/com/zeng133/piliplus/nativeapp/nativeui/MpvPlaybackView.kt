@@ -33,6 +33,7 @@ class MpvPlaybackView @JvmOverloads constructor(
     interface Listener {
         fun onPlaybackState(paused: Boolean, buffering: Boolean, positionMs: Long, durationMs: Long) {}
         fun onPlaybackError(message: String) {}
+        fun onPlaybackDiagnostic(message: String) {}
         fun onPrevious() {}
         fun onNext() {}
         fun onSettings() {}
@@ -40,7 +41,16 @@ class MpvPlaybackView @JvmOverloads constructor(
         fun onFullscreenRequest(enter: Boolean) {}
     }
 
+    private val pendingDiagnostics = ArrayList<String>()
     var listener: Listener? = null
+        set(value) {
+            field = value
+            if (value != null && pendingDiagnostics.isNotEmpty()) {
+                val messages = pendingDiagnostics.toList()
+                pendingDiagnostics.clear()
+                main.post { messages.forEach(value::onPlaybackDiagnostic) }
+            }
+        }
     private val main = Handler(Looper.getMainLooper())
     private val released = AtomicBoolean(false)
     private val surface = SurfaceView(context).apply { setBackgroundColor(Color.BLACK) }
@@ -214,12 +224,21 @@ class MpvPlaybackView @JvmOverloads constructor(
 
     private val logObserver = object : MPV.LogObserver {
         override fun logMessage(prefix: String, level: Int, text: String) {
-            // MPV can emit several low-level HTTP/demux log lines for one failure.
-            // Retry only on END_FILE; otherwise one HTTP response can consume many
-            // backup URLs in a burst.
+            // Keep the detailed libmpv reason visible. Retry still happens only once
+            // through END_FILE, not for every HTTP/demux log line.
             if (level <= MPV.mpvLogLevel.MPV_LOG_LEVEL_ERROR) {
-                Log.e("PiliPlus-MPV", "$prefix: ${text.trim()}")
+                val message = "$prefix: ${text.trim()}".take(700)
+                Log.e("PiliPlus-MPV", message)
+                emitDiagnostic(message)
             }
+        }
+    }
+
+    private fun emitDiagnostic(message: String) {
+        main.post {
+            val current = listener
+            if (current != null) current.onPlaybackDiagnostic(message)
+            else if (pendingDiagnostics.size < 8) pendingDiagnostics.add(message)
         }
     }
 
@@ -255,10 +274,13 @@ class MpvPlaybackView @JvmOverloads constructor(
         setRuntimeOption("scale", "bilinear")
         setRuntimeOption("cscale", "bilinear")
         setRuntimeOption("dscale", "bilinear")
+        // Match the original PiliPlus defaults (4 MiB / 16 seconds), rather than
+        // reserving 40 MiB of demux cache on low-memory MT6580 hardware.
         setRuntimeOption("cache", "yes")
-        setRuntimeOption("cache-secs", "18")
-        setRuntimeOption("demuxer-max-bytes", "32MiB")
-        setRuntimeOption("demuxer-max-back-bytes", "8MiB")
+        setRuntimeOption("cache-secs", "16")
+        setRuntimeOption("demuxer-hysteresis-secs", "10.667")
+        setRuntimeOption("demuxer-max-bytes", "4194304")
+        setRuntimeOption("demuxer-max-back-bytes", "4194304")
         setRuntimeOption("force-window", "no")
         setRuntimeOption("user-agent", PC_USER_AGENT)
         setRuntimeOption("referrer", BILIBILI_REFERER)
@@ -287,7 +309,14 @@ class MpvPlaybackView @JvmOverloads constructor(
     }
 
     private fun setRuntimeOption(name: String, value: String) {
-        runCatching { mpv.command("set", name, value) }
+        runCatching {
+            val result = mpv.command("set", name, value)
+            if (result < 0) {
+                emitDiagnostic("MPV 配置 $name=$value 失败：${mpv.errorString(result)}")
+            }
+        }.onFailure {
+            emitDiagnostic("MPV 配置 $name=$value 异常：${it.message}")
+        }
     }
 
     private fun buildControls() {
@@ -382,9 +411,16 @@ class MpvPlaybackView @JvmOverloads constructor(
         if (released.get()) return
         val source = if (audioUrl.isNullOrBlank()) videoUrl else buildEdl(videoUrl, audioUrl)
         runCatching {
-            mpv.command("loadfile", source, "replace")
-            mpv.setPropertyBoolean("pause", false)
+            val result = mpv.command("loadfile", source, "replace")
+            if (result < 0) {
+                throw IllegalStateException("MPV loadfile 失败：${mpv.errorString(result)}")
+            }
+            val playResult = mpv.setPropertyBoolean("pause", false)
+            if (playResult < 0) {
+                throw IllegalStateException("MPV 启动播放失败：${mpv.errorString(playResult)}")
+            }
         }.onFailure {
+            emitDiagnostic(it.message ?: it.javaClass.simpleName)
             listener?.onPlaybackError(it.message ?: it.javaClass.simpleName)
         }
         main.post {
@@ -408,9 +444,8 @@ class MpvPlaybackView @JvmOverloads constructor(
     }
 
     private fun buildEdl(videoUrl: String, audioUrl: String): String {
-        val videoLength = videoUrl.toByteArray(Charsets.UTF_8).size
-        val audioLength = audioUrl.toByteArray(Charsets.UTF_8).size
-        return "edl://!no_chapters;%$videoLength%$videoUrl;!new_stream;!no_chapters;%$audioLength%$audioUrl"
+        // Match media_kit's streaming EDL lengths (network URLs are ASCII).
+        return "edl://!no_chapters;%${videoUrl.length}%$videoUrl;!new_stream;!no_chapters;%${audioUrl.length}%$audioUrl"
     }
 
     fun togglePause() {
