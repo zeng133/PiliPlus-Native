@@ -7,6 +7,8 @@ import android.os.Handler
 import android.os.Looper
 import android.util.AttributeSet
 import android.view.Gravity
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.widget.FrameLayout
@@ -30,6 +32,7 @@ class MpvPlaybackView @JvmOverloads constructor(
         fun onPrevious() {}
         fun onNext() {}
         fun onSettings() {}
+        fun onFullscreen() {}
     }
 
     var listener: Listener? = null
@@ -48,6 +51,31 @@ class MpvPlaybackView @JvmOverloads constructor(
     private var durationMs = 0L
     private var seekingByUser = false
     private var visible = true
+    private var longPressing = false
+    private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onSingleTapConfirmed(event: MotionEvent): Boolean {
+            showControls(!visible)
+            if (visible) scheduleHide()
+            return true
+        }
+
+        override fun onDoubleTap(event: MotionEvent): Boolean {
+            when {
+                event.x < width / 3f -> seekBy(-5_000L)
+                event.x > width * 2f / 3f -> seekBy(15_000L)
+                else -> togglePause()
+            }
+            showControls(true)
+            scheduleHide()
+            return true
+        }
+
+        override fun onLongPress(event: MotionEvent) {
+            longPressing = true
+            mpv.setPropertyDouble("speed", 2.0)
+            main.post { stateLabel.text = "2.0x" }
+        }
+    })
 
     private val mpv = MPV(context.applicationContext)
     private val hideRunnable = Runnable { showControls(false) }
@@ -110,6 +138,18 @@ class MpvPlaybackView @JvmOverloads constructor(
 
     init {
         setBackgroundColor(Color.BLACK)
+        surface.keepScreenOn = true
+        surface.setOnTouchListener { _, event ->
+            gestureDetector.onTouchEvent(event)
+            if (event.action == MotionEvent.ACTION_UP || event.action == MotionEvent.ACTION_CANCEL) {
+                if (longPressing) {
+                    longPressing = false
+                    mpv.setPropertyDouble("speed", 1.0)
+                    stateLabel.text = ""
+                }
+            }
+            true
+        }
         addView(surface, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         buildControls()
         addView(controls, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -210,6 +250,7 @@ class MpvPlaybackView @JvmOverloads constructor(
         stateLabel.setTextColor(0xffcfcfcf.toInt())
         row.addView(stateLabel)
         addTransport(row, "⚙", 38) { listener?.onSettings() }
+        addTransport(row, "⛶", 38) { listener?.onFullscreen() }
         bottom.addView(row)
         controls.addView(bottom, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
             gravity = Gravity.BOTTOM
