@@ -9,6 +9,9 @@ import com.zeng133.piliplus.nativeapp.model.VideoPage
 import com.zeng133.piliplus.nativeapp.network.BiliHttpClient
 import com.zeng133.piliplus.nativeapp.network.WbiSigner
 import org.json.JSONObject
+import org.json.JSONArray
+import android.util.Base64
+import java.security.SecureRandom
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
@@ -86,13 +89,18 @@ class VideoRepository(private val http: BiliHttpClient) {
                 "web_location" to "1315873",
                 "try_look" to "1",
                 "dm_img_list" to "[]",
-                "dm_img_str" to "1111111111111111",
-                "dm_cover_img_str" to "11111111111111111111111111111111",
+                "dm_img_str" to randomDmString(16, 64),
+                "dm_cover_img_str" to randomDmString(32, 128),
                 "dm_img_inter" to """{"ds":[],"wh":[0,0,0],"of":[0,0,0]}""",
             ),
             accountId,
         )
-        val response = http.get("/x/player/wbi/playurl", accountId, params)
+        val response = http.get(
+            "/x/player/wbi/playurl",
+            accountId,
+            params,
+            headers = mapOf("User-Agent" to "Dart/3.6 (dart:io)"),
+        )
         val body = response.use { it.body?.string().orEmpty() }
         if (!response.isSuccessful) throw IOException("Play URL HTTP ${response.code}")
         val root = JSONObject(body)
@@ -102,7 +110,15 @@ class VideoRepository(private val http: BiliHttpClient) {
         val data = root.optJSONObject("data") ?: throw IOException("播放数据为空")
         val dash = data.optJSONObject("dash")
         val videos = parseStreams(dash?.optJSONArray("video"))
-        val audios = parseStreams(dash?.optJSONArray("audio"))
+        val audioItems = JSONArray()
+        dash?.optJSONObject("flac")?.optJSONObject("audio")?.let(audioItems::put)
+        dash?.optJSONObject("dolby")?.optJSONArray("audio")?.let { items ->
+            for (i in 0 until items.length()) audioItems.put(items.optJSONObject(i))
+        }
+        dash?.optJSONArray("audio")?.let { items ->
+            for (i in 0 until items.length()) audioItems.put(items.optJSONObject(i))
+        }
+        val audios = parseStreams(audioItems)
         val formats = ArrayList<PlayQuality>()
         val formatJson = data.optJSONArray("support_formats")
         if (formatJson != null) {
@@ -136,8 +152,10 @@ class VideoRepository(private val http: BiliHttpClient) {
         for (i in 0 until array.length()) {
             val item = array.optJSONObject(i) ?: continue
             val backups = item.optJSONArray("backupUrl") ?: item.optJSONArray("backup_url")
-            val segmentBase = item.optJSONObject("SegmentBase")
+            // Match PiliPlus BaseItem.fromJson field names.
+            val segmentBase = item.optJSONObject("segmentBase")
                 ?: item.optJSONObject("segment_base")
+                ?: item.optJSONObject("SegmentBase")
                 ?: JSONObject()
             result += MediaStream(
                 id = item.optInt("id"),
@@ -200,6 +218,15 @@ class VideoRepository(private val http: BiliHttpClient) {
                 )
             }
         }
+    }
+
+    private fun randomDmString(minLength: Int, maxLength: Int): String {
+        val random = SecureRandom()
+        val length = minLength + random.nextInt(maxLength - minLength + 1)
+        val bytes = ByteArray(length) {
+            (0x26 + random.nextInt(0x59)).toByte()
+        }
+        return Base64.encodeToString(bytes, Base64.NO_WRAP).dropLast(2)
     }
 
     private fun sign(params: Map<String, String>, accountId: String?): Map<String, String> {
