@@ -54,3 +54,13 @@ data class MediaStream(
     val height: Int,
     val bandwidth: Long,
 )
+
+data class VideoComment(
+    val id: Long,
+    val username: String,
+    val avatar: String,
+    val message: String,
+    val likeCount: Long,
+    val replyCount: Long,
+    val publishTime: Long,
+)
