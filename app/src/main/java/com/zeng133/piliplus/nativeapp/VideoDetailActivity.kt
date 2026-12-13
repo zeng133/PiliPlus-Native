@@ -30,6 +30,7 @@ import androidx.media3.ui.PlayerView
 import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
 import com.zeng133.piliplus.nativeapp.data.VideoRepository
 import com.zeng133.piliplus.nativeapp.model.PlayStream
+import com.zeng133.piliplus.nativeapp.model.VideoComment
 import com.zeng133.piliplus.nativeapp.model.VideoDetail
 import com.zeng133.piliplus.nativeapp.network.BiliHttpClient
 import com.zeng133.piliplus.nativeapp.nativeui.NativeImageLoader
@@ -63,6 +64,8 @@ class VideoDetailActivity : Activity() {
     private var introExpanded = false
     private var requestGeneration = 0
     private var finishingPage = false
+    private var commentsLoadedAid = 0L
+    private var commentsLoadingAid = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -303,6 +306,68 @@ class VideoDetailActivity : Activity() {
         }
         content.addView(qualityRow)
         stream?.let(::renderStream)
+        loadComments(video)
+    }
+
+    private fun loadComments(video: VideoDetail) {
+        if (commentsLoadedAid == video.aid || commentsLoadingAid == video.aid) return
+        commentsLoadingAid = video.aid
+        content.addView(sectionTitle("评论"))
+        content.addView(label("正在加载评论…", 12f, false, secondaryColor()))
+        val accountId = AccountSessionStore(this).activeAccountId()
+        io.execute {
+            val result = runCatching { repository.loadComments(video.aid, accountId) }
+            main.post {
+                if (!canUpdateUi() || detail?.aid != video.aid) return@post
+                commentsLoadingAid = 0L
+                content.removeViews(
+                    (0 until content.childCount).firstOrNull {
+                        (content.getChildAt(it) as? TextView)?.text?.toString() == "评论"
+                    } ?: content.childCount,
+                    2.coerceAtMost(content.childCount)
+                )
+                result.onSuccess { comments ->
+                    commentsLoadedAid = video.aid
+                    content.addView(sectionTitle("评论（${comments.size}）"))
+                    if (comments.isEmpty()) {
+                        content.addView(label("暂时没有评论", 12f, false, secondaryColor()))
+                    } else {
+                        comments.take(12).forEach { comment ->
+                            content.addView(commentView(comment))
+                            content.addView(divider())
+                        }
+                    }
+                }.onFailure {
+                    content.addView(sectionTitle("评论"))
+                    content.addView(label("评论加载失败：${it.message.orEmpty()}", 12f, false, secondaryColor()))
+                }
+            }
+        }
+    }
+
+    private fun commentView(comment: VideoComment): View {
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(7), 0, dp(7))
+        }
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        head.addView(label(comment.username, 12f, true, secondaryColor()), LinearLayout.LayoutParams(0, -2, 1f))
+        val meta = buildString {
+            if (comment.likeCount > 0) append("♡ ${compact(comment.likeCount)}")
+            if (comment.replyCount > 0) {
+                if (isNotEmpty()) append("  ·  ")
+                append("${compact(comment.replyCount)} 条回复")
+            }
+        }
+        head.addView(label(meta, 10f, false, secondaryColor()))
+        column.addView(head)
+        column.addView(label(comment.message, 13f, false, textColor()))
+        val date = formatDate(comment.publishTime)
+        if (date.isNotBlank()) column.addView(label(date, 10f, false, secondaryColor()))
+        return column
     }
 
     private fun loadStream() {
