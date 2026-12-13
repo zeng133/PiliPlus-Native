@@ -5,6 +5,8 @@ import com.zeng133.piliplus.nativeapp.model.PlayQuality
 import com.zeng133.piliplus.nativeapp.model.PlayStream
 import com.zeng133.piliplus.nativeapp.model.VideoDetail
 import com.zeng133.piliplus.nativeapp.model.VideoComment
+import com.zeng133.piliplus.nativeapp.model.DanmakuItem
+import com.zeng133.piliplus.nativeapp.model.DanmakuProtoParser
 import com.zeng133.piliplus.nativeapp.model.VideoPage
 import com.zeng133.piliplus.nativeapp.network.BiliHttpClient
 import com.zeng133.piliplus.nativeapp.network.WbiSigner
@@ -216,6 +218,37 @@ class VideoRepository(private val http: BiliHttpClient) {
             )
         }
         return result.filter { it.url.isNotBlank() }
+    }
+
+    /** Loads one 6-minute danmaku segment, matching PiliPlus DmGrpc/DmUtils. */
+    fun loadDanmakuSegment(
+        cid: Long,
+        segmentIndex: Int,
+        accountId: String? = null,
+        bvid: String = "",
+    ): List<DanmakuItem> {
+        require(cid > 0L) { "弹幕 CID 无效" }
+        require(segmentIndex > 0) { "弹幕分段编号无效" }
+        val params = sign(
+            linkedMapOf(
+                "type" to "1",
+                "oid" to cid.toString(),
+                "segment_index" to segmentIndex.toString(),
+            ),
+            accountId,
+        )
+        val response = http.get(
+            "/x/v2/dm/wbi/web/seg.so",
+            accountId,
+            params,
+            headers = mapOf(
+                "Referer" to if (bvid.isBlank()) "https://www.bilibili.com/" else "https://www.bilibili.com/video/$bvid",
+                "User-Agent" to DESKTOP_USER_AGENT,
+            ),
+        )
+        val bytes = response.use { it.body?.bytes() ?: ByteArray(0) }
+        if (!response.isSuccessful) throw IOException("弹幕请求 HTTP ${response.code}")
+        return DanmakuProtoParser.parse(bytes)
     }
 
     /** Loads the first page of UGC comments using Bilibili's public reply endpoint. */
