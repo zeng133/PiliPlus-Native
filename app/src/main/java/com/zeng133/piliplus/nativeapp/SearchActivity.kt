@@ -335,7 +335,7 @@ class SearchActivity : Activity() {
         keywordInput.clearFocus()
         currentOrder = ""
         renderSortOptions()
-        loadPage(refresh = true)
+        loadPage(refreshPage = true)
     }
 
     private fun renderSortOptions() {
@@ -356,7 +356,7 @@ class SearchActivity : Activity() {
                     if (currentOrder == option.order) return@setOnClickListener
                     currentOrder = option.order
                     renderSortOptions()
-                    loadPage(refresh = true)
+                    loadPage(refreshPage = true)
                 }
             }
             sortRow.addView(chip, LinearLayout.LayoutParams(-2, dp(36)).apply {
