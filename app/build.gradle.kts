@@ -21,6 +21,9 @@ android {
         }
     }
 
+    // Match the original PiliPlus APK packaging: compress native libraries in the APK.
+    packagingOptions.jniLibs.useLegacyPackaging = true
+
     buildTypes {
         release {
             // Release Flutter AAR uses AOT and a stripped Flutter engine.
