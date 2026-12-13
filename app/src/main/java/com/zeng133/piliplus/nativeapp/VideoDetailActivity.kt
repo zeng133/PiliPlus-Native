@@ -463,25 +463,28 @@ class VideoDetailActivity : Activity() {
             return
         }
 
-        // Port PiliPlus VideoUtils.findTargetVideo: choose the requested/nearest
-        // supported quality first, then its codec preference (AVC before AV1).
-        val availableVideoQualities = value.videoStreams.map { it.id }.distinct()
-        val targetQuality = availableVideoQualities
-            .filter { it <= selectedQuality }
-            .maxOrNull()
-            ?: availableVideoQualities.minOrNull()
-            ?: value.quality
-        fun codecRank(codec: String): Int = when {
-            codec.startsWith("avc1", true) || codec.startsWith("avc3", true) -> 0
-            codec.startsWith("av01", true) -> 1
-            codec.startsWith("hev1", true) || codec.startsWith("hvc1", true) -> 2
-            codec.startsWith("dvh1", true) -> 3
-            else -> 4
+        // Port PiliPlus VideoUtils._findAvailableVideoQuality/findTargetVideo.
+        val qualityOptions = value.acceptQualityIds.ifEmpty {
+            value.acceptedQualities.map { it.id }.ifEmpty {
+                value.videoStreams.map { it.id }.distinct()
+            }
         }
+        val targetQuality = qualityOptions.filter { it <= selectedQuality }.maxOrNull()
+            ?: qualityOptions.minOrNull()
+            ?: value.quality
+        val targetFormat = value.acceptedQualities.firstOrNull { it.id == targetQuality }
         val targetVideos = value.videoStreams.filter { it.id == targetQuality }
+        val codecOptions = targetFormat?.codecs?.takeIf { it.isNotEmpty() }
+            ?: targetVideos.map { it.codecs }.filter { it.isNotBlank() }
+        // PiliPlus default preference is AVC, then AV1; only fall back to
+        // another codec when the format does not expose either preferred codec.
+        val preferredCodec = listOf("avc1", "av01")
+            .firstOrNull { prefix -> codecOptions.any { it.startsWith(prefix, true) } }
+            ?: codecOptions.firstOrNull()?.substringBefore(".")
         val orderedVideos = targetVideos.sortedWith(
-            compareBy<MediaStream> { codecRank(it.codecs) }
-                .thenByDescending { it.bandwidth }
+            compareBy<MediaStream> {
+                if (preferredCodec != null && it.codecs.startsWith(preferredCodec, true)) 0 else 1
+            }.thenByDescending { it.bandwidth }
         )
 
         // Match PiliPlus' mobile default audio target (192K) and rank fallback.
