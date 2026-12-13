@@ -76,6 +76,7 @@ class VideoDetailActivity : Activity() {
     private var danmakuCid = 0L
     private var danmakuGeneration = 0
     private val danmakuSegments = LinkedHashMap<Int, List<DanmakuItem>>()
+    private val attemptedDanmakuSegments = HashSet<Int>()
     private val loadingDanmakuSegments = HashSet<Int>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -425,6 +426,7 @@ class VideoDetailActivity : Activity() {
             danmakuGeneration++
             danmakuCid = cid
             danmakuSegments.clear()
+            attemptedDanmakuSegments.clear()
             loadingDanmakuSegments.clear()
             if (::playerView.isInitialized) playerView.setDanmakuItems(emptyList())
         }
@@ -473,7 +475,10 @@ class VideoDetailActivity : Activity() {
     }
 
     private fun requestDanmakuSegment(cid: Long, segmentIndex: Int) {
-        if (segmentIndex <= 0 || segmentIndex in danmakuSegments || segmentIndex in loadingDanmakuSegments) return
+        if (segmentIndex <= 0 || segmentIndex in danmakuSegments ||
+            segmentIndex in attemptedDanmakuSegments || segmentIndex in loadingDanmakuSegments
+        ) return
+        attemptedDanmakuSegments.add(segmentIndex)
         loadingDanmakuSegments.add(segmentIndex)
         val generation = danmakuGeneration
         val accountId = AccountSessionStore(this).activeAccountId()
