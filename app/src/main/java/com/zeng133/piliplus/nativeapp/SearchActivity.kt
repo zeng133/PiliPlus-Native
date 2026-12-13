@@ -402,7 +402,7 @@ class SearchActivity : Activity() {
             setPadding(0, dp(3), 0, dp(10))
         }
         words.forEachIndexed { index, word ->
-            val label = if (isTrending) "\${index + 1}. \${word.display}" else word.display
+            val label = if (isTrending) "${index + 1}. ${word.display}" else word.display
             chips.addView(keywordChip(label) { searchFromChip(word.keyword) },
                 LinearLayout.LayoutParams(-2, dp(34)).apply { rightMargin = dp(7) })
         }
@@ -417,7 +417,7 @@ class SearchActivity : Activity() {
             main.post {
                 if (destroyed || showingResults) return@post
                 result.onSuccess { trending.clear(); trending.addAll(it) }
-                    .onFailure { Toast.makeText(this, "热搜刷新失败：\${it.message}", Toast.LENGTH_SHORT).show() }
+                    .onFailure { Toast.makeText(this, "热搜刷新失败：${it.message}", Toast.LENGTH_SHORT).show() }
                 renderHome()
             }
         }
@@ -430,7 +430,7 @@ class SearchActivity : Activity() {
             main.post {
                 if (destroyed || showingResults) return@post
                 result.onSuccess { discover.clear(); discover.addAll(it) }
-                    .onFailure { Toast.makeText(this, "搜索发现刷新失败：\${it.message}", Toast.LENGTH_SHORT).show() }
+                    .onFailure { Toast.makeText(this, "搜索发现刷新失败：${it.message}", Toast.LENGTH_SHORT).show() }
                 renderHome()
             }
         }
@@ -689,11 +689,11 @@ class SearchActivity : Activity() {
                     adapter.submit(results.toList())
                     resultStatus.text = when {
                         results.isEmpty() -> "没有找到相关内容"
-                        totalResults > 0 -> "共找到 \${totalResults} 条结果 · 第 \${page} 页"
-                        else -> "已加载第 \${page} 页"
+                        totalResults > 0 -> "共找到 ${totalResults} 条结果 · 第 ${page} 页"
+                        else -> "已加载第 ${page} 页"
                     }
                 }.onFailure { error ->
-                    resultStatus.text = "搜索失败：\${error.message ?: "网络异常"}"
+                    resultStatus.text = "搜索失败：${error.message ?: "网络异常"}"
                     if (results.isNotEmpty()) Toast.makeText(this, "加载失败，请稍后重试", Toast.LENGTH_SHORT).show()
                 }
             }
@@ -710,10 +710,10 @@ class SearchActivity : Activity() {
             })
         } else {
             val message = when (item.type) {
-                "bili_user" -> "用户详情页尚未迁移：\${item.title}"
-                "live_room" -> "直播间页面尚未迁移：\${item.title}"
-                "media_bangumi", "media_ft" -> "番剧/影视详情页尚未迁移：\${item.title}"
-                "article" -> "专栏详情页尚未迁移：\${item.title}"
+                "bili_user" -> "用户详情页尚未迁移：${item.title}"
+                "live_room" -> "直播间页面尚未迁移：${item.title}"
+                "media_bangumi", "media_ft" -> "番剧/影视详情页尚未迁移：${item.title}"
+                "article" -> "专栏详情页尚未迁移：${item.title}"
                 else -> "该条目暂不支持打开"
             }
             Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
