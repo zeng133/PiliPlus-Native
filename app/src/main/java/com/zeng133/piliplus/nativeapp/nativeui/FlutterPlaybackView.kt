@@ -10,7 +10,7 @@ import android.widget.FrameLayout
 import androidx.fragment.app.FragmentActivity
 import com.zeng133.piliplus.nativeapp.model.DanmakuItem
 import io.flutter.embedding.android.FlutterFragment
-import io.flutter.embedding.android.FlutterView
+import io.flutter.embedding.android.RenderMode
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.embedding.engine.dart.DartExecutor
@@ -89,7 +89,7 @@ class FlutterPlaybackView @JvmOverloads constructor(
         flutterEngine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
 
         val flutterFragment = FlutterFragment.withCachedEngine(engineId)
-            .renderMode(FlutterView.RenderMode.texture)
+            .renderMode(RenderMode.texture)
             .shouldAutomaticallyHandleOnBackPressed(false)
             .build()
         fragment = flutterFragment
