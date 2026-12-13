@@ -453,11 +453,14 @@ class MpvPlaybackView @JvmOverloads constructor(
             loadTimeoutRunnable = null
             buffering = false
             val idle = runCatching { mpv.getPropertyBoolean("idle-active") }.getOrNull()
+            val coreIdle = runCatching { mpv.getPropertyBoolean("core-idle") }.getOrNull()
             val cache = runCatching { mpv.getPropertyLong("cache-buffering-state") }.getOrNull()
+            val cacheTime = runCatching { mpv.getPropertyDouble("demuxer-cache-time") }.getOrNull()
             val demuxer = runCatching { mpv.getPropertyString("demuxer") }.getOrNull()
             val format = runCatching { mpv.getPropertyString("file-format") }.getOrNull()
             val cachedPause = runCatching { mpv.getPropertyBoolean("paused-for-cache") }.getOrNull()
-            val message = "MPV 载入超时（30秒）；$description；idle=$idle；paused-for-cache=$cachedPause；demuxer=${demuxer ?: "unknown"}；format=${format ?: "unknown"}；cache=${cache ?: "unknown"}"
+            val networkTimeout = runCatching { mpv.getPropertyString("network-timeout") }.getOrNull()
+            val message = "MPV 载入超时（30秒）；$description；idle=$idle；core-idle=$coreIdle；paused-for-cache=$cachedPause；demuxer=${demuxer ?: "<empty>"}；format=${format ?: "<empty>"}；cache=${cache ?: "null"}；cacheTime=${cacheTime ?: "null"}；networkTimeout=${networkTimeout ?: "null"}"
             Log.e("PiliPlus-MPV", message)
             postState()
             emitDiagnostic(message)
