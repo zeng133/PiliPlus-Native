@@ -24,6 +24,12 @@ android {
     // Match the original PiliPlus APK packaging: compress native libraries in the APK.
     packagingOptions.jniLibs.useLegacyPackaging = true
 
+    lint {
+        // Keep targetSdk 28 intentionally for legacy Android behavior compatibility.
+        // This application is not distributed through Google Play.
+        disable += "ExpiredTargetSdkVersion"
+    }
+
     buildTypes {
         release {
             // Release Flutter AAR uses AOT and a stripped Flutter engine.
