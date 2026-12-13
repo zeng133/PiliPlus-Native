@@ -316,6 +316,10 @@ class SearchActivity : Activity() {
             return
         }
         currentKeyword = text
+        searchGeneration++
+        loading = false
+        suggestGeneration++
+        suggestRunnable?.let(main::removeCallbacks)
         addHistory(text)
         showingResults = true
         homeScroll.visibility = View.GONE
@@ -358,9 +362,13 @@ class SearchActivity : Activity() {
     }
 
     private fun loadPage(refreshPage: Boolean) {
-        if (loading || currentKeyword.isBlank()) {
+        if (currentKeyword.isBlank() || (loading && !refreshPage)) {
             if (refreshPage) refresh.isRefreshing = false
             return
+        }
+        if (refreshPage) {
+            searchGeneration++
+            loading = false
         }
         loading = true
         val requestedPage = if (refreshPage) 1 else page + 1
@@ -468,7 +476,7 @@ class SearchActivity : Activity() {
 
     private fun saveHistory() {
         val json = JSONArray()
-        history.forEach(json::put)
+        history.forEach { json.put(it) }
         getSharedPreferences("native_search", MODE_PRIVATE).edit()
             .putString("history", json.toString()).apply()
     }
