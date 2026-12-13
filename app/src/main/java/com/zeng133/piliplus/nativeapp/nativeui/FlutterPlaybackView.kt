@@ -91,7 +91,7 @@ class FlutterPlaybackView @JvmOverloads constructor(
         val flutterFragment = FlutterFragment.withCachedEngine(engineId)
             .renderMode(RenderMode.texture)
             .shouldAutomaticallyHandleOnBackPressed(false)
-            .build()
+            .build<FlutterFragment>()
         fragment = flutterFragment
         host.supportFragmentManager.beginTransaction()
             .add(fragmentContainer.id, flutterFragment, fragmentTag)
