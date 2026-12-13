@@ -443,18 +443,15 @@ class VideoDetailActivity : Activity() {
         if (player == null) return
         val store = AccountSessionStore(this)
         val activeSession = store.get(store.activeAccountId())
+        // Match PiliPlus PlPlayerController._initPlayer(): BrowserUa.pc + site-root Referer.
         val requestHeaders = linkedMapOf(
-            "Referer" to ("https://www.bilibili.com/video/" + detail?.bvid.orEmpty()),
-            "Origin" to "https://www.bilibili.com",
-            "Accept" to "*/*",
-            "Accept-Encoding" to "identity",
-            "Connection" to "keep-alive"
+            "Referer" to "https://www.bilibili.com"
         )
         if (activeSession.cookies.isNotEmpty()) {
             requestHeaders["Cookie"] = activeSession.cookies.entries.joinToString("; ") { it.key + "=" + it.value }
         }
         playbackDataSourceFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
+            .setUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.2 Safari/605.1.15")
             .setConnectTimeoutMs(20000)
             .setReadTimeoutMs(30000)
             .setAllowCrossProtocolRedirects(true)
