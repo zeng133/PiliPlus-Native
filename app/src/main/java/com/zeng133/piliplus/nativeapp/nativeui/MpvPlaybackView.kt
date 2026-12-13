@@ -310,7 +310,10 @@ class MpvPlaybackView @JvmOverloads constructor(
 
     private fun setRuntimeOption(name: String, value: String) {
         runCatching {
-            val result = mpv.command("set", name, value)
+            // MPV options are exposed as runtime properties under options/<name>.
+            // Setting the bare name only works for real playback properties and
+            // silently leaves items such as user-agent/referrer/cache unchanged.
+            val result = mpv.command("set", "options/$name", value)
             if (result < 0) {
                 emitDiagnostic("MPV 配置 $name=$value 失败：${mpv.errorString(result)}")
             }
@@ -597,8 +600,8 @@ class MpvPlaybackView @JvmOverloads constructor(
         runCatching {
             mpv.attachSurface(holder.surface)
             surfaceAttached = true
-            mpv.setOptionString("force-window", "yes")
-            mpv.setPropertyString("vo", "gpu")
+            setRuntimeOption("force-window", "yes")
+            setRuntimeOption("vo", "gpu")
         }.onFailure { listener?.onPlaybackError("libmpv 渲染初始化失败：${it.message}") }
     }
 
@@ -610,8 +613,8 @@ class MpvPlaybackView @JvmOverloads constructor(
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         if (released.get() || !surfaceAttached) return
         runCatching {
-            mpv.setPropertyString("vo", "null")
-            mpv.setOptionString("force-window", "no")
+            setRuntimeOption("vo", "null")
+            setRuntimeOption("force-window", "no")
             mpv.detachSurface()
         }
         surfaceAttached = false
