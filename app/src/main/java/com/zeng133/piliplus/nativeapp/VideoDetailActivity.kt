@@ -669,8 +669,7 @@ class VideoDetailActivity : Activity() {
     private fun closeDetailPage() {
         if (finishingPage) return
         finishingPage = true
-        runCatching { player?.playWhenReady = false }
-        runCatching { player?.pause() }
+        runCatching { if (::playerView.isInitialized) playerView.pause() }
         finish()
     }
 
@@ -678,7 +677,7 @@ class VideoDetailActivity : Activity() {
     override fun onBackPressed() { closeDetailPage() }
 
     override fun onStop() {
-        runCatching { player?.pause() }
+        runCatching { if (::playerView.isInitialized) playerView.pause() }
         super.onStop()
     }
 
@@ -687,11 +686,7 @@ class VideoDetailActivity : Activity() {
         requestGeneration++
         main.removeCallbacksAndMessages(null)
         io.shutdownNow()
-        runCatching { player?.playWhenReady = false }
-        runCatching { player?.stop() }
-        runCatching { playerView.player = null }
-        runCatching { player?.release() }
-        player = null
+        runCatching { if (::playerView.isInitialized) playerView.release() }
         Thread({
             runCatching { io.awaitTermination(2, TimeUnit.SECONDS) }
             runCatching { http.close() }
