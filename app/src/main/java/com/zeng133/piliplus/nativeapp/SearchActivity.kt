@@ -107,7 +107,7 @@ class SearchActivity : Activity() {
         }
         toolbar.addView(back, LinearLayout.LayoutParams(dp(38), dp(44)))
         keywordInput = EditText(this).apply {
-            singleLine = true
+            setSingleLine(true)
             textSize = 15f
             hint = "搜索视频、UP主或 BV 号"
             setTextColor(primaryText())
@@ -188,7 +188,7 @@ class SearchActivity : Activity() {
         }
         adapter = SearchAdapter(this) { item -> openVideo(item) }
         recycler.adapter = adapter
-        refresh.setOnRefreshListener { loadPage(refresh = true) }
+        refresh.setOnRefreshListener { loadPage(refreshPage = true) }
         refresh.addView(recycler, ViewGroup.LayoutParams(-1, -1))
         resultArea.addView(refresh, LinearLayout.LayoutParams(-1, 0, 1f))
         root.addView(resultArea, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -225,7 +225,7 @@ class SearchActivity : Activity() {
                 if (dy <= 0 || loading || !hasMore || results.isEmpty()) return
                 val manager = rv.layoutManager as LinearLayoutManager
                 if (manager.findLastVisibleItemPosition() >= adapter.itemCount - 4) {
-                    loadPage(refresh = false)
+                    loadPage(refreshPage = false)
                 }
             }
         })
@@ -427,7 +427,7 @@ class SearchActivity : Activity() {
         })
     }
 
-    private fun homeRow(text: String, onClick: () -> Unit): View =
+    private fun homeRow(labelText: String, onClick: () -> Unit): View =
         LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -440,7 +440,7 @@ class SearchActivity : Activity() {
                 setTextColor(secondaryText())
             }, LinearLayout.LayoutParams(dp(26), dp(42)))
             addView(TextView(this@SearchActivity).apply {
-                this.text = text
+                text = labelText
                 textSize = 14f
                 setTextColor(primaryText())
                 gravity = Gravity.CENTER_VERTICAL
