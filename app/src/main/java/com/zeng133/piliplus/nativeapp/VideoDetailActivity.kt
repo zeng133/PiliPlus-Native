@@ -25,6 +25,7 @@ import com.zeng133.piliplus.nativeapp.data.VideoRepository
 import com.zeng133.piliplus.nativeapp.model.PlayStream
 import com.zeng133.piliplus.nativeapp.model.MediaStream
 import com.zeng133.piliplus.nativeapp.model.VideoComment
+import com.zeng133.piliplus.nativeapp.model.DanmakuItem
 import com.zeng133.piliplus.nativeapp.model.VideoDetail
 import com.zeng133.piliplus.nativeapp.network.BiliHttpClient
 import com.zeng133.piliplus.nativeapp.nativeui.NativeImageLoader
@@ -72,6 +73,10 @@ class VideoDetailActivity : Activity() {
     private var legacyPlaybackCandidates: List<List<MediaStream>> = emptyList()
     private var legacyPlaybackIndex = 0
     private var activePlaybackQuality = 80
+    private var danmakuCid = 0L
+    private var danmakuGeneration = 0
+    private val danmakuSegments = LinkedHashMap<Int, List<DanmakuItem>>()
+    private val loadingDanmakuSegments = HashSet<Int>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -114,9 +119,10 @@ class VideoDetailActivity : Activity() {
                     durationMs: Long,
                 ) {
                     if (!canUpdateUi()) return
+                    loadDanmakuForPosition(positionMs)
                     status.text = when {
                         buffering -> "正在缓冲…"
-                        durationMs > 0L -> ""
+                        durationMs > 0L && status.text.startsWith("正在缓冲") -> ""
                         else -> status.text
                     }
                 }
@@ -415,6 +421,13 @@ class VideoDetailActivity : Activity() {
         val video = detail ?: return
         val cid = selectedCid
         if (cid <= 0 || destroyed.get()) return
+        if (danmakuCid != cid) {
+            danmakuGeneration++
+            danmakuCid = cid
+            danmakuSegments.clear()
+            loadingDanmakuSegments.clear()
+            if (::playerView.isInitialized) playerView.setDanmakuItems(emptyList())
+        }
         if (loadingStream && loadingStreamCid == cid) return
         loadingStream = true
         loadingStreamCid = cid
@@ -441,6 +454,43 @@ class VideoDetailActivity : Activity() {
                     status.text = "已获取播放流信息"
                     renderStream(it)
                 }.onFailure { status.text = "播放信息获取失败：${it.message}" }
+            }
+        }
+    }
+
+    private fun loadDanmakuForPosition(positionMs: Long) {
+        val cid = selectedCid
+        if (cid <= 0L || danmakuCid != cid || destroyed.get()) return
+        val currentSegment = (positionMs.coerceAtLeast(0L) / 360_000L).toInt() + 1
+        requestDanmakuSegment(cid, currentSegment)
+        requestDanmakuSegment(cid, currentSegment + 1)
+        val keepFrom = (currentSegment - 1).coerceAtLeast(1)
+        val expired = danmakuSegments.keys.filter { it < keepFrom || it > currentSegment + 1 }
+        expired.forEach { danmakuSegments.remove(it) }
+        if (expired.isNotEmpty()) {
+            playerView.setDanmakuItems(danmakuSegments.values.flatten().sortedBy { it.progressMs })
+        }
+    }
+
+    private fun requestDanmakuSegment(cid: Long, segmentIndex: Int) {
+        if (segmentIndex <= 0 || segmentIndex in danmakuSegments || segmentIndex in loadingDanmakuSegments) return
+        loadingDanmakuSegments.add(segmentIndex)
+        val generation = danmakuGeneration
+        val accountId = AccountSessionStore(this).activeAccountId()
+        val bvid = detail?.bvid.orEmpty()
+        io.execute {
+            val result = runCatching {
+                repository.loadDanmakuSegment(cid, segmentIndex, accountId, bvid)
+            }
+            main.post {
+                loadingDanmakuSegments.remove(segmentIndex)
+                if (!canUpdateUi() || generation != danmakuGeneration ||
+                    selectedCid != cid || danmakuCid != cid) return@post
+                result.onSuccess { items ->
+                    danmakuSegments[segmentIndex] = items
+                    val merged = danmakuSegments.values.flatten().sortedBy { it.progressMs }
+                    playerView.setDanmakuItems(merged)
+                }
             }
         }
     }
