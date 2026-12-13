@@ -74,6 +74,29 @@ class MainActivity : Activity() {
         selectTab(selectedTab)
     }
 
+    override fun onResume() {
+        super.onResume()
+        // SearchActivity sits above MainActivity. Reattach the retained feed
+        // defensively when returning from another Activity; never recreate it.
+        if (::contentContainer.isInitialized && selectedTab == 0) {
+            val feed = feedView
+            if (feed != null && feed.parent !== contentContainer) {
+                (feed.parent as? android.view.ViewGroup)?.removeView(feed)
+                contentContainer.removeAllViews()
+                contentContainer.addView(
+                    feed,
+                    FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                    ),
+                )
+            }
+            if (!hasLoaded && !isLoading && !isFinishing && !isDestroyed) {
+                loadRecommendations(refresh = true)
+            }
+        }
+    }
+
     private fun renderTabs() {
         bottomNavigation.removeAllViews()
         tabs.forEachIndexed { index, tab ->
@@ -169,6 +192,7 @@ class MainActivity : Activity() {
                 )
             }
             mainHandler.post {
+                if (isFinishing || isDestroyed) return@post
                 isLoading = false
                 feedView?.setRefreshing(false)
                 result.onSuccess { page ->
@@ -363,8 +387,25 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
-        io.shutdownNow()
-        http.close()
+        mainHandler.removeCallbacksAndMessages(null)
+        io.shutdown()
+        val client = http
+        Thread({
+            try {
+                if (!io.awaitTermination(4, java.util.concurrent.TimeUnit.SECONDS)) {
+                    io.shutdownNow()
+                    io.awaitTermination(1, java.util.concurrent.TimeUnit.SECONDS)
+                }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                io.shutdownNow()
+            } finally {
+                client.close()
+            }
+        }, "MainActivity-cleanup").apply {
+            isDaemon = true
+            start()
+        }
         super.onDestroy()
     }
 }
