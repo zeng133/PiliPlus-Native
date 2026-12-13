@@ -485,7 +485,7 @@ class VideoDetailActivity : Activity() {
         val bvid = detail?.bvid.orEmpty()
         io.execute {
             val result = runCatching {
-                repository.loadDanmakuSegment(cid, segmentIndex, accountId, bvid)
+                repository.loadDanmakuSegment(cid, segmentIndex, accountId, bvid, detail?.aid ?: 0L)
             }
             main.post {
                 loadingDanmakuSegments.remove(segmentIndex)
