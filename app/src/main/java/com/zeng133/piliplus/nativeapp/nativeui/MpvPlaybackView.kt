@@ -185,10 +185,16 @@ class MpvPlaybackView @JvmOverloads constructor(
         override fun eventProperty(property: String, value: MPVNode) = Unit
         override fun event(eventId: Int, data: MPVNode) {
             if (eventId == MPV.mpvEvent.MPV_EVENT_END_FILE) {
-                val reason = data["reason"]?.asInt()?.toInt()
-                val error = data["error"]?.asInt()?.toInt()
-                if (reason == 4 || (error != null && error < 0)) {
-                    main.post { listener?.onPlaybackError("libmpv 播放错误（reason=$reason, error=$error）") }
+                val reasonNode = data["reason"]
+                val errorNode = data["error"]
+                val reason = reasonNode?.asInt()?.toInt()
+                val reasonText = reasonNode?.asString()?.lowercase()
+                val error = errorNode?.asInt()?.toInt()
+                    ?: errorNode?.asString()?.toIntOrNull()
+                val failed = reason == 4 || reasonText == "error" || (error != null && error < 0)
+                if (failed) {
+                    val details = data.toJson()
+                    main.post { listener?.onPlaybackError("libmpv 播放错误：$details") }
                 }
             }
             if (eventId == MPV.mpvEvent.MPV_EVENT_FILE_LOADED) {
