@@ -413,20 +413,22 @@ class MpvPlaybackView @JvmOverloads constructor(
     fun playNetwork(videoUrl: String, audioUrl: String?) {
         if (released.get()) return
         val source = if (audioUrl.isNullOrBlank()) videoUrl else buildEdl(videoUrl, audioUrl)
-        runCatching {
-            val result = mpv.command("loadfile", source, "replace")
-            if (result < 0) {
-                throw IllegalStateException("MPV loadfile 失败：${mpv.errorString(result)}")
-            }
-            val playResult = mpv.setPropertyBoolean("pause", false)
-            if (playResult < 0) {
-                throw IllegalStateException("MPV 启动播放失败：${mpv.errorString(playResult)}")
-            }
-        }.onFailure {
-            emitDiagnostic(it.message ?: it.javaClass.simpleName)
-            listener?.onPlaybackError(it.message ?: it.javaClass.simpleName)
+        val result = mpv.command("loadfile", source, "replace")
+        if (result < 0) {
+            val message = "MPV loadfile 失败：${mpv.errorString(result)}"
+            emitDiagnostic(message)
+            listener?.onPlaybackError(message)
+            return
+        }
+        val playResult = mpv.setPropertyBoolean("pause", false)
+        if (playResult < 0) {
+            val message = "MPV 启动播放失败：${mpv.errorString(playResult)}"
+            emitDiagnostic(message)
+            listener?.onPlaybackError(message)
+            return
         }
         main.post {
+            if (released.get()) return@post
             buffering = true
             paused = false
             playButton.text = "Ⅱ"
@@ -437,18 +439,26 @@ class MpvPlaybackView @JvmOverloads constructor(
     }
 
     fun playLegacySegments(urls: List<String>) {
-        if (urls.isEmpty()) return
+        if (released.get() || urls.isEmpty()) return
         val segments = urls.joinToString(";") { url ->
             val bytes = url.toByteArray(Charsets.UTF_8).size
             "!no_chapters;%$bytes%$url"
         }
-        mpv.command("loadfile", "edl://$segments", "replace")
+        val result = mpv.command("loadfile", "edl://$segments", "replace")
+        if (result < 0) {
+            val message = "MPV DURL loadfile 失败：${mpv.errorString(result)}"
+            emitDiagnostic(message)
+            listener?.onPlaybackError(message)
+            return
+        }
         mpv.setPropertyBoolean("pause", false)
     }
 
     private fun buildEdl(videoUrl: String, audioUrl: String): String {
-        // Match media_kit's streaming EDL lengths (network URLs are ASCII).
-        return "edl://!no_chapters;%${videoUrl.length}%$videoUrl;!new_stream;!no_chapters;%${audioUrl.length}%$audioUrl"
+        // Put !new_stream before all other EDL headers and count UTF-8 bytes.
+        val videoLength = videoUrl.toByteArray(Charsets.UTF_8).size
+        val audioLength = audioUrl.toByteArray(Charsets.UTF_8).size
+        return "edl://!new_stream;!no_chapters;%$videoLength%$videoUrl;!new_stream;%$audioLength%$audioUrl"
     }
 
     fun togglePause() {
