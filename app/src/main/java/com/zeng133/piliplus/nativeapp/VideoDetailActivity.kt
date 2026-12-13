@@ -457,12 +457,42 @@ class VideoDetailActivity : Activity() {
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(requestHeaders)
 
-        // Prefer AVC for older MT6580 hardware, then keep other codecs as fallbacks.
-        val orderedVideos = value.videoStreams.sortedWith(
-            compareByDescending<MediaStream> { it.codecs.contains("avc1", true) || it.codecs.contains("avc3", true) }
+        // Port PiliPlus VideoUtils.findTargetVideo: choose the requested/nearest
+        // supported quality first, then its codec preference (AVC before AV1).
+        val availableVideoQualities = value.videoStreams.map { it.id }.distinct()
+        val targetQuality = availableVideoQualities
+            .filter { it <= selectedQuality }
+            .maxOrNull()
+            ?: availableVideoQualities.minOrNull()
+            ?: value.quality
+        fun codecRank(codec: String): Int = when {
+            codec.startsWith("avc1", true) || codec.startsWith("avc3", true) -> 0
+            codec.startsWith("av01", true) -> 1
+            codec.startsWith("hev1", true) || codec.startsWith("hvc1", true) -> 2
+            codec.startsWith("dvh1", true) -> 3
+            else -> 4
+        }
+        val targetVideos = value.videoStreams.filter { it.id == targetQuality }
+        val orderedVideos = targetVideos.sortedWith(
+            compareBy<MediaStream> { codecRank(it.codecs) }
                 .thenByDescending { it.bandwidth }
         )
-        val orderedAudios = value.audioStreams.sortedByDescending { it.bandwidth }
+
+        // Match PiliPlus' mobile default audio target (192K) and rank fallback.
+        fun audioRank(id: Int): Int = when (id) {
+            30251 -> 60
+            30255, 30250 -> 50
+            30280 -> 40
+            30232 -> 30
+            30216 -> 20
+            else -> 0
+        }
+        val selectedAudioRank = value.audioStreams.map { audioRank(it.id) }
+            .filter { it <= 40 }.maxOrNull()
+            ?: value.audioStreams.minOfOrNull { audioRank(it.id) }
+        val orderedAudios = value.audioStreams
+            .filter { selectedAudioRank == null || audioRank(it.id) == selectedAudioRank }
+            .sortedByDescending { it.bandwidth }
         val candidates = ArrayList<Pair<MediaStream, MediaStream?>>()
         orderedVideos.forEach { video ->
             val videoUrls = (listOf(video.url) + video.backupUrls).filter { it.isNotBlank() }.distinct()
