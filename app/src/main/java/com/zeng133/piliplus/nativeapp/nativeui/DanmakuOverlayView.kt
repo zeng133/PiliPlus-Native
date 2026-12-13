@@ -43,7 +43,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
     }
 
     fun setDanmaku(items: List<DanmakuItem>) {
-        entries = items.sortedBy { it.progressMs }
+        entries = items.distinctBy { it.id }.sortedBy { it.progressMs }.takeLast(18_000)
         invalidate()
     }
 
@@ -70,10 +70,13 @@ class DanmakuOverlayView @JvmOverloads constructor(
         val laneCount = max(1, min(10, (height / lineHeight).toInt()))
         val topOffset = dp(8f)
         var drawn = 0
+        val firstVisible = lowerBound((positionMs - 8_000L).coerceAtLeast(0L))
 
-        for (item in entries) {
+        for (index in firstVisible until entries.size) {
             if (drawn >= 90) break
+            val item = entries[index]
             val start = item.progressMs.toLong()
+            if (start > positionMs) break
             val elapsed = positionMs - start
             val isStatic = item.mode == 4 || item.mode == 5
             val duration = if (isStatic) 4_000L else 8_000L
@@ -106,6 +109,16 @@ class DanmakuOverlayView @JvmOverloads constructor(
             canvas.drawText(text, x, y, fillPaint)
             drawn++
         }
+    }
+
+    private fun lowerBound(progress: Long): Int {
+        var low = 0
+        var high = entries.size
+        while (low < high) {
+            val mid = (low + high) ushr 1
+            if (entries[mid].progressMs.toLong() < progress) low = mid + 1 else high = mid
+        }
+        return low
     }
 
     private fun dp(value: Float) = value * resources.displayMetrics.density
