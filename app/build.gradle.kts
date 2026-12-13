@@ -23,7 +23,15 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // Release Flutter AAR uses AOT and a stripped Flutter engine.
+            // R8 and resource shrinking remove unused host-side code/resources.
+            isMinifyEnabled = true
+            isShrinkResources = true
+
+            // Test builds need to be installable without a private keystore.
+            // Replace with a private signing config before public distribution.
+            signingConfig = signingConfigs.getByName("debug")
+
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
