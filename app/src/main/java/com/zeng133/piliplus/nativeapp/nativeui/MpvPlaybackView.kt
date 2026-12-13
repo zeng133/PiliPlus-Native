@@ -17,6 +17,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import java.io.File
 import `is`.xyz.mpv.MPV
 import `is`.xyz.mpv.MPVNode
 import com.zeng133.piliplus.nativeapp.model.DanmakuItem
@@ -309,15 +310,29 @@ class MpvPlaybackView @JvmOverloads constructor(
 
         mpv.addObserver(observer)
         mpv.addLogObserver(logObserver)
-        // Match media_kit NativePlayer initialization. It configures HTTP first,
-        // then passes cache options per Media via loadfile extras.
+        // Align the MPV core defaults with PiliPlus' media_kit NativePlayer.
+        // The original Android VideoController keeps VO disabled until a Surface
+        // is attached, then switches to GPU output.
+        setRuntimeOption("idle", "yes")
+        setRuntimeOption("pause", "yes")
+        setRuntimeOption("vid", "no")
+        setRuntimeOption("vo", "null")
         setRuntimeOption("hwdec", "auto-safe")
-        setRuntimeOption("vo", "gpu")
-        setRuntimeOption("video-sync", "audio")
+        setRuntimeOption("video-sync", "display-resample")
+        setRuntimeOption("autosync", "30")
+        setRuntimeOption("ao", "opensles,aaudio,audiotrack")
         setRuntimeOption("interpolation", "no")
         setRuntimeOption("scale", "bilinear")
         setRuntimeOption("dscale", "bilinear")
         setRuntimeOption("dither", "no")
+        setRuntimeOption("cache", "yes")
+        setRuntimeOption("cache-on-disk", "yes")
+        setRuntimeOption("cache-secs", "16")
+        setRuntimeOption("demuxer-hysteresis-secs", "10.667")
+        setRuntimeOption("demuxer-max-bytes", "4194304")
+        setRuntimeOption("demuxer-max-back-bytes", "4194304")
+        setRuntimeOption("hr-seek", "yes")
+        setRuntimeOption("hr-seek-framedrop", "no")
         setRuntimeOption("correct-downscaling", "no")
         setRuntimeOption("linear-downscaling", "no")
         setRuntimeOption("sigmoid-upscaling", "no")
@@ -325,7 +340,6 @@ class MpvPlaybackView @JvmOverloads constructor(
         setRuntimeOption("keep-open", "yes")
         setRuntimeOption("audio-display", "no")
         setRuntimeOption("network-timeout", "5")
-        setRuntimeOption("demuxer-lavf-o", "seg_max_retry=5,strict=experimental,allowed_extensions=ALL,protocol_whitelist=[udp,rtp,tcp,tls,data,file,http,https,crypto]")
         setRuntimeOption("force-window", "no")
         setRuntimeOption("user-agent", PC_USER_AGENT)
         setRuntimeOption("referrer", BILIBILI_REFERER)
@@ -505,24 +519,26 @@ class MpvPlaybackView @JvmOverloads constructor(
         main.postDelayed(timeout, 12_000L)
 
         try {
-            // Reproduce media_kit NativePlayer.open(): stop/clear the playlist,
-            // append the Media URI with per-file extras, select item 0, then play.
+            // Match media_kit NativePlayer.open(): stop, clear, pause, then
+            // load a one-entry playlist file. PiliPlus' implementation uses
+            // mpv_command("loadlist") rather than loadfile for every Media.
             checkCommand("stop")
             checkCommand("playlist-clear")
             checkCommand("playlist-play-index", "none")
             checkProperty(mpv.setPropertyBoolean("pause", true), "暂停旧媒体")
-            val perMediaOptions = listOf(
-                "cache=yes",
-                "cache-secs=16",
-                "demuxer-hysteresis-secs=10.667",
-                "demuxer-max-bytes=4194304",
-                "demuxer-max-back-bytes=4194304",
-            ).joinToString(",")
-            val result = mpv.command("loadfile", source, "append", "-1", perMediaOptions)
-            if (result < 0) throw IllegalStateException("MPV loadfile 失败：${mpv.errorString(result)}")
+            val playlistFile = File.createTempFile("piliplus-mpv-", ".playlist", context.filesDir)
+            playlistFile.writeText(source, Charsets.UTF_8)
+            val result = mpv.command("loadlist", playlistFile.absolutePath, "append")
+            if (result < 0) {
+                playlistFile.delete()
+                throw IllegalStateException("MPV loadlist 失败：${mpv.errorString(result)}")
+            }
+            // MPV reads the playlist asynchronously. Keep the file alive long
+            // enough to cover the same hand-off window as media_kit.
+            main.postDelayed({ runCatching { playlistFile.delete() } }, 5_000L)
             checkProperty(mpv.setPropertyBoolean("pause", false), "启动播放")
             checkProperty(mpv.setPropertyInt("playlist-pos", 0), "选择第一个媒体")
-            Log.i("PiliPlus-MPV", "loadfile accepted: $description")
+            Log.i("PiliPlus-MPV", "loadlist accepted: $description")
         } catch (error: Throwable) {
             cancelLoadTimeout()
             buffering = false
@@ -714,7 +730,18 @@ class MpvPlaybackView @JvmOverloads constructor(
         runCatching {
             mpv.attachSurface(holder.surface)
             surfaceAttached = true
+            // Match media_kit_video's Android controller sequence. In
+            // particular, set the native surface/window before enabling VO.
+            setRuntimeOption("vo", "null")
+            setRuntimeOption("hwdec", "auto-safe")
+            setRuntimeOption("vid", "auto")
+            setRuntimeOption("opengl-es", "yes")
             setRuntimeOption("force-window", "yes")
+            setRuntimeOption("gpu-context", "android")
+            setRuntimeOption("sub-use-margins", "no")
+            setRuntimeOption("sub-font-provider", "none")
+            setRuntimeOption("sub-scale-with-window", "yes")
+            setRuntimeOption("hwdec-codecs", "h264,hevc,mpeg4,mpeg2video,vp8,vp9,av1")
             setRuntimeOption("vo", "gpu")
         }.onFailure { listener?.onPlaybackError("libmpv 渲染初始化失败：${it.message}") }
     }
