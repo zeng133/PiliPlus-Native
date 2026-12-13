@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "com.zeng133.piliplus.nativeapp"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.zeng133.piliplus.nativeapp"
