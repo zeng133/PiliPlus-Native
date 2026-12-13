@@ -97,34 +97,68 @@ jobs:
               raise SystemExit(f"Expected exactly one release APK, found: {apks}")
 
           apk = apks[0]
+          apk_size = apk.stat().st_size
+          limit = 30_000_000
           print(f"APK: {apk}")
-          print(f"APK size: {apk.stat().st_size / 1024 / 1024:.2f} MiB")
+          print(f"APK size: {apk_size:,} bytes ({apk_size / 1024 / 1024:.2f} MiB)")
+          print(f"Target: < {limit:,} bytes")
 
           with ZipFile(apk) as archive:
-              names = archive.namelist()
-              native = {
-                  name: info.file_size
-                  for info in archive.infolist()
-                  if name.startswith("lib/") and name.endswith(".so")
+              entries = archive.infolist()
+              native = [
+                  info for info in entries
+                  if info.filename.startswith("lib/") and info.filename.endswith(".so")
+              ]
+              abis = {
+                  info.filename.split("/")[1]
+                  for info in native
+                  if len(info.filename.split("/")) > 2
               }
-              abis = {name.split("/")[1] for name in native if len(name.split("/")) > 2}
-              print(f"ABIs: {sorted(abis)}")
-              print("Native libraries:")
-              for name, size in sorted(native.items(), key=lambda item: item[1], reverse=True):
-                  print(f"  {name}: {size / 1024 / 1024:.2f} MiB")
 
+              print(f"ABIs: {sorted(abis)}")
+              print("Native libraries (uncompressed / stored in APK):")
+              for info in sorted(native, key=lambda item: item.file_size, reverse=True):
+                  print(
+                      f"  {info.filename}: "
+                      f"{info.file_size / 1024 / 1024:.2f} / "
+                      f"{info.compress_size / 1024 / 1024:.2f} MiB"
+                  )
+
+              total_native = sum(info.file_size for info in native)
+              total_native_zip = sum(info.compress_size for info in native)
+              print(
+                  f"Native total: {total_native / 1024 / 1024:.2f} MiB raw / "
+                  f"{total_native_zip / 1024 / 1024:.2f} MiB in APK"
+              )
+              print("Largest APK entries:")
+              for info in sorted(entries, key=lambda item: item.compress_size, reverse=True)[:20]:
+                  print(
+                      f"  {info.filename}: "
+                      f"{info.file_size / 1024 / 1024:.2f} / "
+                      f"{info.compress_size / 1024 / 1024:.2f} MiB"
+                  )
+
+              names = {info.filename for info in entries}
               if abis != {"armeabi-v7a"}:
                   raise SystemExit(f"Unexpected ABI set: {sorted(abis)}")
-              if "lib/armeabi-v7a/libflutter.so" not in native:
+              if "lib/armeabi-v7a/libflutter.so" not in names:
                   raise SystemExit("Release APK is missing libflutter.so")
-              if "lib/armeabi-v7a/libapp.so" not in native:
-                  raise SystemExit("Release AOT libapp.so is missing; this may not be a Release build")
+              if "lib/armeabi-v7a/libapp.so" not in names:
+                  raise SystemExit("Release AOT libapp.so is missing")
               if any(name.endswith("kernel_blob.bin") for name in names):
-                  raise SystemExit("Debug Flutter kernel_blob.bin must not be packaged in Release APK")
+                  raise SystemExit("Debug Flutter kernel_blob.bin must not be packaged")
+
+          if apk_size >= limit:
+              raise SystemExit(
+                  f"APK exceeds the hard size limit: {apk_size:,} >= {limit:,} bytes"
+              )
+          print("PASS: APK is below 30 MB.")
           PY
       - name: Upload APK
+        if: ${{ always() && hashFiles('app/build/outputs/apk/release/*.apk') != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: piliplus-native-release-armeabi-v7a
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+
