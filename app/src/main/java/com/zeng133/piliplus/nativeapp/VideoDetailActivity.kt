@@ -1,6 +1,7 @@
 package com.zeng133.piliplus.nativeapp
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -397,11 +398,7 @@ class VideoDetailActivity : Activity() {
         legacyPlaybackCandidates = emptyList()
         playbackCandidateIndex = 0
         legacyPlaybackIndex = 0
-        runCatching {
-            player?.playWhenReady = false
-            player?.stop()
-            player?.clearMediaItems()
-        }
+        if (::playerView.isInitialized) runCatching { playerView.stop() }
     }
 
     private fun loadStream() {
@@ -470,27 +467,11 @@ class VideoDetailActivity : Activity() {
     }
 
     private fun preparePlayback(value: PlayStream) {
-        if (player == null) return
-        // Match PiliPlus PlPlayerController._initPlayer(): BrowserUa.pc + site-root Referer.
-        // The original player does not forward the Bilibili account Cookie to CDN hosts.
-        val requestHeaders = linkedMapOf(
-            "Referer" to "https://www.bilibili.com"
-        )
-        playbackDataSourceFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.2 Safari/605.1.15")
-            .setConnectTimeoutMs(20000)
-            .setReadTimeoutMs(30000)
-            .setAllowCrossProtocolRedirects(true)
-            .setDefaultRequestProperties(requestHeaders)
-
+        if (!::playerView.isInitialized) return
         playbackCandidates = emptyList()
         legacyPlaybackCandidates = emptyList()
-        if (value.videoStreams.isEmpty() && value.legacyStreams.isNotEmpty()) {
-            prepareLegacyPlayback(value)
-            return
-        }
 
-        // Port PiliPlus VideoUtils._findAvailableVideoQuality/findTargetVideo.
+        // PiliPlus uses accept_quality + support_formats before choosing a codec.
         val qualityOptions = value.acceptQualityIds.ifEmpty {
             value.acceptedQualities.map { it.id }.ifEmpty {
                 value.videoStreams.map { it.id }.distinct()
@@ -503,8 +484,6 @@ class VideoDetailActivity : Activity() {
         val targetVideos = value.videoStreams.filter { it.id == targetQuality }
         val codecOptions = targetFormat?.codecs?.takeIf { it.isNotEmpty() }
             ?: targetVideos.map { it.codecs }.filter { it.isNotBlank() }
-        // PiliPlus default preference is AVC, then AV1; only fall back to
-        // another codec when the format does not expose either preferred codec.
         val preferredCodec = listOf("avc1", "av01")
             .firstOrNull { prefix -> codecOptions.any { it.startsWith(prefix, true) } }
             ?: codecOptions.firstOrNull()?.substringBefore(".")
@@ -514,7 +493,7 @@ class VideoDetailActivity : Activity() {
             }.thenByDescending { it.bandwidth }
         )
 
-        // Match PiliPlus' mobile default audio target (192K) and rank fallback.
+        // PiliPlus mobile audio preference: 192K (id 30280), then lower fallback.
         fun audioRank(id: Int): Int = when (id) {
             30251 -> 60
             30255, 30250 -> 50
@@ -544,15 +523,28 @@ class VideoDetailActivity : Activity() {
         playbackCandidates = candidates.take(16)
         playbackCandidateIndex = 0
         activePlaybackQuality = value.quality
-        if (playbackCandidates.isEmpty()) {
-            status.text = "没有可用的视频轨道"
+
+        if (playbackCandidates.isNotEmpty()) {
+            runCatching { playCandidate(0) }
+                .onFailure { status.text = "MPV 初始化播放失败：\${it.message ?: it.javaClass.simpleName}" }
             return
         }
-        runCatching { playCandidate(0, value.durationSeconds) }
-            .onFailure { status.text = "播放源初始化失败：" + (it.message ?: it.javaClass.simpleName) }
+        if (value.legacyStreams.isNotEmpty()) {
+            prepareLegacyPlayback(value)
+        } else {
+            status.text = "没有可用的视频轨道"
+        }
     }
 
-    /** Original PiliPlus falls back to durl when the playurl response has no DASH block. */
+    /** Original PiliPlus passes both tracks to MPV as a single EDL media URL. */
+    private fun playCandidate(index: Int) {
+        val pair = playbackCandidates.getOrNull(index) ?: return
+        playbackCandidateIndex = index
+        status.text = "正在缓冲：\${qualityName(activePlaybackQuality)}（线路 \${index + 1}/\${playbackCandidates.size}）"
+        playerView.playNetwork(pair.first.url, pair.second?.url)
+    }
+
+    /** Original PiliPlus uses durl when the playurl response has no DASH streams. */
     private fun prepareLegacyPlayback(value: PlayStream) {
         val segments = value.legacyStreams
         val maxBackupCount = segments.maxOfOrNull { it.backupUrls.size } ?: 0
@@ -567,106 +559,48 @@ class VideoDetailActivity : Activity() {
             status.text = "没有可用的 DURL 播放地址"
             return
         }
-        runCatching { playLegacyCandidate(0) }
-            .onFailure { status.text = "DURL 播放源初始化失败：" + (it.message ?: it.javaClass.simpleName) }
+        playLegacyCandidate(0)
     }
 
     private fun playLegacyCandidate(index: Int) {
-        val exo = player ?: return
-        val httpFactory = playbackDataSourceFactory ?: error("播放网络请求尚未初始化")
         val segments = legacyPlaybackCandidates.getOrNull(index) ?: return
         legacyPlaybackIndex = index
-        val factory = ProgressiveMediaSource.Factory(httpFactory)
-        val sources = segments.map { segment ->
-            factory.createMediaSource(MediaItem.fromUri(segment.url))
-        }
-        val source = if (sources.size == 1) sources.first()
-            else ConcatenatingMediaSource(*sources.toTypedArray())
-        exo.setMediaSource(source)
-        exo.prepare()
-        exo.playWhenReady = true
-        status.text = "正在缓冲：兼容播放（线路 " + (index + 1) + "/" + legacyPlaybackCandidates.size + "）"
-    }
-
-    private fun buildTrackManifest(track: MediaStream, durationSeconds: Int, type: String): File {
-        val initRange = track.initializationRange
-        val indexRange = track.indexRange
-        require(initRange.matches(Regex("\\d+-\\d+")) && indexRange.matches(Regex("\\d+-\\d+"))) {
-            "B站轨道缺少有效的 SegmentBase 初始化/索引区间"
-        }
-        val mime = track.mimeType.ifBlank { if (type == "video") "video/mp4" else "audio/mp4" }
-        val size = if (type == "video" && track.width > 0 && track.height > 0) {
-            " width=\"" + track.width + "\" height=\"" + track.height + "\""
-        } else ""
-        val seconds = durationSeconds.coerceAtLeast(1)
-        val mpd = buildString {
-            append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
-            append("<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\" profiles=\"urn:mpeg:dash:profile:isoff-on-demand:2011\" minBufferTime=\"PT1.5S\" mediaPresentationDuration=\"PT" + seconds + "S\">")
-            append("<Period id=\"1\" duration=\"PT" + seconds + "S\">")
-            append("<AdaptationSet id=\"1\" contentType=\"" + type + "\" mimeType=\"" + xmlEscape(mime) + "\" segmentAlignment=\"true\">")
-            append("<Representation id=\"" + track.id + "\" bandwidth=\"" + track.bandwidth.coerceAtLeast(1) + "\" codecs=\"" + xmlEscape(track.codecs) + "\"" + size + ">")
-            append("<BaseURL>" + xmlEscape(track.url) + "</BaseURL>")
-            append("<SegmentBase indexRange=\"" + indexRange + "\"><Initialization range=\"" + initRange + "\"/></SegmentBase>")
-            append("</Representation></AdaptationSet></Period></MPD>")
-        }
-        val file = File(cacheDir, "dash-" + (detail?.aid ?: 0) + "-" + type + "-" + track.id + "-" + playbackCandidateIndex + ".mpd")
-        file.writeText(mpd, Charsets.UTF_8)
-        return file
-    }
-
-    private fun xmlEscape(value: String): String = value
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace("\"", "&quot;")
-        .replace("'", "&apos;")
-
-    private fun createTrackSource(track: MediaStream, type: String, durationSeconds: Int): androidx.media3.exoplayer.source.MediaSource {
-        val httpFactory = playbackDataSourceFactory ?: error("播放网络请求尚未初始化")
-        val validRange = track.initializationRange.matches(Regex("\\d+-\\d+")) &&
-            track.indexRange.matches(Regex("\\d+-\\d+"))
-        if (!validRange) {
-            // Some legacy/special playurl responses omit SegmentBase ranges.
-            return ProgressiveMediaSource.Factory(httpFactory)
-                .createMediaSource(MediaItem.fromUri(track.url))
-        }
-        val manifestFile = buildTrackManifest(track, durationSeconds, type)
-        val chunkFactory = DefaultDashChunkSource.Factory(httpFactory)
-        val dashFactory = DashMediaSource.Factory(chunkFactory, FileDataSource.Factory())
-        return dashFactory.createMediaSource(MediaItem.fromUri(Uri.fromFile(manifestFile)))
-    }
-
-    private fun playCandidate(index: Int, durationSeconds: Int) {
-        val exo = player ?: return
-        val pair = playbackCandidates.getOrNull(index) ?: return
-        playbackCandidateIndex = index
-        val videoSource = createTrackSource(pair.first, "video", durationSeconds)
-        val source = pair.second?.let { MergingMediaSource(videoSource, createTrackSource(it, "audio", durationSeconds)) } ?: videoSource
-        exo.setMediaSource(source)
-        exo.prepare()
-        exo.playWhenReady = true
-        status.text = "正在缓冲：" + qualityName(activePlaybackQuality) + "（线路 " + (index + 1) + "/" + playbackCandidates.size + "）"
+        status.text = "正在缓冲：兼容播放（线路 \${index + 1}/\${legacyPlaybackCandidates.size}）"
+        playerView.playLegacySegments(segments.map { it.url })
     }
 
     private fun tryNextPlaybackCandidate(): Boolean {
-        if (destroyed.get() || player == null) return false
+        if (destroyed.get() || !::playerView.isInitialized) return false
         if (playbackCandidates.isEmpty() && legacyPlaybackCandidates.isNotEmpty()) {
             val next = legacyPlaybackIndex + 1
             if (next >= legacyPlaybackCandidates.size) return false
-            return runCatching { playLegacyCandidate(next); true }.getOrElse {
-                legacyPlaybackIndex = next
-                tryNextPlaybackCandidate()
-            }
+            return runCatching { playLegacyCandidate(next); true }.getOrDefault(false)
         }
         val next = playbackCandidateIndex + 1
         if (next >= playbackCandidates.size) return false
-        return runCatching {
-            playCandidate(next, stream?.durationSeconds ?: detail?.durationSeconds ?: 0)
-            true
-        }.getOrElse {
-            playbackCandidateIndex = next
-            tryNextPlaybackCandidate()
-        }
+        return runCatching { playCandidate(next); true }.getOrDefault(false)
+    }
+
+    private fun switchPart(offset: Int) {
+        val video = detail ?: return
+        val index = video.pages.indexOfFirst { it.cid == selectedCid }
+        val target = video.pages.getOrNull(index + offset) ?: return
+        if (target.cid == selectedCid) return
+        selectedCid = target.cid
+        resetPlaybackForNewRequest()
+        renderDetail(video)
+        loadStream()
+    }
+
+    private fun showPlaybackSettings() {
+        val speeds = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0)
+        val labels = speeds.map { if (it == 1.0) "1.0x（正常）" else "\${it}x" }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("播放速度")
+            .setItems(labels) { _, which ->
+                playerView.setPlaybackSpeed(speeds[which])
+            }
+            .show()
     }
 
     private fun sectionTitle(value: String) = label(value, 15f, true).apply {
