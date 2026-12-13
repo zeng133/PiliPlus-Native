@@ -226,6 +226,7 @@ class VideoRepository(private val http: BiliHttpClient) {
         segmentIndex: Int,
         accountId: String? = null,
         bvid: String = "",
+        aid: Long = 0L,
     ): List<DanmakuItem> {
         require(cid > 0L) { "弹幕 CID 无效" }
         require(segmentIndex > 0) { "弹幕分段编号无效" }
@@ -234,7 +235,9 @@ class VideoRepository(private val http: BiliHttpClient) {
                 "type" to "1",
                 "oid" to cid.toString(),
                 "segment_index" to segmentIndex.toString(),
-            ),
+            ).toMutableMap().apply {
+                if (aid > 0L) put("pid", aid.toString())
+            },
             accountId,
         )
         val response = http.get(
