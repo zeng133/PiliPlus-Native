@@ -443,6 +443,53 @@ class MpvPlaybackView @JvmOverloads constructor(
         seekTo(((current * 1000.0).toLong() + deltaMs).coerceIn(0L, max))
     }
 
+    data class Track(
+        val id: Int,
+        val type: String,
+        val title: String,
+        val language: String,
+        val codec: String,
+        val selected: Boolean,
+        val external: Boolean,
+    )
+
+    /** Read MPV's current track-list (audio/subtitle/video). */
+    fun getTracks(): List<Track> {
+        if (released.get()) return emptyList()
+        val nodes = runCatching { mpv.getPropertyNode("track-list")?.asArray() }.getOrNull()
+            ?: return emptyList()
+        return nodes.mapNotNull { node ->
+            val map = node.asMap() ?: return@mapNotNull null
+            val id = map["id"]?.asInt()?.toInt() ?: return@mapNotNull null
+            val type = map["type"]?.asString().orEmpty()
+            if (type != "audio" && type != "sub" && type != "video") return@mapNotNull null
+            Track(
+                id = id,
+                type = type,
+                title = map["title"]?.asString().orEmpty(),
+                language = map["lang"]?.asString().orEmpty(),
+                codec = map["codec"]?.asString().orEmpty(),
+                selected = map["selected"]?.asBoolean() ?: false,
+                external = map["external"]?.asBoolean() ?: false,
+            )
+        }
+    }
+
+    fun selectAudioTrack(id: Int?) {
+        if (released.get()) return
+        mpv.setPropertyString("aid", id?.toString() ?: "no")
+    }
+
+    fun selectSubtitleTrack(id: Int?) {
+        if (released.get()) return
+        mpv.setPropertyString("sid", id?.toString() ?: "no")
+    }
+
+    fun setVideoAspect(value: String) {
+        if (released.get()) return
+        mpv.setPropertyString("video-aspect-override", value)
+    }
+
     fun setVolumePercent(percent: Int) {
         mpv.setPropertyInt("volume", percent.coerceIn(0, 100))
     }
