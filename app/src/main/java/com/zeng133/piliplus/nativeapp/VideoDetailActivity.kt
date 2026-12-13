@@ -439,7 +439,7 @@ class VideoDetailActivity : Activity() {
                     activeStreamCid = cid
                     status.text = "已获取播放流信息"
                     renderStream(it)
-                }.onFailure { status.text = "播放信息获取失败：\${it.message}" }
+                }.onFailure { status.text = "播放信息获取失败：${it.message}" }
             }
         }
     }
@@ -535,7 +535,7 @@ class VideoDetailActivity : Activity() {
 
         if (playbackCandidates.isNotEmpty()) {
             runCatching { playCandidate(0) }
-                .onFailure { status.text = "MPV 初始化播放失败：\${it.message ?: it.javaClass.simpleName}" }
+                .onFailure { status.text = "MPV 初始化播放失败：${it.message ?: it.javaClass.simpleName}" }
             return
         }
         if (value.legacyStreams.isNotEmpty()) {
@@ -549,7 +549,7 @@ class VideoDetailActivity : Activity() {
     private fun playCandidate(index: Int) {
         val pair = playbackCandidates.getOrNull(index) ?: return
         playbackCandidateIndex = index
-        status.text = "正在缓冲：\${qualityName(activePlaybackQuality)}（线路 \${index + 1}/\${playbackCandidates.size}）"
+        status.text = "正在缓冲：${qualityName(activePlaybackQuality)}（线路 ${index + 1}/${playbackCandidates.size}）"
         playerView.playNetwork(pair.first.url, pair.second?.url)
     }
 
@@ -574,7 +574,7 @@ class VideoDetailActivity : Activity() {
     private fun playLegacyCandidate(index: Int) {
         val segments = legacyPlaybackCandidates.getOrNull(index) ?: return
         legacyPlaybackIndex = index
-        status.text = "正在缓冲：兼容播放（线路 \${index + 1}/\${legacyPlaybackCandidates.size}）"
+        status.text = "正在缓冲：兼容播放（线路 ${index + 1}/${legacyPlaybackCandidates.size}）"
         playerView.playLegacySegments(segments.map { it.url })
     }
 
@@ -588,28 +588,6 @@ class VideoDetailActivity : Activity() {
         val next = playbackCandidateIndex + 1
         if (next >= playbackCandidates.size) return false
         return runCatching { playCandidate(next); true }.getOrDefault(false)
-    }
-
-    private fun switchPart(offset: Int) {
-        val video = detail ?: return
-        val index = video.pages.indexOfFirst { it.cid == selectedCid }
-        val target = video.pages.getOrNull(index + offset) ?: return
-        if (target.cid == selectedCid) return
-        selectedCid = target.cid
-        resetPlaybackForNewRequest()
-        renderDetail(video)
-        loadStream()
-    }
-
-    private fun showPlaybackSettings() {
-        val speeds = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0)
-        val labels = speeds.map { if (it == 1.0) "1.0x（正常）" else "\${it}x" }.toTypedArray()
-        AlertDialog.Builder(this)
-            .setTitle("播放速度")
-            .setItems(labels) { _, which ->
-                playerView.setPlaybackSpeed(speeds[which])
-            }
-            .show()
     }
 
     private fun sectionTitle(value: String) = label(value, 15f, true).apply {
@@ -730,7 +708,7 @@ class VideoDetailActivity : Activity() {
 
     private fun showPlaybackSettings() {
         val speeds = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0)
-        val labels = speeds.map { speed -> if (speed == 1.0) "1.0x（正常）" else "\${speed}x" }.toTypedArray()
+        val labels = speeds.map { speed -> if (speed == 1.0) "1.0x（正常）" else "${speed}x" }.toTypedArray()
         AlertDialog.Builder(this)
             .setTitle("播放速度")
             .setItems(labels) { _, which -> playerView.setPlaybackSpeed(speeds[which]) }
