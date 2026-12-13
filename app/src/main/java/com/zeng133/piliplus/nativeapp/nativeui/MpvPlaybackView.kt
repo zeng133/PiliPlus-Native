@@ -236,9 +236,13 @@ class MpvPlaybackView @JvmOverloads constructor(
         override fun logMessage(prefix: String, level: Int, text: String) {
             // Keep the detailed libmpv reason visible. Retry still happens only once
             // through END_FILE, not for every HTTP/demux log line.
-            if (level <= MPV.mpvLogLevel.MPV_LOG_LEVEL_ERROR) {
+            if (level <= MPV.mpvLogLevel.MPV_LOG_LEVEL_WARN) {
                 val message = "$prefix: ${text.trim()}".take(700)
-                Log.e("PiliPlus-MPV", message)
+                if (level <= MPV.mpvLogLevel.MPV_LOG_LEVEL_ERROR) {
+                    Log.e("PiliPlus-MPV", message)
+                } else {
+                    Log.w("PiliPlus-MPV", message)
+                }
                 emitDiagnostic(message)
             }
         }
@@ -462,10 +466,23 @@ class MpvPlaybackView @JvmOverloads constructor(
         main.postDelayed(timeout, 30_000L)
 
         try {
-            val result = mpv.command("loadfile", source, "replace")
+            // Reproduce media_kit NativePlayer.open(): stop/clear the playlist,
+            // append the Media URI with per-file extras, select item 0, then play.
+            checkCommand("stop")
+            checkCommand("playlist-clear")
+            checkCommand("playlist-play-index", "none")
+            checkProperty(mpv.setPropertyBoolean("pause", true), "暂停旧媒体")
+            val perMediaOptions = listOf(
+                "cache=yes",
+                "cache-secs=16",
+                "demuxer-hysteresis-secs=10.667",
+                "demuxer-max-bytes=4194304",
+                "demuxer-max-back-bytes=4194304",
+            ).joinToString(",")
+            val result = mpv.command("loadfile", source, "append", "-1", perMediaOptions)
             if (result < 0) throw IllegalStateException("MPV loadfile 失败：${mpv.errorString(result)}")
-            val playResult = mpv.setPropertyBoolean("pause", false)
-            if (playResult < 0) throw IllegalStateException("MPV 启动播放失败：${mpv.errorString(playResult)}")
+            checkProperty(mpv.setPropertyInt("playlist-pos", 0), "选择第一个媒体")
+            checkProperty(mpv.setPropertyBoolean("pause", false), "启动播放")
             Log.i("PiliPlus-MPV", "loadfile accepted: $description")
         } catch (error: Throwable) {
             cancelLoadTimeout()
@@ -486,16 +503,25 @@ class MpvPlaybackView @JvmOverloads constructor(
         postState()
     }
 
+    private fun checkCommand(vararg args: String) {
+        val result = mpv.command(*args)
+        if (result < 0) throw IllegalStateException("MPV ${args.joinToString(" ")} 失败：${mpv.errorString(result)}")
+    }
+
+    private fun checkProperty(result: Int, action: String) {
+        if (result < 0) throw IllegalStateException("$action 失败：${mpv.errorString(result)}")
+    }
+
     private fun cancelLoadTimeout() {
         loadTimeoutRunnable?.let(main::removeCallbacks)
         loadTimeoutRunnable = null
     }
 
     private fun buildEdl(videoUrl: String, audioUrl: String): String {
-        // Put !new_stream before all other EDL headers and count UTF-8 bytes.
-        val videoLength = videoUrl.toByteArray(Charsets.UTF_8).size
-        val audioLength = audioUrl.toByteArray(Charsets.UTF_8).size
-        return "edl://!new_stream;!no_chapters;%$videoLength%$videoUrl;!new_stream;%$audioLength%$audioUrl"
+        // Exact source expression used by PiliPlus media_kit: video stream,
+        // followed by a new_stream header and the independent audio source.
+        // Bilibili CDN URLs are ASCII, so String.length matches the original.
+        return "edl://!no_chapters;%${videoUrl.length}%$videoUrl;!new_stream;!no_chapters;%${audioUrl.length}%$audioUrl"
     }
 
     fun togglePause() {
