@@ -6,6 +6,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -23,17 +24,21 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.FileDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.dash.DashMediaSource
+import androidx.media3.exoplayer.dash.DefaultDashChunkSource
 import androidx.media3.ui.PlayerView
 import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
 import com.zeng133.piliplus.nativeapp.data.VideoRepository
 import com.zeng133.piliplus.nativeapp.model.PlayStream
+import com.zeng133.piliplus.nativeapp.model.MediaStream
 import com.zeng133.piliplus.nativeapp.model.VideoComment
 import com.zeng133.piliplus.nativeapp.model.VideoDetail
 import com.zeng133.piliplus.nativeapp.network.BiliHttpClient
 import com.zeng133.piliplus.nativeapp.nativeui.NativeImageLoader
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -66,6 +71,10 @@ class VideoDetailActivity : Activity() {
     private var finishingPage = false
     private var commentsLoadedAid = 0L
     private var commentsLoadingAid = 0L
+    private var playbackCandidates: List<Pair<MediaStream, MediaStream?>> = emptyList()
+    private var playbackCandidateIndex = 0
+    private var playbackDataSourceFactory: DefaultHttpDataSource.Factory? = null
+    private var activePlaybackQuality = 80
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -125,8 +134,9 @@ class VideoDetailActivity : Activity() {
             playerView.player = exo
             exo.addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
-                    if (!destroyed.get()) status.text =
-                        "播放失败：${error.errorCodeName}（${error.message.orEmpty()}）"
+                    if (destroyed.get()) return
+                    if (tryNextPlaybackCandidate()) return
+                    status.text = "播放失败：" + error.errorCodeName + "（" + error.message.orEmpty() + "）"
                 }
             })
         }
@@ -429,42 +439,117 @@ class VideoDetailActivity : Activity() {
     }
 
     private fun preparePlayback(value: PlayStream) {
-        val exo = player ?: return
-        val video = value.videoStreams.maxByOrNull { it.bandwidth } ?: run {
-            status.text = "没有可用的视频轨道"
-            return
-        }
-        val audio = value.audioStreams.maxByOrNull { it.bandwidth }
-        // Bilibili CDN streams can reject generic/mobile headers. Match the
-        // browser-style request headers used by PiliPlus and include the active session.
-        val sessionStore = AccountSessionStore(this)
-        val activeSession = sessionStore.get(sessionStore.activeAccountId())
+        if (player == null) return
+        val store = AccountSessionStore(this)
+        val activeSession = store.get(store.activeAccountId())
         val requestHeaders = linkedMapOf(
-            "Referer" to "https://www.bilibili.com/video/${detail?.bvid.orEmpty()}",
+            "Referer" to ("https://www.bilibili.com/video/" + detail?.bvid.orEmpty()),
             "Origin" to "https://www.bilibili.com",
             "Accept" to "*/*",
             "Accept-Encoding" to "identity",
             "Connection" to "keep-alive"
         )
         if (activeSession.cookies.isNotEmpty()) {
-            requestHeaders["Cookie"] = activeSession.cookies.entries.joinToString("; ") { "${it.key}=${it.value}" }
+            requestHeaders["Cookie"] = activeSession.cookies.entries.joinToString("; ") { it.key + "=" + it.value }
         }
-        val dataSourceFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+        playbackDataSourceFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent("Mozilla/5.0 (Linux; Android 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36")
             .setConnectTimeoutMs(20000)
             .setReadTimeoutMs(30000)
             .setAllowCrossProtocolRedirects(true)
             .setDefaultRequestProperties(requestHeaders)
-        val factory = DashMediaSource.Factory(dataSourceFactory)
-        val videoSource = factory.createMediaSource(MediaItem.fromUri(video.url))
-        val source = if (audio != null) MergingMediaSource(
-            videoSource,
-            factory.createMediaSource(MediaItem.fromUri(audio.url))
-        ) else videoSource
+
+        // Prefer AVC for older MT6580 hardware, then keep other codecs as fallbacks.
+        val orderedVideos = value.videoStreams.sortedWith(
+            compareByDescending<MediaStream> { it.codecs.contains("avc1", true) || it.codecs.contains("avc3", true) }
+                .thenByDescending { it.bandwidth }
+        )
+        val orderedAudios = value.audioStreams.sortedByDescending { it.bandwidth }
+        val candidates = ArrayList<Pair<MediaStream, MediaStream?>>()
+        orderedVideos.forEach { video ->
+            val videoUrls = (listOf(video.url) + video.backupUrls).filter { it.isNotBlank() }.distinct()
+            val audio = orderedAudios.firstOrNull()
+            val audioUrls: List<String?> = if (audio == null) listOf(null) else
+                (listOf(audio.url) + audio.backupUrls).filter { it.isNotBlank() }.distinct().map { it as String? }
+            videoUrls.forEach { videoUrl ->
+                audioUrls.forEach { audioUrl ->
+                    candidates += video.copy(url = videoUrl) to audio?.let { it.copy(url = audioUrl!!) }
+                }
+            }
+        }
+        playbackCandidates = candidates.take(16)
+        playbackCandidateIndex = 0
+        activePlaybackQuality = value.quality
+        if (playbackCandidates.isEmpty()) {
+            status.text = "没有可用的视频轨道"
+            return
+        }
+        playCandidate(0, value.durationSeconds)
+    }
+
+    private fun buildTrackManifest(track: MediaStream, durationSeconds: Int, type: String): File {
+        val initRange = track.initializationRange
+        val indexRange = track.indexRange
+        require(initRange.matches(Regex("\\d+-\\d+")) && indexRange.matches(Regex("\\d+-\\d+"))) {
+            "B站轨道缺少有效的 SegmentBase 初始化/索引区间"
+        }
+        val mime = track.mimeType.ifBlank { if (type == "video") "video/mp4" else "audio/mp4" }
+        val size = if (type == "video" && track.width > 0 && track.height > 0) {
+            " width=\"" + track.width + "\" height=\"" + track.height + "\""
+        } else ""
+        val seconds = durationSeconds.coerceAtLeast(1)
+        val mpd = buildString {
+            append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>")
+            append("<MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"static\" profiles=\"urn:mpeg:dash:profile:isoff-on-demand:2011\" minBufferTime=\"PT1.5S\" mediaPresentationDuration=\"PT" + seconds + "S\">")
+            append("<Period id=\"1\" duration=\"PT" + seconds + "S\">")
+            append("<AdaptationSet id=\"1\" contentType=\"" + type + "\" mimeType=\"" + xmlEscape(mime) + "\" segmentAlignment=\"true\">")
+            append("<Representation id=\"" + track.id + "\" bandwidth=\"" + track.bandwidth.coerceAtLeast(1) + "\" codecs=\"" + xmlEscape(track.codecs) + "\"" + size + ">")
+            append("<BaseURL>" + xmlEscape(track.url) + "</BaseURL>")
+            append("<SegmentBase indexRange=\"" + indexRange + "\"><Initialization range=\"" + initRange + "\"/></SegmentBase>")
+            append("</Representation></AdaptationSet></Period></MPD>")
+        }
+        val file = File(cacheDir, "dash-" + (detail?.aid ?: 0) + "-" + type + "-" + track.id + "-" + playbackCandidateIndex + ".mpd")
+        file.writeText(mpd, Charsets.UTF_8)
+        return file
+    }
+
+    private fun xmlEscape(value: String): String = value
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+        .replace("'", "&apos;")
+
+    private fun createTrackSource(track: MediaStream, type: String, durationSeconds: Int): androidx.media3.exoplayer.source.MediaSource {
+        val httpFactory = playbackDataSourceFactory ?: error("播放网络请求尚未初始化")
+        val manifestFile = buildTrackManifest(track, durationSeconds, type)
+        val chunkFactory = DefaultDashChunkSource.Factory(httpFactory)
+        val dashFactory = DashMediaSource.Factory(chunkFactory, FileDataSource.Factory())
+        return dashFactory.createMediaSource(MediaItem.fromUri(Uri.fromFile(manifestFile)))
+    }
+
+    private fun playCandidate(index: Int, durationSeconds: Int) {
+        val exo = player ?: return
+        val pair = playbackCandidates.getOrNull(index) ?: return
+        playbackCandidateIndex = index
+        val videoSource = createTrackSource(pair.first, "video", durationSeconds)
+        val source = pair.second?.let { MergingMediaSource(videoSource, createTrackSource(it, "audio", durationSeconds)) } ?: videoSource
         exo.setMediaSource(source)
         exo.prepare()
         exo.playWhenReady = true
-        status.text = "正在缓冲：${qualityName(value.quality)}"
+        status.text = "正在缓冲：" + qualityName(activePlaybackQuality) + "（线路 " + (index + 1) + "/" + playbackCandidates.size + "）"
+    }
+
+    private fun tryNextPlaybackCandidate(): Boolean {
+        val next = playbackCandidateIndex + 1
+        if (next >= playbackCandidates.size || destroyed.get() || player == null) return false
+        return runCatching {
+            playCandidate(next, stream?.durationSeconds ?: detail?.durationSeconds ?: 0)
+            true
+        }.getOrElse {
+            playbackCandidateIndex = next
+            tryNextPlaybackCandidate()
+        }
     }
 
     private fun sectionTitle(value: String) = label(value, 15f, true).apply {
