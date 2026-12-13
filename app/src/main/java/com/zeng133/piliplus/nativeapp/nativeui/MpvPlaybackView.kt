@@ -1,6 +1,7 @@
 package com.zeng133.piliplus.nativeapp.nativeui
 
 import android.content.Context
+import android.app.Activity
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
@@ -19,6 +20,7 @@ import android.widget.TextView
 import `is`.xyz.mpv.MPV
 import `is`.xyz.mpv.MPVNode
 import java.util.Locale
+import kotlin.math.abs
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** MPV SurfaceView + compact controls. Video/audio pairs are passed as PiliPlus EDL inputs. */
@@ -34,6 +36,7 @@ class MpvPlaybackView @JvmOverloads constructor(
         fun onNext() {}
         fun onSettings() {}
         fun onFullscreen() {}
+        fun onFullscreenRequest(enter: Boolean) {}
     }
 
     var listener: Listener? = null
@@ -53,7 +56,76 @@ class MpvPlaybackView @JvmOverloads constructor(
     private var seekingByUser = false
     private var visible = true
     private var longPressing = false
+    private var gestureMode = 0
+    private var gestureStartPositionMs = 0L
+    private var gestureStartVolume = 100
+    private var gestureStartBrightness = 0.5f
     private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onDown(event: MotionEvent): Boolean {
+            gestureMode = 0
+            gestureStartPositionMs = positionMs
+            gestureStartVolume = mpv.getPropertyInt("volume") ?: 100
+            gestureStartBrightness = currentAppBrightness()
+            return true
+        }
+
+        override fun onScroll(
+            first: MotionEvent?,
+            current: MotionEvent,
+            distanceX: Float,
+            distanceY: Float,
+        ): Boolean {
+            val start = first ?: return false
+            val dx = current.x - start.x
+            val dy = current.y - start.y
+            if (gestureMode == 0) {
+                if (abs(dx) > abs(dy) * 3f) {
+                    gestureMode = 1
+                } else if (abs(dy) > abs(dx) * 3f) {
+                    gestureMode = when {
+                        start.x < width / 3f -> 2 // brightness
+                        start.x > width * 2f / 3f -> 3 // volume
+                        else -> 4 // fullscreen
+                    }
+                } else {
+                    return false
+                }
+            }
+            when (gestureMode) {
+                1 -> {
+                    if (durationMs > 0L) {
+                        val target = gestureStartPositionMs +
+                            (dx / width.coerceAtLeast(1) * durationMs).toLong()
+                        seekTo(target.coerceIn(0L, durationMs))
+                        stateLabel.text = "${formatTime(target)} / ${formatTime(durationMs)}"
+                    }
+                }
+                2 -> {
+                    val value = (gestureStartBrightness - dy / (height.coerceAtLeast(1) * 3f))
+                        .coerceIn(0f, 1f)
+                    setAppBrightness(value)
+                    stateLabel.text = "亮度 ${(value * 100).toInt()}%"
+                }
+                3 -> {
+                    val value = (gestureStartVolume - dy / (height.coerceAtLeast(1) * 0.5f) * 100f)
+                        .toInt().coerceIn(0, 100)
+                    mpv.setPropertyInt("volume", value)
+                    stateLabel.text = "音量 $value%"
+                }
+                4 -> {
+                    if (dy < -dp(28).toFloat()) {
+                        gestureMode = 5
+                        listener?.onFullscreenRequest(true)
+                    } else if (dy > dp(28).toFloat()) {
+                        gestureMode = 5
+                        listener?.onFullscreenRequest(false)
+                    }
+                }
+            }
+            showControls(true)
+            return true
+        }
+
         override fun onSingleTapConfirmed(event: MotionEvent): Boolean {
             showControls(!visible)
             if (visible) scheduleHide()
@@ -149,7 +221,10 @@ class MpvPlaybackView @JvmOverloads constructor(
                 if (longPressing) {
                     longPressing = false
                     mpv.setPropertyDouble("speed", 1.0)
-                    stateLabel.text = ""
+                }
+                if (gestureMode != 0) {
+                    gestureMode = 0
+                    main.postDelayed({ if (!longPressing) stateLabel.text = "" }, 650)
                 }
             }
             true
@@ -184,6 +259,19 @@ class MpvPlaybackView @JvmOverloads constructor(
 
         // Register after MPV has been created so an already-live Surface is attached.
         surface.holder.addCallback(this)
+    }
+
+    private fun currentAppBrightness(): Float {
+        val activity = context as? Activity ?: return 0.5f
+        val value = activity.window.attributes.screenBrightness
+        return if (value in 0f..1f) value else 0.5f
+    }
+
+    private fun setAppBrightness(value: Float) {
+        val activity = context as? Activity ?: return
+        val params = activity.window.attributes
+        params.screenBrightness = value.coerceIn(0f, 1f)
+        activity.window.attributes = params
     }
 
     private fun setRuntimeOption(name: String, value: String) {
