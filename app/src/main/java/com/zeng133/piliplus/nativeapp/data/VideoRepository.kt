@@ -120,6 +120,9 @@ class VideoRepository(private val http: BiliHttpClient) {
             for (i in 0 until items.length()) audioItems.put(items.optJSONObject(i))
         }
         val audios = parseStreams(audioItems)
+        val acceptQualityJson = data.optJSONArray("accept_quality")
+        val acceptQualityIds = if (acceptQualityJson == null) emptyList() else
+            (0 until acceptQualityJson.length()).map { acceptQualityJson.optInt(it) }.filter { it > 0 }
         val formats = ArrayList<PlayQuality>()
         val formatJson = data.optJSONArray("support_formats")
         if (formatJson != null) {
@@ -144,6 +147,7 @@ class VideoRepository(private val http: BiliHttpClient) {
             videoStreams = videos,
             audioStreams = audios,
             acceptedQualities = formats,
+            acceptQualityIds = acceptQualityIds,
             legacyStreams = legacyStreams,
         )
     }
