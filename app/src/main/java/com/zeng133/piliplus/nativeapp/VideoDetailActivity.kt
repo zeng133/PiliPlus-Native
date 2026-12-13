@@ -6,7 +6,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
-import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -20,18 +19,6 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.datasource.FileDataSource
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.MergingMediaSource
-import androidx.media3.exoplayer.source.ConcatenatingMediaSource
-import androidx.media3.exoplayer.source.ProgressiveMediaSource
-import androidx.media3.exoplayer.dash.DashMediaSource
-import androidx.media3.exoplayer.dash.DefaultDashChunkSource
-import androidx.media3.ui.PlayerView
 import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
 import com.zeng133.piliplus.nativeapp.data.VideoRepository
 import com.zeng133.piliplus.nativeapp.model.PlayStream
@@ -40,7 +27,7 @@ import com.zeng133.piliplus.nativeapp.model.VideoComment
 import com.zeng133.piliplus.nativeapp.model.VideoDetail
 import com.zeng133.piliplus.nativeapp.network.BiliHttpClient
 import com.zeng133.piliplus.nativeapp.nativeui.NativeImageLoader
-import java.io.File
+import com.zeng133.piliplus.nativeapp.nativeui.MpvPlaybackView
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -55,14 +42,13 @@ class VideoDetailActivity : Activity() {
     private val destroyed = AtomicBoolean(false)
     private lateinit var repository: VideoRepository
     private lateinit var http: BiliHttpClient
-    private lateinit var playerView: PlayerView
+    private lateinit var playerView: MpvPlaybackView
     private lateinit var content: LinearLayout
     private lateinit var status: TextView
     private lateinit var titleView: TextView
     private lateinit var introView: TextView
     private lateinit var introToggle: TextView
     private lateinit var qualityRow: LinearLayout
-    private var player: ExoPlayer? = null
     private var detail: VideoDetail? = null
     private var selectedCid = 0L
     private var selectedQuality = 80
@@ -79,7 +65,6 @@ class VideoDetailActivity : Activity() {
     private var playbackCandidateIndex = 0
     private var legacyPlaybackCandidates: List<List<MediaStream>> = emptyList()
     private var legacyPlaybackIndex = 0
-    private var playbackDataSourceFactory: DefaultHttpDataSource.Factory? = null
     private var activePlaybackQuality = 80
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -113,10 +98,33 @@ class VideoDetailActivity : Activity() {
         })
         root.addView(top)
 
-        playerView = PlayerView(this).apply {
-            useController = true
-            setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-            setBackgroundColor(Color.BLACK)
+        playerView = MpvPlaybackView(this).apply {
+            listener = object : MpvPlaybackView.Listener {
+                override fun onPlaybackState(
+                    paused: Boolean,
+                    buffering: Boolean,
+                    positionMs: Long,
+                    durationMs: Long,
+                ) {
+                    if (!canUpdateUi()) return
+                    status.text = when {
+                        buffering -> "正在缓冲…"
+                        durationMs > 0L -> ""
+                        else -> status.text
+                    }
+                }
+
+                override fun onPlaybackError(message: String) {
+                    if (!canUpdateUi()) return
+                    if (!tryNextPlaybackCandidate()) {
+                        status.text = "播放失败：$message"
+                    }
+                }
+
+                override fun onPrevious() = switchPart(-1)
+                override fun onNext() = switchPart(1)
+                override fun onSettings() = showPlaybackSettings()
+            }
         }
         root.addView(playerView, LinearLayout.LayoutParams(-1, dp(220)))
 
@@ -135,17 +143,6 @@ class VideoDetailActivity : Activity() {
         }
         root.addView(status)
         setContentView(root)
-
-        player = ExoPlayer.Builder(this).build().also { exo ->
-            playerView.player = exo
-            exo.addListener(object : Player.Listener {
-                override fun onPlayerError(error: PlaybackException) {
-                    if (destroyed.get()) return
-                    if (tryNextPlaybackCandidate()) return
-                    status.text = "播放失败：" + error.errorCodeName + "（" + error.message.orEmpty() + "）"
-                }
-            })
-        }
 
         val bvid = intent.getStringExtra("bvid").orEmpty()
         selectedCid = intent.getLongExtra("cid", 0L)
