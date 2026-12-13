@@ -13,8 +13,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
-import is.xyz.mpv.MPV
-import is.xyz.mpv.MPVNode
+import `is`.xyz.mpv.MPV
+import `is`.xyz.mpv.MPVNode
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
