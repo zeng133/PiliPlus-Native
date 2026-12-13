@@ -444,15 +444,11 @@ class VideoDetailActivity : Activity() {
 
     private fun preparePlayback(value: PlayStream) {
         if (player == null) return
-        val store = AccountSessionStore(this)
-        val activeSession = store.get(store.activeAccountId())
         // Match PiliPlus PlPlayerController._initPlayer(): BrowserUa.pc + site-root Referer.
+        // The original player does not forward the Bilibili account Cookie to CDN hosts.
         val requestHeaders = linkedMapOf(
             "Referer" to "https://www.bilibili.com"
         )
-        if (activeSession.cookies.isNotEmpty()) {
-            requestHeaders["Cookie"] = activeSession.cookies.entries.joinToString("; ") { it.key + "=" + it.value }
-        }
         playbackDataSourceFactory = DefaultHttpDataSource.Factory()
             .setUserAgent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.2 Safari/605.1.15")
             .setConnectTimeoutMs(20000)
