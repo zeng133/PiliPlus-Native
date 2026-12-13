@@ -1,0 +1,251 @@
+package com.zeng133.piliplus.nativeapp.nativeui
+
+import android.content.Context
+import android.graphics.Color
+import android.os.Handler
+import android.os.Looper
+import android.util.AttributeSet
+import android.view.View
+import android.widget.FrameLayout
+import androidx.fragment.app.FragmentActivity
+import com.zeng133.piliplus.nativeapp.model.DanmakuItem
+import io.flutter.embedding.android.FlutterFragment
+import io.flutter.embedding.android.FlutterView
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.FlutterEngineCache
+import io.flutter.embedding.engine.dart.DartExecutor
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+
+/** The one Flutter-rendered surface in the native application: video playback. */
+class FlutterPlaybackView @JvmOverloads constructor(
+    context: Context,
+    attrs: AttributeSet? = null,
+) : FrameLayout(context, attrs) {
+
+    interface Listener {
+        fun onPlaybackState(paused: Boolean, buffering: Boolean, positionMs: Long, durationMs: Long) {}
+        fun onPlaybackError(message: String) {}
+        fun onPlaybackDiagnostic(message: String) {}
+        fun onPrevious() {}
+        fun onNext() {}
+        fun onSettings() {}
+        fun onFullscreen() {}
+        fun onFullscreenRequest(enter: Boolean) {}
+    }
+
+    data class Track(
+        val id: Int,
+        val type: String,
+        val title: String,
+        val language: String,
+        val codec: String,
+        val selected: Boolean,
+        val external: Boolean,
+    )
+
+    var listener: Listener? = null
+
+    private val main = Handler(Looper.getMainLooper())
+    private val released = AtomicBoolean(false)
+    private val engineId = "piliplus-native-player-${UUID.randomUUID()}"
+    private val fragmentTag = engineId
+    private val fragmentContainer = FrameLayout(context).apply {
+        id = View.generateViewId()
+        setBackgroundColor(Color.BLACK)
+    }
+    private val danmakuOverlay = DanmakuOverlayView(context)
+    private var engine: FlutterEngine? = null
+    private var channel: MethodChannel? = null
+    private var fragment: FlutterFragment? = null
+    private var ready = false
+    private var pendingCommand: Pair<String, Any?>? = null
+    private val tracks = LinkedHashMap<String, List<Track>>()
+    private val destroyFallback = Runnable { destroyEngine() }
+
+    init {
+        setBackgroundColor(Color.BLACK)
+        clipChildren = true
+        addView(fragmentContainer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        danmakuOverlay.isClickable = false
+        danmakuOverlay.isFocusable = false
+        addView(danmakuOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    /** Call after setContentView so FragmentManager has a live container. */
+    fun attach() {
+        if (released.get() || fragment != null) return
+        val host = context as? FragmentActivity
+            ?: throw IllegalStateException("FlutterPlaybackView requires FragmentActivity")
+
+        val flutterEngine = FlutterEngine(context.applicationContext)
+        engine = flutterEngine
+        val methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
+        channel = methodChannel
+        methodChannel.setMethodCallHandler(::onFlutterMethodCall)
+        FlutterEngineCache.getInstance().put(engineId, flutterEngine)
+        flutterEngine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
+
+        val flutterFragment = FlutterFragment.withCachedEngine(engineId)
+            .renderMode(FlutterView.RenderMode.texture)
+            .shouldAutomaticallyHandleOnBackPressed(false)
+            .build()
+        fragment = flutterFragment
+        host.supportFragmentManager.beginTransaction()
+            .add(fragmentContainer.id, flutterFragment, fragmentTag)
+            .commitNow()
+        danmakuOverlay.bringToFront()
+    }
+
+    private fun onFlutterMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "ready" -> {
+                ready = true
+                result.success(null)
+                val pending = pendingCommand
+                pendingCommand = null
+                if (pending != null) channel?.invokeMethod(pending.first, pending.second)
+            }
+            "playbackState" -> {
+                val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                val paused = args["paused"] as? Boolean ?: true
+                val buffering = args["buffering"] as? Boolean ?: false
+                val position = (args["positionMs"] as? Number)?.toLong() ?: 0L
+                val duration = (args["durationMs"] as? Number)?.toLong() ?: 0L
+                danmakuOverlay.setPosition(position)
+                listener?.onPlaybackState(paused, buffering, position, duration)
+                result.success(null)
+            }
+            "playbackError" -> {
+                val args = call.arguments as? Map<*, *>
+                val message = args?.get("message")?.toString() ?: call.arguments?.toString().orEmpty()
+                listener?.onPlaybackError(message)
+                result.success(null)
+            }
+            "diagnostic" -> {
+                listener?.onPlaybackDiagnostic(call.arguments?.toString().orEmpty())
+                result.success(null)
+            }
+            "tracks" -> {
+                val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
+                tracks.clear()
+                for (type in listOf("audio", "sub", "video")) tracks[type] = parseTracks(args[type], type)
+                result.success(null)
+            }
+            "previous" -> { listener?.onPrevious(); result.success(null) }
+            "next" -> { listener?.onNext(); result.success(null) }
+            "settings" -> { listener?.onSettings(); result.success(null) }
+            "fullscreen" -> { listener?.onFullscreen(); result.success(null) }
+            "fullscreenRequest" -> {
+                listener?.onFullscreenRequest(call.arguments as? Boolean ?: false)
+                result.success(null)
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun parseTracks(value: Any?, type: String): List<Track> {
+        val items = value as? List<*> ?: return emptyList()
+        return items.mapNotNull { item ->
+            val map = item as? Map<*, *> ?: return@mapNotNull null
+            val id = map["id"]?.toString()?.toIntOrNull() ?: return@mapNotNull null
+            Track(
+                id = id,
+                type = type,
+                title = map["title"]?.toString().orEmpty(),
+                language = map["language"]?.toString().orEmpty(),
+                codec = map["codec"]?.toString().orEmpty(),
+                selected = map["selected"] as? Boolean ?: false,
+                external = map["external"] as? Boolean ?: false,
+            )
+        }
+    }
+
+    private fun sendToFlutter(method: String, arguments: Any? = null) {
+        if (released.get()) return
+        if (!ready) pendingCommand = method to arguments else channel?.invokeMethod(method, arguments)
+    }
+
+    fun playNetwork(videoUrl: String, audioUrl: String?, kindOverride: String? = null) {
+        if (released.get()) return
+        sendToFlutter("hostPlay", mapOf(
+            "kind" to "network",
+            "videoUrl" to videoUrl,
+            "audioUrl" to audioUrl.orEmpty(),
+            "kindOverride" to kindOverride.orEmpty(),
+        ))
+    }
+
+    fun playLegacySegments(urls: List<String>) {
+        if (released.get() || urls.isEmpty()) return
+        sendToFlutter("hostPlay", mapOf("kind" to "legacy", "urls" to urls))
+    }
+
+    fun stop() { if (!released.get()) sendToFlutter("hostStop") }
+    fun pause() { if (!released.get()) sendToFlutter("hostPause") }
+    fun play() { if (!released.get()) sendToFlutter("hostResume") }
+    fun setPlaybackSpeed(speed: Double) = sendToFlutter("hostSetSpeed", speed)
+
+    fun getTracks(): List<Track> = tracks.values.flatten()
+
+    fun selectAudioTrack(id: Int?) {
+        sendToFlutter("hostSelectTrack", mapOf("type" to "audio", "id" to (id?.toString() ?: "no")))
+    }
+
+    fun selectSubtitleTrack(id: Int?) {
+        sendToFlutter("hostSelectTrack", mapOf("type" to "sub", "id" to (id?.toString() ?: "no")))
+    }
+
+    fun setVideoAspect(value: String) = sendToFlutter("hostSetAspect", value)
+
+    fun setDanmakuItems(items: List<DanmakuItem>) {
+        if (!released.get()) main.post { if (!released.get()) danmakuOverlay.setDanmaku(items) }
+    }
+
+    fun setDanmakuEnabled(enabled: Boolean) {
+        if (!released.get()) main.post { if (!released.get()) danmakuOverlay.setDanmakuEnabled(enabled) }
+    }
+
+    fun seekTo(positionMs: Long) {
+        if (!released.get()) sendToFlutter("hostSeek", positionMs.coerceAtLeast(0L))
+    }
+
+    fun release() {
+        if (!released.compareAndSet(false, true)) return
+        main.removeCallbacks(destroyFallback)
+        val methodChannel = channel
+        if (ready && methodChannel != null) {
+            methodChannel.invokeMethod("hostDispose", null, object : MethodChannel.Result {
+                override fun success(result: Any?) { destroyEngine() }
+                override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) { destroyEngine() }
+                override fun notImplemented() { destroyEngine() }
+            })
+            main.postDelayed(destroyFallback, 1200L)
+        } else {
+            destroyEngine()
+        }
+    }
+
+    private fun destroyEngine() {
+        main.removeCallbacks(destroyFallback)
+        runCatching {
+            val manager = (context as? FragmentActivity)?.supportFragmentManager
+            val old = manager?.findFragmentByTag(fragmentTag)
+            if (manager != null && old != null) {
+                manager.beginTransaction().remove(old).commitNowAllowingStateLoss()
+            }
+        }
+        FlutterEngineCache.getInstance().remove(engineId)
+        runCatching { engine?.destroy() }
+        engine = null
+        channel = null
+        fragment = null
+        tracks.clear()
+    }
+
+    companion object {
+        private const val CHANNEL_NAME = "piliplus_native/player"
+    }
+}
