@@ -68,6 +68,8 @@ class VideoDetailActivity : Activity() {
     private var selectedQuality = 80
     private var stream: PlayStream? = null
     private var loadingStream = false
+    private var loadingStreamCid = 0L
+    private var activeStreamCid = 0L
     private var introExpanded = false
     private var requestGeneration = 0
     private var finishingPage = false
@@ -300,7 +302,7 @@ class VideoDetailActivity : Activity() {
                     setOnClickListener {
                         if (selectedCid == page.cid) return@setOnClickListener
                         selectedCid = page.cid
-                        stream = null
+                        resetPlaybackForNewRequest()
                         renderDetail(video)
                         loadStream()
                     }
@@ -387,25 +389,54 @@ class VideoDetailActivity : Activity() {
         return column
     }
 
+    private fun resetPlaybackForNewRequest() {
+        // Prevent a delayed response for the previous P from replacing the current P.
+        requestGeneration++
+        loadingStream = false
+        loadingStreamCid = 0L
+        activeStreamCid = 0L
+        stream = null
+        playbackCandidates = emptyList()
+        legacyPlaybackCandidates = emptyList()
+        playbackCandidateIndex = 0
+        legacyPlaybackIndex = 0
+        runCatching {
+            player?.playWhenReady = false
+            player?.stop()
+            player?.clearMediaItems()
+        }
+    }
+
     private fun loadStream() {
         val video = detail ?: return
-        if (loadingStream || selectedCid <= 0 || destroyed.get()) return
+        val cid = selectedCid
+        if (cid <= 0 || destroyed.get()) return
+        if (loadingStream && loadingStreamCid == cid) return
         loadingStream = true
+        loadingStreamCid = cid
         val generation = ++requestGeneration
         status.text = "正在获取播放地址…"
         val accountId = AccountSessionStore(this).activeAccountId()
-        val cid = selectedCid
         val quality = selectedQuality
+        val partDuration = video.pages.firstOrNull { it.cid == cid }?.durationSeconds
+            ?.takeIf { it > 0 } ?: video.durationSeconds
         io.execute {
-            val result = runCatching { repository.loadPlayStream(video.bvid, video.aid, cid, quality, accountId) }
+            val result = runCatching {
+                repository.loadPlayStream(
+                    video.bvid, video.aid, cid, quality, accountId,
+                    expectedDurationSeconds = partDuration,
+                )
+            }
             main.post {
-                if (!canUpdateUi() || generation != requestGeneration) return@post
+                if (!canUpdateUi() || generation != requestGeneration || selectedCid != cid) return@post
                 loadingStream = false
+                loadingStreamCid = 0L
                 result.onSuccess {
                     stream = it
+                    activeStreamCid = cid
                     status.text = "已获取播放流信息"
                     renderStream(it)
-                }.onFailure { status.text = "播放信息获取失败：${it.message}" }
+                }.onFailure { status.text = "播放信息获取失败：\${it.message}" }
             }
         }
     }
@@ -427,8 +458,7 @@ class VideoDetailActivity : Activity() {
                 setOnClickListener {
                     if (quality.id == selectedQuality) return@setOnClickListener
                     selectedQuality = quality.id
-                    stream = null
-                    player?.pause()
+                    resetPlaybackForNewRequest()
                     loadStream()
                 }
             }
