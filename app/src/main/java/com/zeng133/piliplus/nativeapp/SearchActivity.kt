@@ -831,15 +831,26 @@ class SearchActivity : Activity() {
     }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
+    /**
+     * Resolve theme colors through TypedArray so ColorStateList resources are
+     * read correctly. Reading TypedValue.data directly can yield a resource
+     * reference/default zero, which made all search chip labels invisible.
+     */
     private fun resolveColor(attr: Int, fallback: Int): Int {
-        val value = android.util.TypedValue()
-        return if (theme.resolveAttribute(attr, value, true)) value.data else fallback
+        val values = obtainStyledAttributes(intArrayOf(attr))
+        return try {
+            values.getColorStateList(0)?.defaultColor ?: values.getColor(0, fallback)
+        } catch (_: Exception) {
+            fallback
+        } finally {
+            values.recycle()
+        }
     }
-    private fun bgColor() = resolveColor(android.R.attr.colorBackground, Color.WHITE)
+    private fun bgColor() = if (isNight()) 0xff303030.toInt() else 0xffffffff.toInt()
     private fun surfaceColor() = if (isNight()) 0xff424242.toInt() else 0xfff1f2f3.toInt()
     private fun selectedSurface() = if (isNight()) 0xff16445a.toInt() else 0xffdff4fc.toInt()
-    private fun primaryText() = resolveColor(android.R.attr.textColorPrimary, Color.DKGRAY)
-    private fun secondaryText() = resolveColor(android.R.attr.textColorSecondary, Color.GRAY)
+    private fun primaryText() = if (isNight()) 0xfff5f5f5.toInt() else 0xff212121.toInt()
+    private fun secondaryText() = if (isNight()) 0xffbdbdbd.toInt() else 0xff666666.toInt()
     private fun primaryColor() = 0xff00a1d6.toInt()
     private fun isNight() = (resources.configuration.uiMode and 0x30) == 0x20
 
