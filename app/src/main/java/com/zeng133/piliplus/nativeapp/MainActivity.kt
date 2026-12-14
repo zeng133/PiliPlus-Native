@@ -371,7 +371,7 @@ class MainActivity : Activity() {
             AppDiagnostics.setEnabled(this@MainActivity, checked)
             Toast.makeText(
                 this@MainActivity,
-                if (checked) "诊断日志已启用：Download/PiliPlus_logs" else "诊断日志已关闭",
+                if (checked) "诊断日志已启用：Download/piliplus_logs" else "诊断日志已关闭",
                 Toast.LENGTH_SHORT
             ).show()
         }
@@ -380,7 +380,7 @@ class MainActivity : Activity() {
         content.addView(diagnosticRow)
 
         content.addView(TextView(this).apply {
-            text = "日志目录：Download/PiliPlus_logs\n日志可能包含视频编号、接口路径、播放线路、设备线程状态和错误堆栈；不会记录 Cookie 或登录令牌。仅在此开关开启时写入。"
+            text = "日志目录：Download/piliplus_logs\n日志可能包含视频编号、接口路径、播放线路、设备线程状态和错误堆栈；不会记录 Cookie 或登录令牌。仅在此开关开启时写入。"
             textSize = 12f
             setTextColor(getColorCompat(R.color.text_secondary))
             setPadding(0, dp(2), 0, dp(12))
@@ -480,11 +480,11 @@ class MainActivity : Activity() {
                     toggle.isChecked = true
                 } else {
                     AppDiagnostics.setEnabled(this, true)
-                    Toast.makeText(this, "诊断日志已启用：Download/PiliPlus_logs", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "诊断日志已启用：Download/piliplus_logs", Toast.LENGTH_LONG).show()
                 }
             } else {
                 diagnosticsSwitch?.isChecked = false
-                Toast.makeText(this, "没有存储权限，无法写入 Download/PiliPlus_logs", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, "没有存储权限，无法写入 Download/piliplus_logs", Toast.LENGTH_LONG).show()
             }
         }
     }
