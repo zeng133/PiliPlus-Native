@@ -31,6 +31,11 @@ object AppDiagnostics {
     private const val PREFS = "native_diagnostics"
     private const val KEY_ENABLED = "logging_enabled"
     private const val LOG_DIR = "piliplus_logs"
+    private val URL_PATTERN = Regex("""https?://[^\s"'<>]+""", RegexOption.IGNORE_CASE)
+    private val SECRET_PATTERN = Regex(
+        """(SESSDATA|bili_jct|DedeUserID|access[_-]?key|x-bili-accesskey|authorization|cookie)=([^\s&;]+)""",
+        RegexOption.IGNORE_CASE
+    )
 
     @Volatile private var enabled = false
     @Volatile private var appContext: Context? = null
@@ -92,11 +97,12 @@ object AppDiagnostics {
 
     fun log(tag: String, message: String, error: Throwable? = null) {
         if (!enabled) return
+        val safeMessage = redact(message)
         val now = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
         val thread = Thread.currentThread().name
-        val base = "$now | +${SystemClock.elapsedRealtime()}ms | $thread | $tag | $message"
-        Log.i(TAG, "$tag: $message")
-        val extra = error?.let { "\n" + Log.getStackTraceString(it).take(12000) }.orEmpty()
+        val base = "$now | +\${SystemClock.elapsedRealtime()}ms | $thread | $tag | $safeMessage"
+        Log.i(TAG, "$tag: $safeMessage")
+        val extra = error?.let { "\n" + redact(Log.getStackTraceString(it)).take(12000) }.orEmpty()
         val payload = base + extra + "\n"
         runCatching {
             writerExecutor.execute {
@@ -105,6 +111,18 @@ object AppDiagnostics {
                 }
             }
         }.onFailure { Log.e(TAG, "Diagnostic writer rejected log", it) }
+    }
+
+    private fun redact(value: String): String {
+        val withoutUrlQueries = URL_PATTERN.replace(value) { match ->
+            runCatching {
+                val uri = Uri.parse(match.value)
+                "\${uri.scheme}://\${uri.host}\${uri.encodedPath.orEmpty()}"
+            }.getOrDefault("<url-redacted>")
+        }
+        return SECRET_PATTERN.replace(withoutUrlQueries) { match ->
+            "\${match.groupValues[1]}=<redacted>"
+        }
     }
 
     fun logSafeUrl(tag: String, rawUrl: String) {
