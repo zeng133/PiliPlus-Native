@@ -12,7 +12,8 @@ const String _referer = 'https://www.bilibili.com';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  MediaKit.ensureInitialized();
+  // Do not load MPV's native libraries while the detail page is opening.
+  // They are initialized lazily only when the host supplies a playable URL.
   runApp(const _NativePlayerApp());
 }
 
@@ -50,13 +51,25 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   Timer? _bufferingTimeoutTimer;
   int _loadGeneration = 0;
   int _lastReportedErrorGeneration = -1;
+  Future<void>? _playerInitialization;
 
   @override
   void initState() {
     super.initState();
     _channel.setMethodCallHandler(_handleHostCall);
     unawaited(_loadSystemLevels());
-    _initializePlayer();
+
+    // Let the Android detail screen become visible before loading MPV.
+    // Native playback initialization is deferred until the first hostPlay.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      setState(() => _ready = true);
+      try {
+        await _channel.invokeMethod<void>('ready');
+      } catch (error) {
+        debugPrint('Unable to notify Android host that Flutter is ready: $error');
+      }
+    });
   }
 
   Future<void> _loadSystemLevels() async {
@@ -72,18 +85,40 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       debugPrint('Unable to read system volume/brightness: $error');
     }
   }
-  Future<void> _initializePlayer() async {
+  Future<void> _ensurePlayer() async {
+    if (_player != null) return;
+    final pending = _playerInitialization;
+    if (pending != null) {
+      await pending;
+      return;
+    }
+
+    final initialization = _createPlayer();
+    _playerInitialization = initialization;
     try {
-      final player = await Player.create(
-        configuration: const PlayerConfiguration(
-          logLevel: MPVLogLevel.warn,
-          options: <String, String>{
-            'video-sync': 'display-resample',
-            'autosync': '30',
-          },
-        ),
-      );
-      _player = player;
+      await initialization;
+    } finally {
+      if (identical(_playerInitialization, initialization)) {
+        _playerInitialization = null;
+      }
+    }
+  }
+
+  Future<void> _createPlayer() async {
+    // MPV and its native .so libraries are loaded only when playback is
+    // actually requested, not when the user merely opens a detail page.
+    MediaKit.ensureInitialized();
+    final player = await Player.create(
+      configuration: const PlayerConfiguration(
+        logLevel: MPVLogLevel.warn,
+        options: <String, String>{
+          'video-sync': 'display-resample',
+          'autosync': '30',
+        },
+      ),
+    );
+    _player = player;
+    try {
       final controller = await VideoController.create(
         player,
         configuration: const VideoControllerConfiguration(
@@ -137,12 +172,11 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
           'video': tracks.video.map(_serializeTrack).toList(),
         });
       }));
-
-      if (mounted) setState(() => _ready = true);
-      await _channel.invokeMethod<void>('ready');
-    } catch (error, stack) {
-      debugPrint('Flutter media_kit initialization failed: $error\n$stack');
-      _reportError('Flutter media_kit 初始化失败：$error');
+      if (mounted) setState(() {});
+    } catch (_) {
+      _player = null;
+      await player.dispose();
+      rethrow;
     }
   }
 
@@ -227,11 +261,6 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   }
 
   Future<void> _open(Map<String, dynamic> args) async {
-    final player = _player;
-    if (player == null) {
-      _reportError('Flutter 播放器尚未初始化');
-      return;
-    }
     _endLongPressBoost();
     final generation = ++_loadGeneration;
     _lastReportedErrorGeneration = -1;
@@ -246,6 +275,9 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     if (mounted) setState(() {});
 
     try {
+      await _ensurePlayer();
+      final player = _player;
+      if (player == null) throw StateError('MPV 播放器初始化后不可用');
       final String kind = args['kind']?.toString() ?? 'network';
       late final String source;
       if (kind == 'legacy') {
