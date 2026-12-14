@@ -15,6 +15,7 @@ import android.widget.FrameLayout
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentManager
+import com.zeng133.piliplus.nativeapp.AppDiagnostics
 import com.zeng133.piliplus.nativeapp.model.DanmakuItem
 import com.zeng133.piliplus.nativeapp.model.MediaStream
 import io.flutter.embedding.android.FlutterFragment
@@ -91,6 +92,7 @@ class FlutterPlaybackView @JvmOverloads constructor(
      */
     fun prepare() {
         if (released.get()) return
+        AppDiagnostics.log("FLUTTER_BRIDGE", "prepare requested engineExists=${engine != null} attached=$attachmentQueued")
         if (Looper.myLooper() != Looper.getMainLooper()) {
             main.post { prepare() }
             return
@@ -104,6 +106,7 @@ class FlutterPlaybackView @JvmOverloads constructor(
      */
     fun attach() {
         if (released.get() || fragment != null || attachmentQueued) return
+        AppDiagnostics.log("FLUTTER_BRIDGE", "attach begin onMainThread=${Looper.myLooper() == Looper.getMainLooper()}")
         val host = context as? FragmentActivity
             ?: throw IllegalStateException("FlutterPlaybackView requires FragmentActivity")
         if (host.isFinishing || host.isDestroyed) return
@@ -112,11 +115,11 @@ class FlutterPlaybackView @JvmOverloads constructor(
         try {
             val engineStart = SystemClock.elapsedRealtime()
             Log.i("PiliPlusPlayer", "FlutterEngine create begin")
+            AppDiagnostics.log("FLUTTER_ENGINE", "create begin")
             val flutterEngine = FlutterEngine(context.applicationContext)
-            Log.i(
-                "PiliPlusPlayer",
-                "FlutterEngine create completed in ${SystemClock.elapsedRealtime() - engineStart} ms"
-            )
+            val engineElapsed = SystemClock.elapsedRealtime() - engineStart
+            Log.i("PiliPlusPlayer", "FlutterEngine create completed in $engineElapsed ms")
+            AppDiagnostics.log("FLUTTER_ENGINE", "create completed elapsedMs=$engineElapsed")
             engine = flutterEngine
             val methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
             channel = methodChannel
@@ -143,6 +146,7 @@ class FlutterPlaybackView @JvmOverloads constructor(
                     if (released.get()) return
                     // Dart starts only once the FlutterFragment has a real view.
                     Log.i("PiliPlusPlayer", "FlutterFragment view created; starting Dart entrypoint")
+                    AppDiagnostics.log("FLUTTER_ENGINE", "FlutterFragment view created; executing Dart entrypoint")
                     flutterEngine.dartExecutor.executeDartEntrypoint(
                         DartExecutor.DartEntrypoint.createDefault()
                     )
@@ -156,6 +160,7 @@ class FlutterPlaybackView @JvmOverloads constructor(
                 .add(fragmentContainer.id, flutterFragment, fragmentTag)
                 .commit()
         } catch (error: Throwable) {
+            AppDiagnostics.log("FLUTTER_ENGINE", "attach failed", error)
             attachmentQueued = false
             listener?.onPlaybackError(
                 "播放器视图挂载失败：${error.message ?: error.javaClass.simpleName}"
@@ -169,6 +174,7 @@ class FlutterPlaybackView @JvmOverloads constructor(
             "ready" -> {
                 ready = true
                 Log.i("PiliPlusPlayer", "Dart player runtime ready")
+                AppDiagnostics.log("FLUTTER_ENGINE", "Dart player runtime ready")
                 result.success(null)
                 val pending = pendingCommand
                 pendingCommand = null
@@ -222,11 +228,14 @@ class FlutterPlaybackView @JvmOverloads constructor(
             "playbackError" -> {
                 val args = call.arguments as? Map<*, *>
                 val message = args?.get("message")?.toString() ?: call.arguments?.toString().orEmpty()
+                AppDiagnostics.log("FLUTTER_BRIDGE", "playbackError=$message")
                 listener?.onPlaybackError(message)
                 result.success(null)
             }
             "diagnostic" -> {
-                listener?.onPlaybackDiagnostic(call.arguments?.toString().orEmpty())
+                val diagnostic = call.arguments?.toString().orEmpty()
+                AppDiagnostics.log("FLUTTER_PLAYER", diagnostic)
+                listener?.onPlaybackDiagnostic(diagnostic)
                 result.success(null)
             }
             "tracks" -> {
@@ -266,6 +275,17 @@ class FlutterPlaybackView @JvmOverloads constructor(
 
     private fun sendToFlutter(method: String, arguments: Any? = null) {
         if (released.get()) return
+        if (method == "hostPlay") {
+            val args = arguments as? Map<*, *>
+            val kind = args?.get("kind")?.toString().orEmpty()
+            val videoLength = args?.get("videoUrl")?.toString()?.length ?: 0
+            val audioLength = args?.get("audioUrl")?.toString()?.length ?: 0
+            val segmentCount = (args?.get("segments") as? List<*>)?.size ?: 0
+            AppDiagnostics.log(
+                "FLUTTER_BRIDGE",
+                "hostPlay requested kind=$kind videoUrlLength=$videoLength audioUrlLength=$audioLength segments=$segmentCount engineExists=${engine != null} ready=$ready"
+            )
+        }
 
         // Ignore pause/stop/settings commands before Flutter has ever been
         // needed. A hostPlay request is the single trigger that creates it.
@@ -347,6 +367,7 @@ class FlutterPlaybackView @JvmOverloads constructor(
 
     fun release() {
         if (!released.compareAndSet(false, true)) return
+        AppDiagnostics.log("FLUTTER_BRIDGE", "release requested ready=$ready engineExists=${engine != null}")
         main.removeCallbacks(destroyFallback)
         val methodChannel = channel
         if (ready && methodChannel != null) {
@@ -362,6 +383,7 @@ class FlutterPlaybackView @JvmOverloads constructor(
     }
 
     private fun destroyEngine() {
+        AppDiagnostics.log("FLUTTER_BRIDGE", "destroyEngine begin")
         main.removeCallbacks(destroyFallback)
         attachmentQueued = false
         runCatching {
