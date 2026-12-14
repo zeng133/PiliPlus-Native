@@ -25,6 +25,8 @@ import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.StandardMethodCodec
+import java.util.ArrayDeque
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -68,11 +70,15 @@ class FlutterPlaybackView @JvmOverloads constructor(
     private val danmakuOverlay = DanmakuOverlayView(context)
     private var engine: FlutterEngine? = null
     private var channel: MethodChannel? = null
+    private var commandChannel: MethodChannel? = null
     private var fragment: FlutterFragment? = null
     private var fragmentLifecycleCallback: FragmentManager.FragmentLifecycleCallbacks? = null
     private var attachmentQueued = false
     private var ready = false
-    private var pendingCommand: Pair<String, Any?>? = null
+    private data class HostCommand(val method: String, val arguments: Any?)
+    private val commandLock = Any()
+    private val commandQueue = ArrayDeque<HostCommand>()
+    private var commandWaiter: MethodChannel.Result? = null
     private val tracks = LinkedHashMap<String, List<Track>>()
     private val destroyFallback = Runnable { destroyEngine() }
 
@@ -124,6 +130,19 @@ class FlutterPlaybackView @JvmOverloads constructor(
             val methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
             channel = methodChannel
             methodChannel.setMethodCallHandler(::onFlutterMethodCall)
+            // Commands are pulled by Dart via a long-polling MethodChannel.
+            // Its handler runs on a background TaskQueue; completing Result
+            // uses FlutterJNI's any-thread response callback and avoids the
+            // blocking platform->Dart nativeDispatchPlatformMessage path.
+            val commandTaskQueue = flutterEngine.dartExecutor.binaryMessenger.makeBackgroundTaskQueue()
+            val commandMethodChannel = MethodChannel(
+                flutterEngine.dartExecutor.binaryMessenger,
+                COMMAND_CHANNEL,
+                StandardMethodCodec.INSTANCE,
+                commandTaskQueue,
+            )
+            commandMethodChannel.setMethodCallHandler(::onCommandMethodCall)
+            commandChannel = commandMethodChannel
             FlutterEngineCache.getInstance().put(engineId, flutterEngine)
 
             val flutterFragment = FlutterFragment.withCachedEngine(engineId)
@@ -176,9 +195,6 @@ class FlutterPlaybackView @JvmOverloads constructor(
                 Log.i("PiliPlusPlayer", "Dart player runtime ready")
                 AppDiagnostics.log("FLUTTER_ENGINE", "Dart player runtime ready")
                 result.success(null)
-                val pending = pendingCommand
-                pendingCommand = null
-                if (pending != null) channel?.invokeMethod(pending.first, pending.second)
             }
             "getSystemVolume" -> {
                 val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -256,6 +272,72 @@ class FlutterPlaybackView @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Dart keeps exactly one waitForCommand call pending. The handler itself
+     * runs on a background TaskQueue so receiving commands never blocks the
+     * Android UI thread. MethodChannel.Result may be completed asynchronously
+     * from any thread.
+     */
+    private fun onCommandMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        if (call.method != "waitForCommand") {
+            result.notImplemented()
+            return
+        }
+
+        var next: HostCommand? = null
+        var duplicateWaiter = false
+        synchronized(commandLock) {
+            if (commandQueue.isNotEmpty()) {
+                next = commandQueue.removeFirst()
+            } else if (commandWaiter == null) {
+                commandWaiter = result
+            } else {
+                duplicateWaiter = true
+            }
+        }
+
+        when {
+            next != null -> result.success(
+                mapOf("method" to next!!.method, "arguments" to next!!.arguments)
+            )
+            duplicateWaiter -> result.error(
+                "WAIT_ALREADY_PENDING",
+                "Only one host-command waiter is allowed",
+                null,
+            )
+        }
+    }
+
+    private fun enqueueHostCommand(
+        method: String,
+        arguments: Any? = null,
+        allowWhenReleased: Boolean = false,
+    ) {
+        if (released.get() && !allowWhenReleased) return
+        val command = HostCommand(method, arguments)
+        val waiter = synchronized(commandLock) {
+            val current = commandWaiter
+            if (current == null) {
+                commandQueue.addLast(command)
+            } else {
+                commandWaiter = null
+            }
+            current
+        }
+        if (waiter != null) {
+            runCatching {
+                waiter.success(mapOf("method" to command.method, "arguments" to command.arguments))
+            }.onFailure {
+                AppDiagnostics.log("FLUTTER_COMMAND", "unable to complete pending waiter for $method", it)
+                synchronized(commandLock) { commandQueue.addFirst(command) }
+            }
+        }
+        AppDiagnostics.log(
+            "FLUTTER_COMMAND",
+            "queued method=$method deliveredImmediately=${waiter != null} queueSize=${synchronized(commandLock) { commandQueue.size }}"
+        )
+    }
+
     private fun parseTracks(value: Any?, type: String): List<Track> {
         val items = value as? List<*> ?: return emptyList()
         return items.mapNotNull { item ->
@@ -283,16 +365,9 @@ class FlutterPlaybackView @JvmOverloads constructor(
             val segmentCount = (args?.get("segments") as? List<*>)?.size ?: 0
             AppDiagnostics.log(
                 "FLUTTER_BRIDGE",
-                "hostPlay requested kind=$kind videoUrlLength=$videoLength audioUrlLength=$audioLength segments=$segmentCount engineExists=${engine != null} ready=$ready"
+                "hostPlay queued kind=$kind videoUrlLength=$videoLength audioUrlLength=$audioLength segments=$segmentCount engineExists=${engine != null} ready=$ready"
             )
-        }
-
-        // Ignore pause/stop/settings commands before Flutter has ever been
-        // needed. A hostPlay request is the single trigger that creates it.
-        if (engine == null) {
-            if (method != "hostPlay") return
-            pendingCommand = method to arguments
-            if (!attachmentQueued) {
+            if (engine == null && !attachmentQueued) {
                 main.post {
                     if (!released.get() && engine == null) {
                         runCatching { attach() }.onFailure { error ->
@@ -303,11 +378,10 @@ class FlutterPlaybackView @JvmOverloads constructor(
                     }
                 }
             }
-            return
         }
-
-        if (!ready) pendingCommand = method to arguments
-        else channel?.invokeMethod(method, arguments)
+        // Never call MethodChannel.invokeMethod from the Android UI thread to
+        // deliver host commands. Dart pulls them through a background queue.
+        enqueueHostCommand(method, arguments)
     }
 
     fun playNetwork(videoUrl: String, audioUrl: String?, kindOverride: String? = null) {
@@ -369,13 +443,8 @@ class FlutterPlaybackView @JvmOverloads constructor(
         if (!released.compareAndSet(false, true)) return
         AppDiagnostics.log("FLUTTER_BRIDGE", "release requested ready=$ready engineExists=${engine != null}")
         main.removeCallbacks(destroyFallback)
-        val methodChannel = channel
-        if (ready && methodChannel != null) {
-            methodChannel.invokeMethod("hostDispose", null, object : MethodChannel.Result {
-                override fun success(result: Any?) { destroyEngine() }
-                override fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) { destroyEngine() }
-                override fun notImplemented() { destroyEngine() }
-            })
+        if (ready && commandChannel != null) {
+            enqueueHostCommand("hostDispose", null, allowWhenReleased = true)
             main.postDelayed(destroyFallback, 1200L)
         } else {
             destroyEngine()
@@ -385,6 +454,16 @@ class FlutterPlaybackView @JvmOverloads constructor(
     private fun destroyEngine() {
         AppDiagnostics.log("FLUTTER_BRIDGE", "destroyEngine begin")
         main.removeCallbacks(destroyFallback)
+        val waiter = synchronized(commandLock) {
+            val current = commandWaiter
+            commandWaiter = null
+            commandQueue.clear()
+            current
+        }
+        runCatching { waiter?.success(null) }
+        runCatching { commandChannel?.setMethodCallHandler(null) }
+        commandChannel = null
+        runCatching { channel?.setMethodCallHandler(null) }
         attachmentQueued = false
         runCatching {
             val manager = (context as? FragmentActivity)?.supportFragmentManager
@@ -405,5 +484,6 @@ class FlutterPlaybackView @JvmOverloads constructor(
 
     companion object {
         private const val CHANNEL_NAME = "piliplus_native/player"
+        private const val COMMAND_CHANNEL = "piliplus_native/player_commands"
     }
 }
