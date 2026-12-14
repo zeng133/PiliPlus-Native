@@ -1,5 +1,6 @@
 package com.zeng133.piliplus.nativeapp.network
 
+import com.zeng133.piliplus.nativeapp.AppDiagnostics
 import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
 import okhttp3.Cookie
 import okhttp3.CookieJar
@@ -8,6 +9,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import android.os.SystemClock
 import java.io.Closeable
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -46,7 +48,27 @@ class BiliHttpClient(private val sessions: AccountSessionStore) : Closeable {
             }
             .get()
             .build()
-        return slot(session.id).client.newCall(request).execute()
+        val httpStartedAt = SystemClock.elapsedRealtime()
+        val logPath = "${request.url.host}${request.url.encodedPath}"
+        AppDiagnostics.log(
+            "HTTP",
+            "GET begin path=$logPath queryKeys=${query.keys.sorted().joinToString(",")} timeoutMs=30000"
+        )
+        return try {
+            val response = slot(session.id).client.newCall(request).execute()
+            AppDiagnostics.log(
+                "HTTP",
+                "GET response path=$logPath code=${response.code} elapsedMs=${SystemClock.elapsedRealtime() - httpStartedAt}"
+            )
+            response
+        } catch (error: Throwable) {
+            AppDiagnostics.log(
+                "HTTP",
+                "GET failed path=$logPath elapsedMs=${SystemClock.elapsedRealtime() - httpStartedAt}",
+                error
+            )
+            throw error
+        }
     }
 
     private fun slot(accountId: String): ClientSlot = slots.getOrPut(accountId) {
