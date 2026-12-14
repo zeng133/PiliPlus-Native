@@ -5,6 +5,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 const MethodChannel _channel = MethodChannel('piliplus_native/player');
+const MethodChannel _commandChannel = MethodChannel('piliplus_native/player_commands');
 const String _userAgent =
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 '
     '(KHTML, like Gecko) Version/15.2 Safari/605.1.15';
@@ -64,6 +65,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   int _lastReportedErrorGeneration = -1;
   Future<void>? _playerInitialization;
   bool _hostDisposed = false;
+  bool _hostCommandLoopStarted = false;
 
   @override
   void initState() {
@@ -78,8 +80,10 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       setState(() => _ready = true);
       try {
         await _channel.invokeMethod<void>('ready');
+        _startHostCommandLoop();
       } catch (error) {
         debugPrint('Unable to notify Android host that Flutter is ready: $error');
+        _logDiagnostic('COMMAND_LOOP unable to announce ready: $error');
       }
     });
   }
@@ -223,6 +227,44 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
                 ? track.uri
                 : false,
       };
+
+  void _startHostCommandLoop() {
+    if (_hostCommandLoopStarted || !mounted || _hostDisposed) return;
+    _hostCommandLoopStarted = true;
+    _logDiagnostic('COMMAND_LOOP started; waiting for native player commands');
+    unawaited(_runHostCommandLoop());
+  }
+
+  Future<void> _runHostCommandLoop() async {
+    while (mounted && !_hostDisposed) {
+      try {
+        final command = await _commandChannel.invokeMapMethod<String, dynamic>(
+          'waitForCommand',
+        );
+        if (!mounted || _hostDisposed || command == null) break;
+        final method = command['method']?.toString();
+        if (method == null || method.isEmpty) {
+          _logDiagnostic('COMMAND_LOOP received an empty command');
+          continue;
+        }
+        final arguments = command['arguments'];
+        _logDiagnostic('COMMAND_LOOP received command=$method');
+        // Do not wait for a long MPV open operation before asking Android for
+        // the next command. This allows hostStop/hostPause to arrive while a
+        // previous hostPlay is still waiting for MPV.
+        final dispatch = _handleHostCall(MethodCall(method, arguments));
+        unawaited(dispatch.catchError((Object error, StackTrace stack) {
+          _logDiagnostic('COMMAND_LOOP command=$method failed: $error\\n$stack');
+        }));
+      } catch (error, stack) {
+        if (!mounted || _hostDisposed) break;
+        _logDiagnostic('COMMAND_LOOP wait failed: $error\\n$stack');
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      }
+    }
+    _hostCommandLoopStarted = false;
+    _logDiagnostic('COMMAND_LOOP stopped');
+  }
 
   Future<void> _handleHostCall(MethodCall call) async {
     switch (call.method) {
