@@ -34,6 +34,9 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   bool _seeking = false;
   bool _longPressBoost = false;
   double? _longPressOriginalRate;
+  double? _horizontalDragWidth;
+  int? _horizontalDragStartMs;
+  int? _horizontalDragPreviewMs;
   int _positionMs = 0;
   int _durationMs = 0;
   String? _error;
@@ -377,6 +380,43 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     unawaited(_player?.setRate(originalRate));
     if (mounted) setState(() => _longPressBoost = false);
   }
+  void _onHorizontalSeekStart(DragStartDetails details) {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || box.size.width <= 0 || _durationMs <= 0) return;
+    _horizontalDragWidth = box.size.width;
+    _horizontalDragStartMs = _positionMs;
+    _horizontalDragPreviewMs = _positionMs;
+    _seeking = true;
+    _hideControlsTimer?.cancel();
+    _showControls();
+    if (mounted) setState(() {});
+  }
+
+  void _onHorizontalSeekUpdate(DragUpdateDetails details) {
+    final width = _horizontalDragWidth;
+    final start = _horizontalDragStartMs;
+    if (width == null || start == null || _durationMs <= 0) return;
+    // Original PiliPlus defaults to 90 seconds of seek range per screen width.
+    final deltaMs = (details.delta.dx * 90000 / width).round();
+    _horizontalDragPreviewMs = (
+      (_horizontalDragPreviewMs ?? start) + deltaMs
+    ).clamp(0, _durationMs).toInt();
+    if (mounted) setState(() {});
+  }
+
+  void _onHorizontalSeekEnd(DragEndDetails details) {
+    final target = _horizontalDragPreviewMs;
+    _horizontalDragWidth = null;
+    _horizontalDragStartMs = null;
+    _horizontalDragPreviewMs = null;
+    _seeking = false;
+    if (target != null) {
+      _positionMs = target;
+      _player?.seek(Duration(milliseconds: target));
+    }
+    if (mounted) setState(() {});
+    if (_playing) _hideControlsSoon();
+  }
   void _seekBy(int deltaMs) {
     final player = _player;
     if (player == null || _durationMs <= 0) return;
@@ -435,6 +475,9 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
             GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: _toggleControls,
+              onHorizontalDragStart: _onHorizontalSeekStart,
+              onHorizontalDragUpdate: _onHorizontalSeekUpdate,
+              onHorizontalDragEnd: _onHorizontalSeekEnd,
               onLongPressStart: (_) => _beginLongPressBoost(),
               onLongPressEnd: (_) => _endLongPressBoost(),
               onLongPressCancel: _endLongPressBoost,
@@ -461,6 +504,28 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
               },
               child: const SizedBox.expand(),
             ),
+            if (_horizontalDragPreviewMs != null)
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                bottom: 0,
+                child: Center(
+                  child: DecoratedBox(
+                    decoration: const BoxDecoration(
+                      color: Color(0xaa000000),
+                      borderRadius: BorderRadius.all(Radius.circular(10)),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                      child: Text(
+                        _formatTime(_horizontalDragPreviewMs!),
+                        style: const TextStyle(color: Colors.white, fontSize: 18),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             if (_longPressBoost)
               const Positioned(
                 top: 22,
