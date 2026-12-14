@@ -660,7 +660,7 @@ class VideoDetailActivity : FragmentActivity() {
         val segments = legacyPlaybackCandidates.getOrNull(index) ?: return
         legacyPlaybackIndex = index
         status.text = "正在缓冲：兼容播放（线路 ${index + 1}/${legacyPlaybackCandidates.size}）"
-        playerView.playLegacySegments(segments.map { it.url })
+        playerView.playLegacySegments(segments)
     }
 
     private fun tryNextPlaybackCandidate(): Boolean {
