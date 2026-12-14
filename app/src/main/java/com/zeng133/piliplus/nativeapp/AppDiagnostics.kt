@@ -122,12 +122,10 @@ object AppDiagnostics {
 
     private fun writeLine(line: String) {
         val context = appContext ?: return
-        var target = writer
-        if (target == null) {
-            target = openSink(context)
-            writer = target
-        }
+        val target = writer ?: openSink(context).also { writer = it }
         target.write(line)
+        // Flush each event: an ANR or force-stop must not leave the useful
+        // tail of the diagnostic report trapped in a userspace buffer.
         target.flush()
     }
 
@@ -186,11 +184,24 @@ object AppDiagnostics {
                 if (now - lastWatchdogReportAt >= 5000) {
                     lastWatchdogReportAt = now
                     val mainThread = Looper.getMainLooper().thread
-                    val stack = mainThread.stackTrace.joinToString("\n") { "    at $it" }
+                    val mainStack = mainThread.stackTrace.joinToString("\n") { "    at $it" }
+                    val relatedStacks = Thread.getAllStackTraces().entries
+                        .asSequence()
+                        .filter { (thread, _) ->
+                            thread !== mainThread && thread.isAlive &&
+                                listOf("flutter", "dart", "mpv", "codec", "okhttp", "pool")
+                                    .any { key -> thread.name.contains(key, ignoreCase = true) }
+                        }
+                        .take(12)
+                        .joinToString("\n") { (thread, trace) ->
+                            "THREAD ${thread.name} state=${thread.state}\n" +
+                                trace.take(30).joinToString("\n") { frame -> "    at $frame" }
+                        }
                     log(
                         "ANR_WATCHDOG",
                         "main looper delayed for at least ${now - sentAt}ms; " +
-                            "mainThreadState=${mainThread.state}\nMAIN THREAD STACK:\n$stack"
+                            "mainThreadState=${mainThread.state}\nMAIN THREAD STACK:\n$mainStack" +
+                            if (relatedStacks.isBlank()) "" else "\nRELATED THREAD STACKS:\n$relatedStacks"
                     )
                 }
             }
