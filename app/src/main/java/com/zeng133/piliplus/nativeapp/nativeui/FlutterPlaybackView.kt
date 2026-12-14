@@ -2,8 +2,10 @@ package com.zeng133.piliplus.nativeapp.nativeui
 
 import android.content.Context
 import android.graphics.Color
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.AttributeSet
 import android.view.View
 import android.widget.FrameLayout
@@ -108,6 +110,41 @@ class FlutterPlaybackView @JvmOverloads constructor(
                 val pending = pendingCommand
                 pendingCommand = null
                 if (pending != null) channel?.invokeMethod(pending.first, pending.second)
+            }
+            "getSystemVolume" -> {
+                val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                val current = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+                result.success(current.toDouble() / max.toDouble())
+            }
+            "setSystemVolume" -> {
+                val value = (call.arguments as? Number)?.toDouble()?.coerceIn(0.0, 1.0)
+                if (value != null) {
+                    val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                    val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                    audio.setStreamVolume(AudioManager.STREAM_MUSIC, (value * max).toInt(), 0)
+                }
+                result.success(null)
+            }
+            "getScreenBrightness" -> {
+                val host = context as? FragmentActivity
+                val windowValue = host?.window?.attributes?.screenBrightness ?: -1f
+                val systemValue = Settings.System.getInt(
+                    context.contentResolver,
+                    Settings.System.SCREEN_BRIGHTNESS,
+                    128,
+                ) / 255.0
+                result.success(if (windowValue >= 0f) windowValue.toDouble() else systemValue)
+            }
+            "setScreenBrightness" -> {
+                val value = (call.arguments as? Number)?.toFloat()?.coerceIn(0f, 1f)
+                val host = context as? FragmentActivity
+                if (value != null && host != null) {
+                    val attributes = host.window.attributes
+                    attributes.screenBrightness = value
+                    host.window.attributes = attributes
+                }
+                result.success(null)
             }
             "playbackState" -> {
                 val args = call.arguments as? Map<*, *> ?: emptyMap<Any, Any>()
