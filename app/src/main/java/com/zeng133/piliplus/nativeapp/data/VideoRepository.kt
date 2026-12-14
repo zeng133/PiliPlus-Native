@@ -182,6 +182,7 @@ class VideoRepository(private val http: BiliHttpClient) {
                         width = 0,
                         height = 0,
                         bandwidth = item.optLong("size"),
+                        durationMs = item.optLong("length"),
                     )
                 )
             }
