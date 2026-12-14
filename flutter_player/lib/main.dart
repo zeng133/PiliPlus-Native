@@ -94,6 +94,14 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         _publishState();
       }));
       _subscriptions.add(player.stream.error.listen(_reportError));
+      // MPV can report end-file/loading failures through its log stream
+      // without emitting Player.stream.error. PiliPlus also monitors these
+      // error/fatal log records so the host can advance to the next CDN.
+      _subscriptions.add(player.stream.log.listen((log) {
+        if (log.level == 'error' || log.level == 'fatal') {
+          _reportError('MPV ${log.level}: ${log.prefix}: ${log.text}');
+        }
+      }));
       _subscriptions.add(player.stream.tracks.listen((tracks) {
         _channel.invokeMethod<void>('tracks', <String, Object?>{
           'audio': tracks.audio.map(_serializeTrack).toList(),
