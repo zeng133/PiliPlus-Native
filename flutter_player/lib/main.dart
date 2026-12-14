@@ -64,7 +64,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         configuration: const VideoControllerConfiguration(
           enableHardwareAcceleration: true,
           androidAttachSurfaceAfterVideoParameters: false,
-          hwdec: 'auto-safe',
+          hwdec: 'mediacodec,auto-safe',
         ),
       );
       _videoController = controller;
@@ -208,14 +208,576 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       final String kind = args['kind']?.toString() ?? 'network';
       late final String source;
       if (kind == 'legacy') {
-        final urls = (args['urls'] as List<dynamic>? ?? const <dynamic>[])
-            .whereType<String>()
-            .where((url) => url.isNotEmpty)
+        final segments = (args['segments'] as List<dynamic>? ?? const <dynamic>[])
+            .whereType<Map>()
+            .map((segment) => Map<String, dynamic>.from(segment))
+            .where((segment) => (segment['url']?.toString() ?? '').isNotEmpty)
             .toList();
-        if (urls.isEmpty) throw StateError('没有可用的 DURL 地址');
-        source = urls.length == 1
-            ? urls.first
-            : 'edl://${urls.map((url) => '!no_chapters;%${url.length}%$url').join(';')}';
+        if (segments.isEmpty) throw StateError('没有可用的 DURL 地址');
+
+        if (segments.length == 1) {
+          source = segments.first['url'].toString();
+        } else {
+          // Match PiliPlus PlPlayerController's DURL EDL layout. Every segment
+          // must carry its own duration; otherwise MPV cannot reliably build
+          // the timeline for multi-part legacy streams.
+          final edl = StringBuffer('edl://!no_chapters;');
+          for (final segment in segments) {
+            final url = segment['url'].toString();
+            final durationMs = (segment['durationMs'] as num?)?.toInt() ?? 0;
+            edl.write('%${url.length}%$url');
+            if (durationMs > 0) {
+              final seconds = (durationMs / 1000).toStringAsFixed(3)
+                  .replaceAll(RegExp(r'0+
+      } else {
+        final videoUrl = args['videoUrl']?.toString() ?? '';
+        final audioUrl = args['audioUrl']?.toString() ?? '';
+        if (videoUrl.isEmpty) throw StateError('视频地址为空');
+        source = audioUrl.isEmpty
+            ? videoUrl
+            : 'edl://!no_chapters;%${videoUrl.length}%$videoUrl;!new_stream;!no_chapters;%${audioUrl.length}%$audioUrl';
+      }
+
+      final extras = <String, String>{
+        'cache': 'yes',
+        'cache-secs': '16',
+        'demuxer-hysteresis-secs': '10.667',
+        'demuxer-max-bytes': '4194304',
+        'demuxer-max-back-bytes': '4194304',
+        'hr-seek': 'yes',
+      };
+
+      // Pinned PiliPlus media_kit opens the EDL URI through MPV's direct
+      // loadfile command, not a temporary playlist-file loadlist.
+      await player.stop();
+      await player.open(Media(source, extras: extras), play: false);
+      if (generation != _loadGeneration) return;
+      await player.play();
+
+      _loadTimeoutTimer = Timer(const Duration(seconds: 20), () {
+        if (!mounted || generation != _loadGeneration) return;
+        if (_durationMs <= 0 && !_playing) {
+          _reportError('media_kit 载入超时（20 秒）；请检查网络、CDN 或 MPV 解码日志');
+        }
+      });
+    } catch (error, stack) {
+      debugPrint('Flutter media_kit open failed: $error\n$stack');
+      if (generation == _loadGeneration) _reportError('media_kit 打开媒体失败：$error');
+    }
+  }
+
+  void _reportError(String message) {
+    final generation = _loadGeneration;
+    if (_lastReportedErrorGeneration == generation) return;
+    _lastReportedErrorGeneration = generation;
+    _loadTimeoutTimer?.cancel();
+    _buffering = false;
+    _playing = false;
+    _error = message;
+    if (mounted) setState(() {});
+    _channel.invokeMethod<void>('playbackError', <String, Object?>{
+      'message': message,
+      'generation': generation,
+    });
+    _publishState();
+  }
+
+  void _publishState() {
+    if (!mounted) return;
+    _channel.invokeMethod<void>('playbackState', <String, Object?>{
+      'paused': !_playing,
+      'buffering': _buffering,
+      'positionMs': _positionMs,
+      'durationMs': _durationMs,
+    });
+    setState(() {});
+  }
+
+  void _showControls() {
+    _hideControlsTimer?.cancel();
+    if (!_controlsVisible) {
+      _controlsVisible = true;
+      if (mounted) setState(() {});
+    }
+  }
+
+  void _hideControlsSoon() {
+    _hideControlsTimer?.cancel();
+    _hideControlsTimer = Timer(const Duration(seconds: 4), () {
+      if (!mounted || !_playing) return;
+      setState(() => _controlsVisible = false);
+    });
+  }
+
+  void _toggleControls() {
+    if (_controlsVisible) {
+      _hideControlsTimer?.cancel();
+      setState(() => _controlsVisible = false);
+    } else {
+      _showControls();
+      if (_playing) _hideControlsSoon();
+    }
+  }
+
+  void _seekBy(int deltaMs) {
+    final player = _player;
+    if (player == null || _durationMs <= 0) return;
+    final target = (_positionMs + deltaMs).clamp(0, _durationMs).toInt();
+    _positionMs = target;
+    player.seek(Duration(milliseconds: target));
+    _showControls();
+    if (_playing) _hideControlsSoon();
+  }
+
+  String _formatTime(int milliseconds) {
+    final seconds = (milliseconds ~/ 1000).clamp(0, 8640000);
+    final hours = seconds ~/ 3600;
+    final minutes = (seconds % 3600) ~/ 60;
+    final rest = seconds % 60;
+    if (hours > 0) {
+      return '${hours.toString().padLeft(2, '0')}:${minutes.toString().padLeft(2, '0')}:${rest.toString().padLeft(2, '0')}';
+    }
+    return '${minutes.toString().padLeft(2, '0')}:${rest.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  void dispose() {
+    _hideControlsTimer?.cancel();
+    _loadTimeoutTimer?.cancel();
+    for (final subscription in _subscriptions) {
+      subscription.cancel();
+    }
+    _channel.setMethodCallHandler(null);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _videoController;
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData.dark(useMaterial3: false),
+      home: Scaffold(
+        backgroundColor: Colors.black,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (controller != null)
+              Video(
+                controller: controller,
+                controls: NoVideoControls,
+                fit: BoxFit.contain,
+                fill: Colors.black,
+                wakelock: false,
+                pauseUponEnteringBackgroundMode: false,
+              )
+            else
+              const ColoredBox(color: Colors.black),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _toggleControls,
+              onDoubleTapDown: (details) {
+                final box = context.findRenderObject() as RenderBox?;
+                if (box == null || box.size.width <= 0) return;
+                final x = details.localPosition.dx / box.size.width;
+                if (x < 0.33) {
+                  _seekBy(-5000);
+                } else if (x > 0.67) {
+                  _seekBy(15000);
+                } else {
+                  final player = _player;
+                  if (player != null) {
+                    if (_playing) {
+                      player.pause();
+                    } else {
+                      player.play();
+                    }
+                  }
+                }
+                _showControls();
+                if (_playing) _hideControlsSoon();
+              },
+              child: const SizedBox.expand(),
+            ),
+            if (_buffering)
+              const Center(
+                child: SizedBox(
+                  width: 28,
+                  height: 28,
+                  child: CircularProgressIndicator(strokeWidth: 2.4),
+                ),
+              ),
+            if (_error != null)
+              Positioned(
+                left: 16,
+                right: 16,
+                top: 12,
+                child: Text(
+                  _error!,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white70, fontSize: 11),
+                ),
+              ),
+            if (_controlsVisible)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.transparent, Color(0xcc000000)],
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.skip_previous, color: Colors.white),
+                        onPressed: () => _channel.invokeMethod<void>('previous'),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(_playing ? Icons.pause : Icons.play_arrow, color: Colors.white),
+                        onPressed: () {
+                          final player = _player;
+                          if (player == null) return;
+                          if (_playing) {
+                            player.pause();
+                          } else {
+                            player.play();
+                          }
+                        },
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.skip_next, color: Colors.white),
+                        onPressed: () => _channel.invokeMethod<void>('next'),
+                      ),
+                      Expanded(
+                        child: Slider(
+                          min: 0,
+                          max: (_durationMs > 0 ? _durationMs : 1).toDouble(),
+                          value: _positionMs.clamp(0, _durationMs > 0 ? _durationMs : 1).toDouble(),
+                          onChangeStart: (_) => _seeking = true,
+                          onChanged: (value) => setState(() => _positionMs = value.round()),
+                          onChangeEnd: (value) {
+                            _seeking = false;
+                            _player?.seek(Duration(milliseconds: value.round()));
+                            if (_playing) _hideControlsSoon();
+                          },
+                        ),
+                      ),
+                      Text(
+                        '${_formatTime(_positionMs)} / ${_formatTime(_durationMs)}',
+                        style: const TextStyle(color: Colors.white, fontSize: 10),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.settings, color: Colors.white, size: 20),
+                        onPressed: () => _channel.invokeMethod<void>('settings'),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.fullscreen, color: Colors.white),
+                        onPressed: () => _channel.invokeMethod<void>('fullscreen'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            if (!_ready)
+              const Center(child: CircularProgressIndicator(strokeWidth: 2.4)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+), '')
+                  .replaceAll(RegExp(r'\\.
+      } else {
+        final videoUrl = args['videoUrl']?.toString() ?? '';
+        final audioUrl = args['audioUrl']?.toString() ?? '';
+        if (videoUrl.isEmpty) throw StateError('视频地址为空');
+        source = audioUrl.isEmpty
+            ? videoUrl
+            : 'edl://!no_chapters;%${videoUrl.length}%$videoUrl;!new_stream;!no_chapters;%${audioUrl.length}%$audioUrl';
+      }
+
+      final extras = <String, String>{
+        'cache': 'yes',
+        'cache-secs': '16',
+        'demuxer-hysteresis-secs': '10.667',
+        'demuxer-max-bytes': '4194304',
+        'demuxer-max-back-bytes': '4194304',
+        'hr-seek': 'yes',
+      };
+
+      // Pinned PiliPlus media_kit opens the EDL URI through MPV's direct
+      // loadfile command, not a temporary playlist-file loadlist.
+      await player.stop();
+      await player.open(Media(source, extras: extras), play: false);
+      if (generation != _loadGeneration) return;
+      await player.play();
+
+      _loadTimeoutTimer = Timer(const Duration(seconds: 20), () {
+        if (!mounted || generation != _loadGeneration) return;
+        if (_durationMs <= 0 && !_playing) {
+          _reportError('media_kit 载入超时（20 秒）；请检查网络、CDN 或 MPV 解码日志');
+        }
+      });
+    } catch (error, stack) {
+      debugPrint('Flutter media_kit open failed: $error\n$stack');
+      if (generation == _loadGeneration) _reportError('media_kit 打开媒体失败：$error');
+    }
+  }
+
+  void _reportError(String message) {
+    final generation = _loadGeneration;
+    if (_lastReportedErrorGeneration == generation) return;
+    _lastReportedErrorGeneration = generation;
+    _loadTimeoutTimer?.cancel();
+    _buffering = false;
+    _playing = false;
+    _error = message;
+    if (mounted) setState(() {});
+    _channel.invokeMethod<void>('playbackError', <String, Object?>{
+      'message': message,
+      'generation': generation,
+    });
+    _publishState();
+  }
+
+  void _publishState() {
+    if (!mounted) return;
+    _channel.invokeMethod<void>('playbackState', <String, Object?>{
+      'paused': !_playing,
+      'buffering': _buffering,
+      'positionMs': _positionMs,
+      'durationMs': _durationMs,
+    });
+    setState(() {});
+  }
+
+  void _showControls() {
+    _hideControlsTimer?.cancel();
+    if (!_controlsVisible) {
+      _controlsVisible = true;
+      if (mounted) setState(() {});
+    }
+  }
+
+  void _hideControlsSoon() {
+    _hideControlsTimer?.cancel();
+    _hideControlsTimer = Timer(const Duration(seconds: 4), () {
+      if (!mounted || !_playing) return;
+      setState(() => _controlsVisible = false);
+    });
+  }
+
+  void _toggleControls() {
+    if (_controlsVisible) {
+      _hideControlsTimer?.cancel();
+      setState(() => _controlsVisible = false);
+    } else {
+      _showControls();
+      if (_playing) _hideControlsSoon();
+    }
+  }
+
+  void _seekBy(int deltaMs) {
+    final player = _player;
+    if (player == null || _durationMs <= 0) return;
+    final target = (_positionMs + deltaMs).clamp(0, _durationMs).toInt();
+    _positionMs = target;
+    player.seek(Duration(milliseconds: target));
+    _showControls();
+    if (_playing) _hideControlsSoon();
+  }
+
+  String _formatTime(int milliseconds) {
+    final seconds = (milliseconds ~/ 1000).clamp(0, 8640000);
+    final hours = seconds ~/ 3600;
+    final minutes = (seconds % 3600) ~/ 60;
+    final rest = seconds % 60;
+    if (hours > 0) {
+      return '${hours.toString().padLeft(2, '0')}:${minutes.toString().padLeft(2, '0')}:${rest.toString().padLeft(2, '0')}';
+    }
+    return '${minutes.toString().padLeft(2, '0')}:${rest.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  void dispose() {
+    _hideControlsTimer?.cancel();
+    _loadTimeoutTimer?.cancel();
+    for (final subscription in _subscriptions) {
+      subscription.cancel();
+    }
+    _channel.setMethodCallHandler(null);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = _videoController;
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData.dark(useMaterial3: false),
+      home: Scaffold(
+        backgroundColor: Colors.black,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (controller != null)
+              Video(
+                controller: controller,
+                controls: NoVideoControls,
+                fit: BoxFit.contain,
+                fill: Colors.black,
+                wakelock: false,
+                pauseUponEnteringBackgroundMode: false,
+              )
+            else
+              const ColoredBox(color: Colors.black),
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _toggleControls,
+              onDoubleTapDown: (details) {
+                final box = context.findRenderObject() as RenderBox?;
+                if (box == null || box.size.width <= 0) return;
+                final x = details.localPosition.dx / box.size.width;
+                if (x < 0.33) {
+                  _seekBy(-5000);
+                } else if (x > 0.67) {
+                  _seekBy(15000);
+                } else {
+                  final player = _player;
+                  if (player != null) {
+                    if (_playing) {
+                      player.pause();
+                    } else {
+                      player.play();
+                    }
+                  }
+                }
+                _showControls();
+                if (_playing) _hideControlsSoon();
+              },
+              child: const SizedBox.expand(),
+            ),
+            if (_buffering)
+              const Center(
+                child: SizedBox(
+                  width: 28,
+                  height: 28,
+                  child: CircularProgressIndicator(strokeWidth: 2.4),
+                ),
+              ),
+            if (_error != null)
+              Positioned(
+                left: 16,
+                right: 16,
+                top: 12,
+                child: Text(
+                  _error!,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white70, fontSize: 11),
+                ),
+              ),
+            if (_controlsVisible)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.transparent, Color(0xcc000000)],
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.skip_previous, color: Colors.white),
+                        onPressed: () => _channel.invokeMethod<void>('previous'),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(_playing ? Icons.pause : Icons.play_arrow, color: Colors.white),
+                        onPressed: () {
+                          final player = _player;
+                          if (player == null) return;
+                          if (_playing) {
+                            player.pause();
+                          } else {
+                            player.play();
+                          }
+                        },
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.skip_next, color: Colors.white),
+                        onPressed: () => _channel.invokeMethod<void>('next'),
+                      ),
+                      Expanded(
+                        child: Slider(
+                          min: 0,
+                          max: (_durationMs > 0 ? _durationMs : 1).toDouble(),
+                          value: _positionMs.clamp(0, _durationMs > 0 ? _durationMs : 1).toDouble(),
+                          onChangeStart: (_) => _seeking = true,
+                          onChanged: (value) => setState(() => _positionMs = value.round()),
+                          onChangeEnd: (value) {
+                            _seeking = false;
+                            _player?.seek(Duration(milliseconds: value.round()));
+                            if (_playing) _hideControlsSoon();
+                          },
+                        ),
+                      ),
+                      Text(
+                        '${_formatTime(_positionMs)} / ${_formatTime(_durationMs)}',
+                        style: const TextStyle(color: Colors.white, fontSize: 10),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.settings, color: Colors.white, size: 20),
+                        onPressed: () => _channel.invokeMethod<void>('settings'),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.fullscreen, color: Colors.white),
+                        onPressed: () => _channel.invokeMethod<void>('fullscreen'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            if (!_ready)
+              const Center(child: CircularProgressIndicator(strokeWidth: 2.4)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+), '');
+              edl.write(',length=$seconds');
+            }
+            edl.write(';');
+          }
+          source = edl.toString();
+        }
       } else {
         final videoUrl = args['videoUrl']?.toString() ?? '';
         final audioUrl = args['audioUrl']?.toString() ?? '';
