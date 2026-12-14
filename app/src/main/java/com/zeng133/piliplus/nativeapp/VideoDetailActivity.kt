@@ -10,6 +10,7 @@ import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -40,6 +41,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 /** Native UGC detail page following PiliPlus' player / uploader / title / stats / actions / intro / parts hierarchy. */
 class VideoDetailActivity : FragmentActivity() {
     private val io = Executors.newSingleThreadExecutor()
+    // Playback URL retrieval must not wait behind comments/danmaku network work.
+    private val playbackIo = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val destroyed = AtomicBoolean(false)
     private lateinit var repository: VideoRepository
@@ -76,6 +79,8 @@ class VideoDetailActivity : FragmentActivity() {
     private var legacyPlaybackCandidates: List<List<MediaStream>> = emptyList()
     private var legacyPlaybackIndex = 0
     private var activePlaybackQuality = 80
+    private var lastLoggedBuffering: Boolean? = null
+    private var lastLoggedPaused: Boolean? = null
     private var danmakuCid = 0L
     private var danmakuGeneration = 0
     private val danmakuSegments = LinkedHashMap<Int, List<DanmakuItem>>()
@@ -84,6 +89,8 @@ class VideoDetailActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppDiagnostics.initialize(this)
+        AppDiagnostics.log("DETAIL", "onCreate bvid=${intent.getStringExtra("bvid").orEmpty()} cid=${intent.getLongExtra("cid", 0L)}")
         val sessions = AccountSessionStore(this)
         http = BiliHttpClient(sessions)
         repository = VideoRepository(http)
@@ -123,6 +130,14 @@ class VideoDetailActivity : FragmentActivity() {
                     durationMs: Long,
                 ) {
                     if (!canUpdateUi()) return
+                    if (lastLoggedBuffering != buffering || lastLoggedPaused != paused) {
+                        AppDiagnostics.log(
+                            "PLAYBACK_STATE",
+                            "paused=$paused buffering=$buffering positionMs=$positionMs durationMs=$durationMs"
+                        )
+                        lastLoggedBuffering = buffering
+                        lastLoggedPaused = paused
+                    }
                     loadDanmakuForPosition(positionMs)
                     status.text = when {
                         buffering -> "正在缓冲…"
@@ -134,6 +149,7 @@ class VideoDetailActivity : FragmentActivity() {
 
                 override fun onPlaybackError(message: String) {
                     if (!canUpdateUi()) return
+                    AppDiagnostics.log("PLAYBACK_ERROR", message)
                     if (!tryNextPlaybackCandidate()) {
                         status.text = "播放失败：$message"
                     }
@@ -141,6 +157,7 @@ class VideoDetailActivity : FragmentActivity() {
 
                 override fun onPlaybackDiagnostic(message: String) {
                     if (!canUpdateUi()) return
+                    AppDiagnostics.log("PLAYER_DIAGNOSTIC", message)
                     if (message.startsWith("单视频轨已经成功打开")) {
                         status.text = "播放器诊断：$message"
                     } else if (status.text.startsWith("正在缓冲") || status.text.startsWith("MPV 配置")) {
@@ -189,8 +206,16 @@ class VideoDetailActivity : FragmentActivity() {
         }
         status.text = "正在加载视频详情…"
         val accountId = sessions.activeAccountId()
+        val detailRequestedAt = SystemClock.elapsedRealtime()
+        AppDiagnostics.log("DETAIL", "load detail submitted bvid=$bvid")
         io.execute {
+            AppDiagnostics.log("DETAIL", "load detail request begin")
             val result = runCatching { repository.loadDetail(bvid, accountId) }
+            AppDiagnostics.log(
+                "DETAIL",
+                "load detail finished elapsedMs=${SystemClock.elapsedRealtime() - detailRequestedAt} success=${result.isSuccess}",
+                result.exceptionOrNull()
+            )
             main.post {
                 if (!canUpdateUi()) return@post
                 result.onSuccess { video ->
@@ -461,15 +486,35 @@ class VideoDetailActivity : FragmentActivity() {
         val quality = selectedQuality
         val partDuration = video.pages.firstOrNull { it.cid == cid }?.durationSeconds
             ?.takeIf { it > 0 } ?: video.durationSeconds
-        io.execute {
+        val queuedAt = SystemClock.elapsedRealtime()
+        AppDiagnostics.log(
+            "PLAYURL",
+            "request queued generation=$generation bvid=${video.bvid} aid=${video.aid} cid=$cid quality=$quality expectedDuration=$partDuration"
+        )
+        playbackIo.execute {
+            val startedAt = SystemClock.elapsedRealtime()
+            AppDiagnostics.log(
+                "PLAYURL",
+                "request worker started queueDelayMs=${startedAt - queuedAt}"
+            )
             val result = runCatching {
                 repository.loadPlayStream(
                     video.bvid, video.aid, cid, quality, accountId,
                     expectedDurationSeconds = partDuration,
                 )
             }
+            AppDiagnostics.log(
+                "PLAYURL",
+                "request finished elapsedMs=${SystemClock.elapsedRealtime() - startedAt} success=${result.isSuccess}" +
+                    result.getOrNull()?.let { " videoTracks=${it.videoStreams.size} audioTracks=${it.audioStreams.size} durl=${it.legacyStreams.size} acceptedQualities=${it.acceptedQualities.map { q -> q.id }}" }.orEmpty(),
+                result.exceptionOrNull()
+            )
             main.post {
-                if (!canUpdateUi() || generation != requestGeneration || selectedCid != cid) return@post
+                AppDiagnostics.log("PLAYURL", "result callback posted generation=$generation")
+                if (!canUpdateUi() || generation != requestGeneration || selectedCid != cid) {
+                    AppDiagnostics.log("PLAYURL", "discard stale response generation=$generation current=$requestGeneration selectedCid=$selectedCid")
+                    return@post
+                }
                 loadingStream = false
                 loadingStreamCid = 0L
                 result.onSuccess {
@@ -554,6 +599,10 @@ class VideoDetailActivity : FragmentActivity() {
     }
 
     private fun preparePlayback(value: PlayStream) {
+        AppDiagnostics.log(
+            "PLAYBACK_SELECT",
+            "select tracks selectedQuality=$selectedQuality returnedQuality=${value.quality} videoCount=${value.videoStreams.size} audioCount=${value.audioStreams.size} durlCount=${value.legacyStreams.size}"
+        )
         if (!::playerView.isInitialized) return
         playbackCandidates = emptyList()
         legacyPlaybackCandidates = emptyList()
@@ -610,6 +659,10 @@ class VideoDetailActivity : FragmentActivity() {
             }
         }
         playbackCandidates = candidates.take(16)
+        AppDiagnostics.log(
+            "PLAYBACK_SELECT",
+            "candidate count=${playbackCandidates.size} targetQuality=$targetQuality preferredCodec=$preferredCodec audioRank=$selectedAudioRank"
+        )
         playbackCandidateIndex = 0
         activePlaybackQuality = value.quality
 
@@ -632,6 +685,12 @@ class VideoDetailActivity : FragmentActivity() {
         singleTrackProbeInProgress = false
         activeSingleTrackFallback = false
         status.text = "正在缓冲：${qualityName(activePlaybackQuality)}（线路 ${index + 1}/${playbackCandidates.size}）"
+        AppDiagnostics.log(
+            "PLAYBACK_START",
+            "DASH candidate=${index + 1}/${playbackCandidates.size} videoCodec=${pair.first.codecs} videoId=${pair.first.id} audioId=${pair.second?.id} videoUrlLength=${pair.first.url.length} audioUrlLength=${pair.second?.url?.length ?: 0}"
+        )
+        AppDiagnostics.logSafeUrl("PLAYBACK_VIDEO_URL", pair.first.url)
+        pair.second?.url?.let { AppDiagnostics.logSafeUrl("PLAYBACK_AUDIO_URL", it) }
         playerView.playNetwork(pair.first.url, pair.second?.url)
     }
 
@@ -640,6 +699,8 @@ class VideoDetailActivity : FragmentActivity() {
         singleTrackProbeInProgress = true
         activeSingleTrackFallback = true
         status.text = "正在缓冲：视频单轨诊断（无音频）"
+        AppDiagnostics.log("PLAYBACK_START", "single-track video probe urlLength=${url.length}")
+        AppDiagnostics.logSafeUrl("PLAYBACK_VIDEO_URL", url)
         playerView.playNetwork(url, null, "单视频轨诊断")
     }
 
@@ -665,6 +726,13 @@ class VideoDetailActivity : FragmentActivity() {
         val segments = legacyPlaybackCandidates.getOrNull(index) ?: return
         legacyPlaybackIndex = index
         status.text = "正在缓冲：兼容播放（线路 ${index + 1}/${legacyPlaybackCandidates.size}）"
+        AppDiagnostics.log(
+            "PLAYBACK_START",
+            "DURL candidate=${index + 1}/${legacyPlaybackCandidates.size} segments=${segments.size} totalDurationMs=${segments.sumOf { it.durationMs }}"
+        )
+        segments.forEachIndexed { segmentIndex, segment ->
+            AppDiagnostics.logSafeUrl("DURL_SEGMENT_${segmentIndex + 1}", segment.url)
+        }
         playerView.playLegacySegments(segments)
     }
 
@@ -899,15 +967,18 @@ class VideoDetailActivity : FragmentActivity() {
     override fun onBackPressed() { closeDetailPage() }
 
     override fun onStop() {
+        AppDiagnostics.log("DETAIL", "onStop")
         runCatching { if (::playerView.isInitialized) playerView.pause() }
         super.onStop()
     }
 
     override fun onDestroy() {
+        AppDiagnostics.log("DETAIL", "onDestroy")
         destroyed.set(true)
         requestGeneration++
         main.removeCallbacksAndMessages(null)
         io.shutdownNow()
+        playbackIo.shutdownNow()
         runCatching { if (::playerView.isInitialized) playerView.release() }
         Thread({
             runCatching { io.awaitTermination(2, TimeUnit.SECONDS) }
