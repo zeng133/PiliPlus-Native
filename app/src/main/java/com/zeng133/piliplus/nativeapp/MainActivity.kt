@@ -472,8 +472,9 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQUEST_DIAGNOSTIC_STORAGE) {
             val granted = grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val shouldEnable = pendingEnableDiagnosticLogs
             pendingEnableDiagnosticLogs = false
-            if (granted && pendingEnableDiagnosticLogs) {
+            if (granted && shouldEnable) {
                 val toggle = diagnosticsSwitch
                 if (toggle != null) {
                     toggle.isChecked = true
