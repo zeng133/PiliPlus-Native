@@ -268,7 +268,10 @@ object AppDiagnostics {
                         .filter { (thread, _) ->
                             thread !== mainThread && thread.isAlive &&
                                 listOf("flutter", "dart", "mpv", "codec", "okhttp", "pool")
-                                    .any { key -> thread.name.contains(key, ignoreCase = true) }
+                                    .any { key -> thread.name.contains(key, ignoreCase = true) } ||
+                                thread.name.contains("command", ignoreCase = true) ||
+                                thread.name.contains("taskqueue", ignoreCase = true) ||
+                                thread.name.contains("platform", ignoreCase = true)
                         }
                         .take(12)
                         .joinToString("\n") { (thread, trace) ->
