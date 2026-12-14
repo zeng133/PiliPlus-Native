@@ -174,7 +174,20 @@ class VideoDetailActivity : FragmentActivity() {
         }
         root.addView(status)
         setContentView(root)
-        playerView.attach()
+        // Attach the Flutter surface after the view hierarchy has completed
+        // its first layout pass. A player bootstrap failure must not crash the
+        // native detail page.
+        playerView.post {
+            if (!canUpdateUi()) return@post
+            try {
+                playerView.attach()
+            } catch (error: Throwable) {
+                if (error is VirtualMachineError || error is ThreadDeath) throw error
+                status.text = "播放器引擎启动失败，详情页仍可使用：${error.message ?: error.javaClass.simpleName}"
+                playerView.visibility = View.GONE
+                runCatching { playerView.release() }
+            }
+        }
 
         val bvid = intent.getStringExtra("bvid").orEmpty()
         selectedCid = intent.getLongExtra("cid", 0L)
