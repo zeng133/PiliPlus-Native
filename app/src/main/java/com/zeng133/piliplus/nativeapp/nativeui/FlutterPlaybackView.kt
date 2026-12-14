@@ -28,6 +28,7 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMethodCodec
 import java.util.ArrayDeque
 import java.util.UUID
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** The one Flutter-rendered surface in the native application: video playback. */
@@ -79,6 +80,9 @@ class FlutterPlaybackView @JvmOverloads constructor(
     private val commandLock = Any()
     private val commandQueue = ArrayDeque<HostCommand>()
     private var commandWaiter: MethodChannel.Result? = null
+    private val commandReplyExecutor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "piliplus-command-reply").apply { isDaemon = true }
+    }
     private val tracks = LinkedHashMap<String, List<Track>>()
     private val destroyFallback = Runnable { destroyEngine() }
 
@@ -297,14 +301,25 @@ class FlutterPlaybackView @JvmOverloads constructor(
         }
 
         when {
-            next != null -> result.success(
-                mapOf("method" to next!!.method, "arguments" to next!!.arguments)
+            next != null -> completeCommandResult(
+                result,
+                mapOf("method" to next!!.method, "arguments" to next!!.arguments),
             )
             duplicateWaiter -> result.error(
                 "WAIT_ALREADY_PENDING",
                 "Only one host-command waiter is allowed",
                 null,
             )
+        }
+    }
+
+    private fun completeCommandResult(result: MethodChannel.Result, value: Any?) {
+        // MethodChannel.Result may be completed on any thread. Keep JNI
+        // response delivery away from the Android UI thread as well.
+        commandReplyExecutor.execute {
+            runCatching { result.success(value) }.onFailure {
+                AppDiagnostics.log("FLUTTER_COMMAND", "command reply failed", it)
+            }
         }
     }
 
@@ -325,11 +340,17 @@ class FlutterPlaybackView @JvmOverloads constructor(
             current
         }
         if (waiter != null) {
-            runCatching {
-                waiter.success(mapOf("method" to command.method, "arguments" to command.arguments))
-            }.onFailure {
-                AppDiagnostics.log("FLUTTER_COMMAND", "unable to complete pending waiter for $method", it)
-                synchronized(commandLock) { commandQueue.addFirst(command) }
+            commandReplyExecutor.execute {
+                runCatching {
+                    AppDiagnostics.log(
+                        "FLUTTER_COMMAND",
+                        "replying to waitForCommand for $method on ${Thread.currentThread().name}"
+                    )
+                    waiter.success(mapOf("method" to command.method, "arguments" to command.arguments))
+                }.onFailure {
+                    AppDiagnostics.log("FLUTTER_COMMAND", "unable to complete pending waiter for $method", it)
+                    synchronized(commandLock) { commandQueue.addFirst(command) }
+                }
             }
         }
         AppDiagnostics.log(
@@ -460,7 +481,9 @@ class FlutterPlaybackView @JvmOverloads constructor(
             commandQueue.clear()
             current
         }
-        runCatching { waiter?.success(null) }
+        if (waiter != null) {
+            commandReplyExecutor.execute { runCatching { waiter.success(null) } }
+        }
         runCatching { commandChannel?.setMethodCallHandler(null) }
         commandChannel = null
         runCatching { channel?.setMethodCallHandler(null) }
