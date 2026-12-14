@@ -12,9 +12,17 @@ const String _referer = 'https://www.bilibili.com';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Do not load MPV's native libraries while the detail page is opening.
-  // They are initialized lazily only when the host supplies a playable URL.
+  debugPrint('PiliPlusPlayer: Dart main entered');
   runApp(const _NativePlayerApp());
+}
+
+void _logDiagnostic(String message) {
+  debugPrint('PiliPlusPlayer: $message');
+  unawaited(
+    _channel.invokeMethod<void>('diagnostic', message).catchError((Object error) {
+      debugPrint('PiliPlusPlayer: unable to deliver diagnostic: $error');
+    }),
+  );
 }
 
 class _NativePlayerApp extends StatefulWidget {
@@ -111,9 +119,11 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   }
 
   Future<void> _createPlayer() async {
-    // MPV and its native .so libraries are loaded only when playback is
-    // actually requested, not when the user merely opens a detail page.
+    final overall = Stopwatch()..start();
+    _logDiagnostic('MPV_CREATE begin; initializing media_kit');
     MediaKit.ensureInitialized();
+    _logDiagnostic('MPV_CREATE MediaKit.ensureInitialized completed');
+    _logDiagnostic('MPV_CREATE Player.create begin');
     final player = await Player.create(
       configuration: const PlayerConfiguration(
         logLevel: MPVLogLevel.warn,
@@ -123,12 +133,14 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         },
       ),
     );
+    _logDiagnostic('MPV_CREATE Player.create completed elapsedMs=${overall.elapsedMilliseconds}');
     if (_hostDisposed) {
       await player.dispose();
       throw StateError('播放器视图已在初始化过程中释放');
     }
     _player = player;
     try {
+      _logDiagnostic('MPV_CREATE VideoController.create begin');
       final controller = await VideoController.create(
         player,
         configuration: const VideoControllerConfiguration(
@@ -138,10 +150,12 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         ),
       );
       _videoController = controller;
+      _logDiagnostic('MPV_CREATE VideoController.create completed totalElapsedMs=${overall.elapsedMilliseconds}');
       player.setProperty('force-window', 'no');
       player.setMediaHeader(userAgent: _userAgent, referer: _referer);
 
       _subscriptions.add(player.stream.playing.listen((value) {
+        _logDiagnostic('MPV_STATE playing=$value');
         _playing = value;
         if (value) {
           _error = null;
@@ -152,6 +166,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         _publishState(force: true);
       }));
       _subscriptions.add(player.stream.buffering.listen((value) {
+        _logDiagnostic('MPV_STATE buffering=$value');
         _buffering = value;
         if (value) {
           _armBufferingTimeout(_loadGeneration);
@@ -169,8 +184,14 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         _durationMs = value.inMilliseconds;
         _publishState();
       }));
-      _subscriptions.add(player.stream.error.listen(_reportError));
+      _subscriptions.add(player.stream.error.listen((error) {
+        _logDiagnostic('MPV_ERROR stream.error=$error');
+        _reportError('MPV 播放错误：$error');
+      }));
       _subscriptions.add(player.stream.log.listen((log) {
+        if (log.level == 'error' || log.level == 'fatal' || log.level == 'warn') {
+          _logDiagnostic('MPV_LOG level=${log.level} prefix=${log.prefix} text=${log.text}');
+        }
         if (log.level == 'error' || log.level == 'fatal') {
           _reportError('MPV ${log.level}: ${log.prefix}: ${log.text}');
         }
@@ -284,6 +305,9 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   }
 
   Future<void> _open(Map<String, dynamic> args) async {
+    final openStopwatch = Stopwatch()..start();
+    final openKind = args['kind']?.toString() ?? 'network';
+    _logDiagnostic('HOST_PLAY begin generation=${_loadGeneration + 1} kind=$openKind');
     _endLongPressBoost();
     final generation = ++_loadGeneration;
     _lastReportedErrorGeneration = -1;
@@ -298,7 +322,9 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     _publishState(force: true);
 
     try {
+      _logDiagnostic('HOST_PLAY ensurePlayer begin');
       await _ensurePlayer();
+      _logDiagnostic('HOST_PLAY ensurePlayer completed elapsedMs=${openStopwatch.elapsedMilliseconds}');
       final player = _player;
       if (player == null) throw StateError('MPV 播放器初始化后不可用');
       final String kind = args['kind']?.toString() ?? 'network';
@@ -361,14 +387,24 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
 
       // Pinned PiliPlus media_kit opens the EDL URI through MPV's direct
       // loadfile command, not a temporary playlist-file loadlist.
+      _logDiagnostic('MPV_OPEN stop begin');
       await player.stop();
+      _logDiagnostic('MPV_OPEN stop completed elapsedMs=${openStopwatch.elapsedMilliseconds}');
+      _logDiagnostic('MPV_OPEN open begin kind=$kind sourceLength=${source.length} videoUrlLength=${(args['videoUrl']?.toString() ?? '').length} audioUrlLength=${(args['audioUrl']?.toString() ?? '').length}');
       await player.open(Media(source, extras: extras), play: false);
-      if (generation != _loadGeneration) return;
+      _logDiagnostic('MPV_OPEN open completed elapsedMs=${openStopwatch.elapsedMilliseconds}');
+      if (generation != _loadGeneration) {
+        _logDiagnostic('MPV_OPEN ignored stale generation=$generation current=$_loadGeneration');
+        return;
+      }
+      _logDiagnostic('MPV_OPEN play begin');
       await player.play();
+      _logDiagnostic('MPV_OPEN play completed totalElapsedMs=${openStopwatch.elapsedMilliseconds}');
 
       _loadTimeoutTimer = Timer(const Duration(seconds: 20), () {
         if (!mounted || generation != _loadGeneration) return;
         if (_durationMs <= 0 && !_playing) {
+          _logDiagnostic('MPV_TIMEOUT media_kit load exceeded 20s generation=$generation');
           _reportError('media_kit 载入超时（20 秒）；请检查网络、CDN 或 MPV 解码日志');
         }
       });
@@ -382,10 +418,12 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     _bufferingTimeoutTimer?.cancel();
     _bufferingTimeoutTimer = Timer(const Duration(seconds: 30), () {
       if (!mounted || generation != _loadGeneration || !_buffering) return;
+      _logDiagnostic('MPV_TIMEOUT buffering exceeded 30s generation=$generation');
       _reportError('MPV 连续缓冲超过 30 秒，尝试切换备用线路');
     });
   }
   void _reportError(String message) {
+    _logDiagnostic('PLAYBACK_ERROR generation=$_loadGeneration message=$message');
     final generation = _loadGeneration;
     if (_lastReportedErrorGeneration == generation) return;
     _lastReportedErrorGeneration = generation;
