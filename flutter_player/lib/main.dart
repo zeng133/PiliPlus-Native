@@ -409,10 +409,10 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         }
       });
     } catch (error, stack) {
-      debugPrint('Flutter media_kit open failed: $error\n$stack');
+      _logDiagnostic('HOST_PLAY failed elapsedMs=${openStopwatch.elapsedMilliseconds}: $error\\n$stack');
+      debugPrint('Flutter media_kit open failed: $error\\n$stack');
       if (generation == _loadGeneration) _reportError('media_kit 打开媒体失败：$error');
-    }
-  }
+    }  }
 
   void _armBufferingTimeout(int generation) {
     _bufferingTimeoutTimer?.cancel();
