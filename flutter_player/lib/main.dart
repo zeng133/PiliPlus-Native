@@ -37,6 +37,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   String? _error;
   Timer? _hideControlsTimer;
   Timer? _loadTimeoutTimer;
+  Timer? _bufferingTimeoutTimer;
   int _loadGeneration = 0;
   int _lastReportedErrorGeneration = -1;
 
@@ -83,6 +84,12 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       }));
       _subscriptions.add(player.stream.buffering.listen((value) {
         _buffering = value;
+        if (value) {
+          _armBufferingTimeout(_loadGeneration);
+        } else {
+          _bufferingTimeoutTimer?.cancel();
+          _bufferingTimeoutTimer = null;
+        }
         _publishState();
       }));
       _subscriptions.add(player.stream.position.listen((value) {
@@ -139,6 +146,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       case 'hostStop':
         _loadGeneration++;
         _loadTimeoutTimer?.cancel();
+        _bufferingTimeoutTimer?.cancel();
         await _player?.stop();
         _playing = false;
         _buffering = false;
@@ -183,6 +191,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         _loadGeneration++;
         _hideControlsTimer?.cancel();
         _loadTimeoutTimer?.cancel();
+        _bufferingTimeoutTimer?.cancel();
         for (final subscription in _subscriptions) {
           await subscription.cancel();
         }
@@ -204,6 +213,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     final generation = ++_loadGeneration;
     _lastReportedErrorGeneration = -1;
     _loadTimeoutTimer?.cancel();
+    _bufferingTimeoutTimer?.cancel();
     _error = null;
     _buffering = true;
     _playing = false;
@@ -292,11 +302,20 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     }
   }
 
+  void _armBufferingTimeout(int generation) {
+    _bufferingTimeoutTimer?.cancel();
+    _bufferingTimeoutTimer = Timer(const Duration(seconds: 30), () {
+      if (!mounted || generation != _loadGeneration || !_buffering) return;
+      _reportError('MPV 连续缓冲超过 30 秒，尝试切换备用线路');
+    });
+  }
+
   void _reportError(String message) {
     final generation = _loadGeneration;
     if (_lastReportedErrorGeneration == generation) return;
     _lastReportedErrorGeneration = generation;
     _loadTimeoutTimer?.cancel();
+    _bufferingTimeoutTimer?.cancel();
     _buffering = false;
     _playing = false;
     _error = message;
@@ -370,6 +389,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   void dispose() {
     _hideControlsTimer?.cancel();
     _loadTimeoutTimer?.cancel();
+    _bufferingTimeoutTimer?.cancel();
     for (final subscription in _subscriptions) {
       subscription.cancel();
     }
