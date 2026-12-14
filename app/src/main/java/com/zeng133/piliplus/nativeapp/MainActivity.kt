@@ -355,23 +355,13 @@ class MainActivity : Activity() {
             isChecked = AppDiagnostics.isEnabled()
         }
         diagnosticsSwitch = logSwitch
-        val diagnosticsListener = android.widget.CompoundButton.OnCheckedChangeListener { _, checked ->
+        lateinit var diagnosticsListener: android.widget.CompoundButton.OnCheckedChangeListener
+        diagnosticsListener = android.widget.CompoundButton.OnCheckedChangeListener { _, checked ->
             if (checked && !AppDiagnostics.canWriteDownloads(this@MainActivity)) {
                 pendingEnableDiagnosticLogs = true
-                diagnosticsSwitch = logSwitch
                 logSwitch.setOnCheckedChangeListener(null)
                 logSwitch.isChecked = false
-                logSwitch.setOnCheckedChangeListener(diagnosticsListener@{ _, next ->
-                    if (next) {
-                        pendingEnableDiagnosticLogs = true
-                        requestPermissions(
-                            arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE),
-                            REQUEST_DIAGNOSTIC_STORAGE
-                        )
-                    } else {
-                        AppDiagnostics.setEnabled(this@MainActivity, false)
-                    }
-                })
+                logSwitch.setOnCheckedChangeListener(diagnosticsListener)
                 requestPermissions(
                     arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE),
                     REQUEST_DIAGNOSTIC_STORAGE
