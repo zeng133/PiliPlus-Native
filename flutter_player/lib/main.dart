@@ -70,7 +70,8 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   @override
   void initState() {
     super.initState();
-    _channel.setMethodCallHandler(_handleHostCall);
+    // Native playback commands are received through the dedicated
+    // background-task-queue long-poll channel, not this UI channel.
     unawaited(_loadSystemLevels());
 
     // Let the Android detail screen become visible before loading MPV.
