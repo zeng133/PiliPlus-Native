@@ -37,6 +37,11 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   double? _horizontalDragWidth;
   int? _horizontalDragStartMs;
   int? _horizontalDragPreviewMs;
+  String? _verticalGestureType;
+  String? _verticalGestureLabel;
+  double _gestureVolume = 0.5;
+  double _gestureBrightness = 0.5;
+  double? _verticalGestureHeight;
   int _positionMs = 0;
   int _durationMs = 0;
   String? _error;
@@ -50,9 +55,23 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   void initState() {
     super.initState();
     _channel.setMethodCallHandler(_handleHostCall);
+    unawaited(_loadSystemLevels());
     _initializePlayer();
   }
 
+  Future<void> _loadSystemLevels() async {
+    try {
+      final volume = await _channel.invokeMethod<double>('getSystemVolume');
+      final brightness = await _channel.invokeMethod<double>('getScreenBrightness');
+      if (!mounted) return;
+      setState(() {
+        if (volume != null) _gestureVolume = volume.clamp(0.0, 1.0);
+        if (brightness != null) _gestureBrightness = brightness.clamp(0.0, 1.0);
+      });
+    } catch (error) {
+      debugPrint('Unable to read system volume/brightness: $error');
+    }
+  }
   Future<void> _initializePlayer() async {
     try {
       final player = await Player.create(
@@ -380,6 +399,50 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     unawaited(_player?.setRate(originalRate));
     if (mounted) setState(() => _longPressBoost = false);
   }
+  void _onVerticalSeekStart(DragStartDetails details) {
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || box.size.width <= 0 || box.size.height <= 0) return;
+    final x = details.localPosition.dx;
+    if (x < box.size.width / 3) {
+      _verticalGestureType = 'brightness';
+      _verticalGestureLabel = '亮度 ${(_gestureBrightness * 100).round()}%';
+    } else if (x > box.size.width * 2 / 3) {
+      _verticalGestureType = 'volume';
+      _verticalGestureLabel = '音量 ${(_gestureVolume * 100).round()}%';
+    } else {
+      _verticalGestureType = null;
+      _verticalGestureLabel = null;
+      return;
+    }
+    _verticalGestureHeight = box.size.height;
+    _hideControlsTimer?.cancel();
+    if (mounted) setState(() {});
+  }
+
+  void _onVerticalSeekUpdate(DragUpdateDetails details) {
+    final type = _verticalGestureType;
+    final height = _verticalGestureHeight;
+    if (type == null || height == null || height <= 0) return;
+    if (type == 'brightness') {
+      _gestureBrightness = (_gestureBrightness - details.delta.dy / (height * 3))
+          .clamp(0.0, 1.0);
+      _verticalGestureLabel = '亮度 ${(_gestureBrightness * 100).round()}%';
+      unawaited(_channel.invokeMethod<void>('setScreenBrightness', _gestureBrightness));
+    } else {
+      _gestureVolume = (_gestureVolume - details.delta.dy / (height * 0.5))
+          .clamp(0.0, 1.0);
+      _verticalGestureLabel = '音量 ${(_gestureVolume * 100).round()}%';
+      unawaited(_channel.invokeMethod<void>('setSystemVolume', _gestureVolume));
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _onVerticalSeekEnd() {
+    _verticalGestureType = null;
+    _verticalGestureHeight = null;
+    _verticalGestureLabel = null;
+    if (mounted) setState(() {});
+  }
   void _onHorizontalSeekStart(DragStartDetails details) {
     final box = context.findRenderObject() as RenderBox?;
     if (box == null || box.size.width <= 0 || _durationMs <= 0) return;
@@ -478,6 +541,10 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
               onHorizontalDragStart: _onHorizontalSeekStart,
               onHorizontalDragUpdate: _onHorizontalSeekUpdate,
               onHorizontalDragEnd: _onHorizontalSeekEnd,
+              onVerticalDragStart: _onVerticalSeekStart,
+              onVerticalDragUpdate: _onVerticalSeekUpdate,
+              onVerticalDragEnd: (_) => _onVerticalSeekEnd(),
+              onVerticalDragCancel: _onVerticalSeekEnd,
               onLongPressStart: (_) => _beginLongPressBoost(),
               onLongPressEnd: (_) => _endLongPressBoost(),
               onLongPressCancel: _endLongPressBoost,
@@ -504,6 +571,26 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
               },
               child: const SizedBox.expand(),
             ),
+            if (_verticalGestureLabel != null)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: Center(
+                    child: DecoratedBox(
+                      decoration: const BoxDecoration(
+                        color: Color(0xaa000000),
+                        borderRadius: BorderRadius.all(Radius.circular(10)),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+                        child: Text(
+                          _verticalGestureLabel!,
+                          style: const TextStyle(color: Colors.white, fontSize: 18),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             if (_horizontalDragPreviewMs != null)
               Positioned(
                 left: 0,
