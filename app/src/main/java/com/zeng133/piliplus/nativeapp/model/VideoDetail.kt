@@ -57,6 +57,8 @@ data class MediaStream(
     val bandwidth: Long,
     val initializationRange: String = "",
     val indexRange: String = "",
+    /** DURL segment length in milliseconds, as returned by /x/player/wbi/playurl. */
+    val durationMs: Long = 0L,
 )
 
 data class VideoComment(
