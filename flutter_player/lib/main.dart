@@ -49,6 +49,9 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   Timer? _hideControlsTimer;
   Timer? _loadTimeoutTimer;
   Timer? _bufferingTimeoutTimer;
+  Timer? _statePublishTimer;
+  int _lastHostStatePublishMs = 0;
+  static const int _hostStatePublishIntervalMs = 250;
   int _loadGeneration = 0;
   int _lastReportedErrorGeneration = -1;
   Future<void>? _playerInitialization;
@@ -146,7 +149,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         } else {
           _showControls();
         }
-        _publishState();
+        _publishState(force: true);
       }));
       _subscriptions.add(player.stream.buffering.listen((value) {
         _buffering = value;
@@ -156,7 +159,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
           _bufferingTimeoutTimer?.cancel();
           _bufferingTimeoutTimer = null;
         }
-        _publishState();
+        _publishState(force: true);
       }));
       _subscriptions.add(player.stream.position.listen((value) {
         if (!_seeking) _positionMs = value.inMilliseconds;
@@ -210,13 +213,15 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         _loadGeneration++;
         _loadTimeoutTimer?.cancel();
         _bufferingTimeoutTimer?.cancel();
+        _statePublishTimer?.cancel();
+        _statePublishTimer = null;
         await _player?.stop();
         _playing = false;
         _buffering = false;
         _positionMs = 0;
         _durationMs = 0;
         _error = null;
-        _publishState();
+        _publishState(force: true);
         if (mounted) setState(() {});
         break;
       case 'hostPause':
@@ -256,6 +261,8 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         _hideControlsTimer?.cancel();
         _loadTimeoutTimer?.cancel();
         _bufferingTimeoutTimer?.cancel();
+        _statePublishTimer?.cancel();
+        _statePublishTimer = null;
         final initialization = _playerInitialization;
         if (initialization != null) {
           try {
@@ -288,7 +295,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     _positionMs = 0;
     _durationMs = 0;
     _showControls();
-    if (mounted) setState(() {});
+    _publishState(force: true);
 
     try {
       await _ensurePlayer();
@@ -388,6 +395,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     _playing = false;
     _error = message;
     if (mounted) setState(() {});
+    _publishState(force: true);
     _channel.invokeMethod<void>('playbackError', <String, Object?>{
       'message': message,
       'generation': generation,
@@ -395,14 +403,37 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     _publishState();
   }
 
-  void _publishState() {
-    if (!mounted) return;
+  void _sendPlaybackStateToHost() {
     _channel.invokeMethod<void>('playbackState', <String, Object?>{
       'paused': !_playing,
       'buffering': _buffering,
       'positionMs': _positionMs,
       'durationMs': _durationMs,
     });
+  }
+
+  // MPV can emit position updates many times per second. The native host only
+  // needs a small, steady update rate for danmaku and its status label.
+  // State transitions are forced immediately; timeline updates are coalesced.
+  void _publishState({bool force = false}) {
+    if (!mounted) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final elapsed = now - _lastHostStatePublishMs;
+    if (force || _lastHostStatePublishMs == 0 ||
+        elapsed >= _hostStatePublishIntervalMs) {
+      _statePublishTimer?.cancel();
+      _statePublishTimer = null;
+      _lastHostStatePublishMs = now;
+      _sendPlaybackStateToHost();
+    } else if (_statePublishTimer == null) {
+      final delay = _hostStatePublishIntervalMs - elapsed;
+      _statePublishTimer = Timer(Duration(milliseconds: delay), () {
+        _statePublishTimer = null;
+        if (!mounted) return;
+        _lastHostStatePublishMs = DateTime.now().millisecondsSinceEpoch;
+        _sendPlaybackStateToHost();
+      });
+    }
     setState(() {});
   }
 
@@ -556,6 +587,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     _hideControlsTimer?.cancel();
     _loadTimeoutTimer?.cancel();
     _bufferingTimeoutTimer?.cancel();
+    _statePublishTimer?.cancel();
     for (final subscription in _subscriptions) {
       subscription.cancel();
     }
