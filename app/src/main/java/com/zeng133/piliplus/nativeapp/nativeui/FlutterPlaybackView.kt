@@ -285,18 +285,22 @@ class FlutterPlaybackView @JvmOverloads constructor(
         val queued = synchronized(commandLock) {
             if (commandQueue.isEmpty()) null else commandQueue.removeFirst()
         }
-        AppDiagnostics.log(
-            "FLUTTER_COMMAND",
-            "pollCommand received on ${Thread.currentThread().name}; hasCommand=${queued != null}"
-        )
+        if (queued != null) {
+            AppDiagnostics.log(
+                "FLUTTER_COMMAND",
+                "pollCommand received command=${queued.method} on ${Thread.currentThread().name}"
+            )
+        }
         runCatching {
             result.success(
                 queued?.let { mapOf("method" to it.method, "arguments" to it.arguments) }
             )
-            AppDiagnostics.log(
-                "FLUTTER_COMMAND",
-                "pollCommand response submitted on ${Thread.currentThread().name}; method=${queued?.method ?: "empty"}"
-            )
+            if (queued != null) {
+                AppDiagnostics.log(
+                    "FLUTTER_COMMAND",
+                    "pollCommand response submitted for ${queued.method} on ${Thread.currentThread().name}"
+                )
+            }
         }.onFailure {
             AppDiagnostics.log("FLUTTER_COMMAND", "pollCommand response failed", it)
             if (queued != null) synchronized(commandLock) { commandQueue.addFirst(queued) }
