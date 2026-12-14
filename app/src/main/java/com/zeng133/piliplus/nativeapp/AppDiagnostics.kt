@@ -100,7 +100,7 @@ object AppDiagnostics {
         val safeMessage = redact(message)
         val now = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date())
         val thread = Thread.currentThread().name
-        val base = "$now | +\${SystemClock.elapsedRealtime()}ms | $thread | $tag | $safeMessage"
+        val base = "$now | +${SystemClock.elapsedRealtime()}ms | $thread | $tag | $safeMessage"
         Log.i(TAG, "$tag: $safeMessage")
         val extra = error?.let { "\n" + redact(Log.getStackTraceString(it)).take(12000) }.orEmpty()
         val payload = base + extra + "\n"
@@ -117,11 +117,11 @@ object AppDiagnostics {
         val withoutUrlQueries = URL_PATTERN.replace(value) { match ->
             runCatching {
                 val uri = Uri.parse(match.value)
-                "\${uri.scheme}://\${uri.host}\${uri.encodedPath.orEmpty()}"
+                "${uri.scheme}://${uri.host}${uri.encodedPath.orEmpty()}"
             }.getOrDefault("<url-redacted>")
         }
         return SECRET_PATTERN.replace(withoutUrlQueries) { match ->
-            "\${match.groupValues[1]}=<redacted>"
+            "${match.groupValues[1]}=<redacted>"
         }
     }
 
