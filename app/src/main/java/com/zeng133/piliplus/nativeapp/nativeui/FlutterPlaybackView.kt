@@ -89,7 +89,6 @@ class FlutterPlaybackView @JvmOverloads constructor(
         channel = methodChannel
         methodChannel.setMethodCallHandler(::onFlutterMethodCall)
         FlutterEngineCache.getInstance().put(engineId, flutterEngine)
-        flutterEngine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
 
         val flutterFragment = FlutterFragment.withCachedEngine(engineId)
             .renderMode(RenderMode.texture)
@@ -99,6 +98,10 @@ class FlutterPlaybackView @JvmOverloads constructor(
         host.supportFragmentManager.beginTransaction()
             .add(fragmentContainer.id, flutterFragment, fragmentTag)
             .commitNow()
+
+        // Start Dart only after the fragment is attached to its Android view.
+        // This prevents early platform-channel calls racing fragment setup.
+        flutterEngine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
         danmakuOverlay.bringToFront()
     }
 
