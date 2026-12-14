@@ -30,7 +30,7 @@ object AppDiagnostics {
     private const val TAG = "PiliPlusDiagnostics"
     private const val PREFS = "native_diagnostics"
     private const val KEY_ENABLED = "logging_enabled"
-    private const val LOG_DIR = "PiliPlus_logs"
+    private const val LOG_DIR = "piliplus_logs"
 
     @Volatile private var enabled = false
     @Volatile private var appContext: Context? = null
