@@ -3,13 +3,16 @@ package com.zeng133.piliplus.nativeapp.nativeui
 import android.content.Context
 import android.graphics.Color
 import android.media.AudioManager
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.util.AttributeSet
 import android.view.View
 import android.widget.FrameLayout
+import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
+import androidx.fragment.app.FragmentManager
 import com.zeng133.piliplus.nativeapp.model.DanmakuItem
 import com.zeng133.piliplus.nativeapp.model.MediaStream
 import io.flutter.embedding.android.FlutterFragment
@@ -63,6 +66,8 @@ class FlutterPlaybackView @JvmOverloads constructor(
     private var engine: FlutterEngine? = null
     private var channel: MethodChannel? = null
     private var fragment: FlutterFragment? = null
+    private var fragmentLifecycleCallback: FragmentManager.FragmentLifecycleCallbacks? = null
+    private var attachmentQueued = false
     private var ready = false
     private var pendingCommand: Pair<String, Any?>? = null
     private val tracks = LinkedHashMap<String, List<Track>>()
@@ -77,32 +82,64 @@ class FlutterPlaybackView @JvmOverloads constructor(
         addView(danmakuOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
-    /** Call after setContentView so FragmentManager has a live container. */
+    /**
+     * Lazily attach Flutter only when a real playback request arrives.
+     * FragmentManager.commit() is asynchronous; never block the detail page
+     * with commitNow() while the user is merely opening video metadata.
+     */
     fun attach() {
-        if (released.get() || fragment != null) return
+        if (released.get() || fragment != null || attachmentQueued) return
         val host = context as? FragmentActivity
             ?: throw IllegalStateException("FlutterPlaybackView requires FragmentActivity")
+        if (host.isFinishing || host.isDestroyed) return
 
-        val flutterEngine = FlutterEngine(context.applicationContext)
-        engine = flutterEngine
-        val methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
-        channel = methodChannel
-        methodChannel.setMethodCallHandler(::onFlutterMethodCall)
-        FlutterEngineCache.getInstance().put(engineId, flutterEngine)
+        attachmentQueued = true
+        try {
+            val flutterEngine = FlutterEngine(context.applicationContext)
+            engine = flutterEngine
+            val methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
+            channel = methodChannel
+            methodChannel.setMethodCallHandler(::onFlutterMethodCall)
+            FlutterEngineCache.getInstance().put(engineId, flutterEngine)
 
-        val flutterFragment = FlutterFragment.withCachedEngine(engineId)
-            .renderMode(RenderMode.texture)
-            .shouldAutomaticallyHandleOnBackPressed(false)
-            .build<FlutterFragment>()
-        fragment = flutterFragment
-        host.supportFragmentManager.beginTransaction()
-            .add(fragmentContainer.id, flutterFragment, fragmentTag)
-            .commitNow()
+            val flutterFragment = FlutterFragment.withCachedEngine(engineId)
+                .renderMode(RenderMode.texture)
+                .shouldAutomaticallyHandleOnBackPressed(false)
+                .build<FlutterFragment>()
+            fragment = flutterFragment
 
-        // Start Dart only after the fragment is attached to its Android view.
-        // This prevents early platform-channel calls racing fragment setup.
-        flutterEngine.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
-        danmakuOverlay.bringToFront()
+            val manager = host.supportFragmentManager
+            val callback = object : FragmentManager.FragmentLifecycleCallbacks() {
+                override fun onFragmentViewCreated(
+                    fm: FragmentManager,
+                    f: Fragment,
+                    view: View,
+                    savedInstanceState: Bundle?,
+                ) {
+                    if (f !== flutterFragment) return
+                    fm.unregisterFragmentLifecycleCallbacks(this)
+                    fragmentLifecycleCallback = null
+                    if (released.get()) return
+                    // Dart starts only once the FlutterFragment has a real view.
+                    flutterEngine.dartExecutor.executeDartEntrypoint(
+                        DartExecutor.DartEntrypoint.createDefault()
+                    )
+                    danmakuOverlay.bringToFront()
+                }
+            }
+            fragmentLifecycleCallback = callback
+            manager.registerFragmentLifecycleCallbacks(callback, false)
+            manager.beginTransaction()
+                .setReorderingAllowed(true)
+                .add(fragmentContainer.id, flutterFragment, fragmentTag)
+                .commit()
+        } catch (error: Throwable) {
+            attachmentQueued = false
+            listener?.onPlaybackError(
+                "播放器视图挂载失败：${error.message ?: error.javaClass.simpleName}"
+            )
+            destroyEngine()
+        }
     }
 
     private fun onFlutterMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -206,7 +243,28 @@ class FlutterPlaybackView @JvmOverloads constructor(
 
     private fun sendToFlutter(method: String, arguments: Any? = null) {
         if (released.get()) return
-        if (!ready) pendingCommand = method to arguments else channel?.invokeMethod(method, arguments)
+
+        // Ignore pause/stop/settings commands before Flutter has ever been
+        // needed. A hostPlay request is the single trigger that creates it.
+        if (engine == null) {
+            if (method != "hostPlay") return
+            pendingCommand = method to arguments
+            if (!attachmentQueued) {
+                main.post {
+                    if (!released.get() && engine == null) {
+                        runCatching { attach() }.onFailure { error ->
+                            listener?.onPlaybackError(
+                                "播放器引擎启动失败：${error.message ?: error.javaClass.simpleName}"
+                            )
+                        }
+                    }
+                }
+            }
+            return
+        }
+
+        if (!ready) pendingCommand = method to arguments
+        else channel?.invokeMethod(method, arguments)
     }
 
     fun playNetwork(videoUrl: String, audioUrl: String?, kindOverride: String? = null) {
@@ -282,8 +340,11 @@ class FlutterPlaybackView @JvmOverloads constructor(
 
     private fun destroyEngine() {
         main.removeCallbacks(destroyFallback)
+        attachmentQueued = false
         runCatching {
             val manager = (context as? FragmentActivity)?.supportFragmentManager
+            fragmentLifecycleCallback?.let { manager?.unregisterFragmentLifecycleCallbacks(it) }
+            fragmentLifecycleCallback = null
             val old = manager?.findFragmentByTag(fragmentTag)
             if (manager != null && old != null) {
                 manager.beginTransaction().remove(old).commitNowAllowingStateLoss()
