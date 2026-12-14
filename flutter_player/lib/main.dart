@@ -237,6 +237,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   }
 
   Future<void> _runHostCommandLoop() async {
+    var emptyPolls = 0;
     while (mounted && !_hostDisposed) {
       try {
         final command = await _commandChannel.invokeMapMethod<String, dynamic>(
@@ -244,13 +245,18 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         );
         if (!mounted || _hostDisposed) break;
         if (command == null) {
-          await Future<void>.delayed(const Duration(milliseconds: 80));
+          emptyPolls++;
+          if (emptyPolls % 20 == 0) {
+            _logDiagnostic('COMMAND_LOOP poll responses received count=$emptyPolls');
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 200));
           continue;
         }
+        emptyPolls = 0;
         final method = command['method']?.toString();
         if (method == null || method.isEmpty) {
           _logDiagnostic('COMMAND_LOOP received an empty command');
-          await Future<void>.delayed(const Duration(milliseconds: 80));
+          await Future<void>.delayed(const Duration(milliseconds: 200));
           continue;
         }
         final arguments = command['arguments'];
