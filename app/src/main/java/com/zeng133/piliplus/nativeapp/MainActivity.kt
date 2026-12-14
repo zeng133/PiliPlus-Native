@@ -380,7 +380,7 @@ class MainActivity : Activity() {
         content.addView(diagnosticRow)
 
         content.addView(TextView(this).apply {
-            text = "日志目录：Download/PiliPlus_logs\\n日志可能包含视频编号、接口路径、播放线路、设备线程状态和错误堆栈；不会记录 Cookie 或登录令牌。仅在此开关开启时写入。"
+            text = "日志目录：Download/PiliPlus_logs\n日志可能包含视频编号、接口路径、播放线路、设备线程状态和错误堆栈；不会记录 Cookie 或登录令牌。仅在此开关开启时写入。"
             textSize = 12f
             setTextColor(getColorCompat(R.color.text_secondary))
             setPadding(0, dp(2), 0, dp(12))
