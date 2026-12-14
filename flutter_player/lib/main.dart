@@ -65,8 +65,8 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       final brightness = await _channel.invokeMethod<double>('getScreenBrightness');
       if (!mounted) return;
       setState(() {
-        if (volume != null) _gestureVolume = volume.clamp(0.0, 1.0);
-        if (brightness != null) _gestureBrightness = brightness.clamp(0.0, 1.0);
+        if (volume != null) _gestureVolume = volume.clamp(0.0, 1.0).toDouble();
+        if (brightness != null) _gestureBrightness = brightness.clamp(0.0, 1.0).toDouble();
       });
     } catch (error) {
       debugPrint('Unable to read system volume/brightness: $error');
@@ -425,12 +425,14 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     if (type == null || height == null || height <= 0) return;
     if (type == 'brightness') {
       _gestureBrightness = (_gestureBrightness - details.delta.dy / (height * 3))
-          .clamp(0.0, 1.0);
+          .clamp(0.0, 1.0)
+          .toDouble();
       _verticalGestureLabel = '亮度 ${(_gestureBrightness * 100).round()}%';
       unawaited(_channel.invokeMethod<void>('setScreenBrightness', _gestureBrightness));
     } else {
       _gestureVolume = (_gestureVolume - details.delta.dy / (height * 0.5))
-          .clamp(0.0, 1.0);
+          .clamp(0.0, 1.0)
+          .toDouble();
       _verticalGestureLabel = '音量 ${(_gestureVolume * 100).round()}%';
       unawaited(_channel.invokeMethod<void>('setSystemVolume', _gestureVolume));
     }
