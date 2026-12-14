@@ -6,6 +6,7 @@ import android.app.AlertDialog
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Build
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -16,6 +17,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import android.widget.Switch
 import com.zeng133.piliplus.nativeapp.account.AccountRepository
 import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
 import com.zeng133.piliplus.nativeapp.account.LoginActivity
@@ -52,9 +54,12 @@ class MainActivity : Activity() {
     private var hasLoaded = false
     private var lastLoadedAccountId: String? = null
     private val videos = ArrayList<VideoItem>()
+    private var pendingEnableDiagnosticLogs = false
+    private var diagnosticsSwitch: Switch? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppDiagnostics.initialize(this)
         setContentView(R.layout.activity_main)
 
         toolbarTitle = findViewById(R.id.toolbar_title)
@@ -319,6 +324,77 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, dp(48)
         ).apply { topMargin = dp(20) })
+
+        content.addView(TextView(this).apply {
+            text = "设置"
+            textSize = 17f
+            setTextColor(getColorCompat(R.color.text_primary))
+            setPadding(0, dp(24), 0, dp(8))
+        })
+
+        val diagnosticRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, dp(8))
+        }
+        val diagnosticText = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        diagnosticText.addView(TextView(this).apply {
+            text = "启用诊断日志"
+            textSize = 15f
+            setTextColor(getColorCompat(R.color.text_primary))
+        })
+        diagnosticText.addView(TextView(this).apply {
+            text = "排查详情页卡死、播放地址和 MPV 启动问题"
+            textSize = 12f
+            setTextColor(getColorCompat(R.color.text_secondary))
+        })
+        diagnosticRow.addView(diagnosticText, LinearLayout.LayoutParams(0, -2, 1f))
+        val logSwitch = Switch(this).apply {
+            isChecked = AppDiagnostics.isEnabled()
+        }
+        diagnosticsSwitch = logSwitch
+        val diagnosticsListener = android.widget.CompoundButton.OnCheckedChangeListener { _, checked ->
+            if (checked && !AppDiagnostics.canWriteDownloads(this@MainActivity)) {
+                pendingEnableDiagnosticLogs = true
+                diagnosticsSwitch = logSwitch
+                logSwitch.setOnCheckedChangeListener(null)
+                logSwitch.isChecked = false
+                logSwitch.setOnCheckedChangeListener(diagnosticsListener@{ _, next ->
+                    if (next) {
+                        pendingEnableDiagnosticLogs = true
+                        requestPermissions(
+                            arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                            REQUEST_DIAGNOSTIC_STORAGE
+                        )
+                    } else {
+                        AppDiagnostics.setEnabled(this@MainActivity, false)
+                    }
+                })
+                requestPermissions(
+                    arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                    REQUEST_DIAGNOSTIC_STORAGE
+                )
+                return@OnCheckedChangeListener
+            }
+            AppDiagnostics.setEnabled(this@MainActivity, checked)
+            Toast.makeText(
+                this@MainActivity,
+                if (checked) "诊断日志已启用：Download/PiliPlus_logs" else "诊断日志已关闭",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+        logSwitch.setOnCheckedChangeListener(diagnosticsListener)
+        diagnosticRow.addView(logSwitch)
+        content.addView(diagnosticRow)
+
+        content.addView(TextView(this).apply {
+            text = "日志目录：Download/PiliPlus_logs\\n日志可能包含视频编号、接口路径、播放线路、设备线程状态和错误堆栈；不会记录 Cookie 或登录令牌。仅在此开关开启时写入。"
+            textSize = 12f
+            setTextColor(getColorCompat(R.color.text_secondary))
+            setPadding(0, dp(2), 0, dp(12))
+        })
     }
 
     private fun showCookieImportDialog() {
@@ -389,9 +465,33 @@ class MainActivity : Activity() {
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density + 0.5f).toInt()
 
+    companion object {
+        private const val REQUEST_DIAGNOSTIC_STORAGE = 4107
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("selected_tab", selectedTab)
         super.onSaveInstanceState(outState)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_DIAGNOSTIC_STORAGE) {
+            val granted = grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED
+            pendingEnableDiagnosticLogs = false
+            if (granted) {
+                AppDiagnostics.setEnabled(this, true)
+                diagnosticsSwitch?.isChecked = true
+                Toast.makeText(this, "诊断日志已启用：Download/PiliPlus_logs", Toast.LENGTH_LONG).show()
+            } else {
+                diagnosticsSwitch?.isChecked = false
+                Toast.makeText(this, "没有存储权限，无法写入 Download/PiliPlus_logs", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 
     override fun onDestroy() {
