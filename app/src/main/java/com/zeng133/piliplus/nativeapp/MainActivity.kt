@@ -356,24 +356,25 @@ class MainActivity : Activity() {
         diagnosticsSwitch = logSwitch
         var changingDiagnosticsSwitch = false
         val diagnosticsListener = android.widget.CompoundButton.OnCheckedChangeListener { _, checked ->
-            if (changingDiagnosticsSwitch) return@OnCheckedChangeListener
-            if (checked && !AppDiagnostics.canWriteDownloads(this@MainActivity)) {
-                pendingEnableDiagnosticLogs = true
-                changingDiagnosticsSwitch = true
-                logSwitch.isChecked = false
-                changingDiagnosticsSwitch = false
-                requestPermissions(
-                    arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE),
-                    REQUEST_DIAGNOSTIC_STORAGE
-                )
-                return@OnCheckedChangeListener
+            if (!changingDiagnosticsSwitch) {
+                if (checked && !AppDiagnostics.canWriteDownloads(this@MainActivity)) {
+                    pendingEnableDiagnosticLogs = true
+                    changingDiagnosticsSwitch = true
+                    logSwitch.isChecked = false
+                    changingDiagnosticsSwitch = false
+                    requestPermissions(
+                        arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                        REQUEST_DIAGNOSTIC_STORAGE
+                    )
+                } else {
+                    AppDiagnostics.setEnabled(this@MainActivity, checked)
+                    Toast.makeText(
+                        this@MainActivity,
+                        if (checked) "诊断日志已启用：Download/piliplus_logs" else "诊断日志已关闭",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
             }
-            AppDiagnostics.setEnabled(this@MainActivity, checked)
-            Toast.makeText(
-                this@MainActivity,
-                if (checked) "诊断日志已启用：Download/piliplus_logs" else "诊断日志已关闭",
-                Toast.LENGTH_SHORT
-            ).show()
         }
         logSwitch.setOnCheckedChangeListener(diagnosticsListener)
         diagnosticRow.addView(logSwitch)
