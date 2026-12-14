@@ -52,6 +52,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   int _loadGeneration = 0;
   int _lastReportedErrorGeneration = -1;
   Future<void>? _playerInitialization;
+  bool _hostDisposed = false;
 
   @override
   void initState() {
@@ -86,10 +87,12 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     }
   }
   Future<void> _ensurePlayer() async {
+    if (_hostDisposed) throw StateError('播放器视图已经释放');
     if (_player != null) return;
     final pending = _playerInitialization;
     if (pending != null) {
       await pending;
+      if (_hostDisposed) throw StateError('播放器视图已经释放');
       return;
     }
 
@@ -117,6 +120,10 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         },
       ),
     );
+    if (_hostDisposed) {
+      await player.dispose();
+      throw StateError('播放器视图已在初始化过程中释放');
+    }
     _player = player;
     try {
       final controller = await VideoController.create(
@@ -244,10 +251,19 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         _player?.setProperty('video-aspect-override', call.arguments?.toString() ?? '-1');
         break;
       case 'hostDispose':
+        _hostDisposed = true;
         _loadGeneration++;
         _hideControlsTimer?.cancel();
         _loadTimeoutTimer?.cancel();
         _bufferingTimeoutTimer?.cancel();
+        final initialization = _playerInitialization;
+        if (initialization != null) {
+          try {
+            await initialization;
+          } catch (error) {
+            debugPrint('Player initialization ended during dispose: $error');
+          }
+        }
         for (final subscription in _subscriptions) {
           await subscription.cancel();
         }
