@@ -1,5 +1,7 @@
 package com.zeng133.piliplus.nativeapp.data
 
+import com.zeng133.piliplus.nativeapp.AppDiagnostics
+import android.os.SystemClock
 import com.zeng133.piliplus.nativeapp.model.MediaStream
 import com.zeng133.piliplus.nativeapp.model.PlayQuality
 import com.zeng133.piliplus.nativeapp.model.PlayStream
@@ -78,6 +80,12 @@ class VideoRepository(private val http: BiliHttpClient) {
         accountId: String? = null,
         expectedDurationSeconds: Int = 0,
     ): PlayStream {
+        val repositoryStartedAt = SystemClock.elapsedRealtime()
+        AppDiagnostics.log(
+            "PLAYURL_REPOSITORY",
+            "begin bvid=$bvid aid=$aid cid=$cid quality=$quality expectedDuration=$expectedDurationSeconds"
+        )
+        val signStartedAt = SystemClock.elapsedRealtime()
         val params = sign(
             linkedMapOf(
                 "avid" to aid.toString(),
@@ -101,14 +109,23 @@ class VideoRepository(private val http: BiliHttpClient) {
             },
             accountId,
         )
+        AppDiagnostics.log(
+            "PLAYURL_REPOSITORY",
+            "WBI signing completed elapsedMs=${SystemClock.elapsedRealtime() - signStartedAt}"
+        )
         val response = http.get(
             "/x/player/wbi/playurl",
             accountId,
             params,
             headers = mapOf("User-Agent" to "Dart/3.6 (dart:io)"),
         )
+        val responseCode = response.code
         val body = response.use { it.body?.string().orEmpty() }
-        if (!response.isSuccessful) throw IOException("Play URL HTTP ${response.code}")
+        AppDiagnostics.log(
+            "PLAYURL_REPOSITORY",
+            "response body received code=$responseCode bytes=${body.length} elapsedMs=${SystemClock.elapsedRealtime() - repositoryStartedAt}"
+        )
+        if (!response.isSuccessful) throw IOException("Play URL HTTP $responseCode")
         val root = JSONObject(body)
         if (root.optInt("code", -1) != 0) {
             throw IOException(root.optString("message", "播放地址获取失败"))
@@ -151,7 +168,7 @@ class VideoRepository(private val http: BiliHttpClient) {
             ?: (data.optLong("timelength") / 1000L).takeIf { it > 0 }?.toInt()
             ?: expectedDurationSeconds.takeIf { it > 0 }
             ?: 1
-        return PlayStream(
+        val result = PlayStream(
             quality = data.optInt("quality", quality),
             durationSeconds = durationSeconds,
             videoStreams = videos,
@@ -160,6 +177,11 @@ class VideoRepository(private val http: BiliHttpClient) {
             acceptQualityIds = acceptQualityIds,
             legacyStreams = legacyStreams,
         )
+        AppDiagnostics.log(
+            "PLAYURL_REPOSITORY",
+            "parsed completed totalElapsedMs=${SystemClock.elapsedRealtime() - repositoryStartedAt} quality=${result.quality} videoTracks=${videos.size} audioTracks=${audios.size} legacySegments=${legacyStreams.size} accepted=${acceptQualityIds}"
+        )
+        return result
     }
 
     /** Legacy FLV/MP4 durl fallback used by original PiliPlus when dash is absent. */
