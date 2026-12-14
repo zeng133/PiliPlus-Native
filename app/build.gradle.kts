@@ -18,8 +18,8 @@ android {
         versionName = "0.1.0"
         vectorDrawables.useSupportLibrary = true
         ndk {
+            abiFilters.clear()
             abiFilters.add("armeabi-v7a")
-            abiFilters.add("arm64-v8a")
         }
     }
 
