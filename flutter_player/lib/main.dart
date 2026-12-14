@@ -227,8 +227,26 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
             final durationMs = (segment['durationMs'] as num?)?.toInt() ?? 0;
             edl.write('%${url.length}%$url');
             if (durationMs > 0) {
-              final seconds = (durationMs / 1000).toStringAsFixed(3)
-                  .replaceAll(RegExp(r'0+
+              final wholeSeconds = durationMs ~/ 1000;
+              final fractionalMs = durationMs % 1000;
+              final fractionalDigits = fractionalMs % 100 == 0
+                  ? 1
+                  : fractionalMs % 10 == 0
+                      ? 2
+                      : 3;
+              final fractionalText = fractionalMs
+                  .toString()
+                  .padLeft(3, '0')
+                  .substring(0, fractionalDigits);
+              final durationSeconds = fractionalMs == 0
+                  ? wholeSeconds.toString()
+                  : '$wholeSeconds.$fractionalText';
+              edl.write(',length=$durationSeconds');
+            }
+            edl.write(';');
+          }
+          source = edl.toString();
+        }
       } else {
         final videoUrl = args['videoUrl']?.toString() ?? '';
         final audioUrl = args['audioUrl']?.toString() ?? '';
