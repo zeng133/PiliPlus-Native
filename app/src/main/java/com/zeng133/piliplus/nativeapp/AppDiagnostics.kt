@@ -1,5 +1,7 @@
 package com.zeng133.piliplus.nativeapp
 
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
@@ -30,6 +32,7 @@ object AppDiagnostics {
     private const val TAG = "PiliPlusDiagnostics"
     private const val PREFS = "native_diagnostics"
     private const val KEY_ENABLED = "logging_enabled"
+    private const val KEY_LAST_EXIT_TIMESTAMP = "last_exit_timestamp"
     private const val LOG_DIR = "piliplus_logs"
     private val URL_PATTERN = Regex("""https?://[^\s"'<>]+""", RegexOption.IGNORE_CASE)
     private val SECRET_PATTERN = Regex(
@@ -62,8 +65,65 @@ object AppDiagnostics {
             .getBoolean(KEY_ENABLED, false)
         if (enabled) {
             log("SESSION", "diagnostic logging resumed; folder=${folderDescription()}")
+            logPreviousProcessExits(app)
             startWatchdog()
         }
+    }
+
+    @Suppress("NewApi")
+    private fun logPreviousProcessExits(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !enabled) return
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val lastReported = prefs.getLong(KEY_LAST_EXIT_TIMESTAMP, 0L)
+        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
+        val exits = runCatching {
+            activityManager.getHistoricalProcessExitReasons(context.packageName, 0, 8)
+        }.getOrElse {
+            log("PROCESS_EXIT", "unable to query historical exit reasons", it)
+            return
+        }
+        exits.asSequence()
+            .filter { it.timestamp > lastReported }
+            .sortedBy { it.timestamp }
+            .forEach { info ->
+                val reasonName = when (info.reason) {
+                    ApplicationExitInfo.REASON_ANR -> "ANR"
+                    ApplicationExitInfo.REASON_CRASH -> "JAVA_CRASH"
+                    ApplicationExitInfo.REASON_CRASH_NATIVE -> "NATIVE_CRASH"
+                    ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
+                    ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED"
+                    ApplicationExitInfo.REASON_EXIT_SELF -> "EXIT_SELF"
+                    ApplicationExitInfo.REASON_USER_REQUESTED -> "USER_REQUESTED"
+                    ApplicationExitInfo.REASON_DEPENDENCY_DIED -> "DEPENDENCY_DIED"
+                    ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "EXCESSIVE_RESOURCE_USAGE"
+                    ApplicationExitInfo.REASON_FREEZER -> "FREEZER"
+                    else -> "OTHER_${info.reason}"
+                }
+                log(
+                    "PROCESS_EXIT",
+                    "previous process exit reason=$reasonName status=${info.status} " +
+                        "timestamp=${info.timestamp} process=${info.processName} " +
+                        "description=${info.description.orEmpty()}"
+                )
+                val trace = runCatching {
+                    info.traceInputStream?.use { input ->
+                        val output = java.io.ByteArrayOutputStream()
+                        val buffer = ByteArray(4096)
+                        var remaining = 48 * 1024
+                        while (remaining > 0) {
+                            val read = input.read(buffer, 0, minOf(buffer.size, remaining))
+                            if (read <= 0) break
+                            output.write(buffer, 0, read)
+                            remaining -= read
+                        }
+                        output.toString(Charsets.UTF_8.name())
+                    }.orEmpty()
+                }.getOrElse { "Unable to read system trace: ${it.message}" }
+                if (trace.isNotBlank()) {
+                    log("PROCESS_EXIT_TRACE", "previous process system trace:\\n${trace.take(48 * 1024)}")
+                }
+                prefs.edit().putLong(KEY_LAST_EXIT_TIMESTAMP, info.timestamp).apply()
+            }
     }
 
     fun isEnabled(): Boolean = enabled
