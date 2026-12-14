@@ -139,13 +139,15 @@ jobs:
                   )
 
               names = {info.filename for info in entries}
-              if abis != {"armeabi-v7a", "arm64-v8a"}:
+              if abis != {"armeabi-v7a"}:
                   raise SystemExit(f"Unexpected ABI set: {sorted(abis)}")
-              for abi in ("armeabi-v7a", "arm64-v8a"):
-                  if f"lib/{abi}/libflutter.so" not in names:
-                      raise SystemExit(f"Release APK is missing libflutter.so for {abi}")
-                  if f"lib/{abi}/libapp.so" not in names:
-                      raise SystemExit(f"Release AOT libapp.so is missing for {abi}")
+              abi = "armeabi-v7a"
+              if f"lib/{abi}/libflutter.so" not in names:
+                  raise SystemExit(f"Release APK is missing libflutter.so for {abi}")
+              if f"lib/{abi}/libapp.so" not in names:
+                  raise SystemExit(f"Release AOT libapp.so is missing for {abi}")
+              if f"lib/{abi}/libmpv.so" not in names:
+                  raise SystemExit(f"Release APK is missing libmpv.so for {abi}")
               if any(name.endswith("kernel_blob.bin") for name in names):
                   raise SystemExit("Debug Flutter kernel_blob.bin must not be packaged")
 
@@ -159,7 +161,7 @@ jobs:
         if: ${{ always() && hashFiles('app/build/outputs/apk/release/*.apk') != '' }}
         uses: actions/upload-artifact@v4
         with:
-          name: piliplus-native-release-arm32-arm64
+          name: piliplus-native-release-armeabi-v7a
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
