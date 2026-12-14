@@ -6,7 +6,6 @@ import android.app.AlertDialog
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.Build
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -355,13 +354,14 @@ class MainActivity : Activity() {
             isChecked = AppDiagnostics.isEnabled()
         }
         diagnosticsSwitch = logSwitch
-        lateinit var diagnosticsListener: android.widget.CompoundButton.OnCheckedChangeListener
-        diagnosticsListener = android.widget.CompoundButton.OnCheckedChangeListener { _, checked ->
+        var changingDiagnosticsSwitch = false
+        val diagnosticsListener = android.widget.CompoundButton.OnCheckedChangeListener { _, checked ->
+            if (changingDiagnosticsSwitch) return@OnCheckedChangeListener
             if (checked && !AppDiagnostics.canWriteDownloads(this@MainActivity)) {
                 pendingEnableDiagnosticLogs = true
-                logSwitch.setOnCheckedChangeListener(null)
+                changingDiagnosticsSwitch = true
                 logSwitch.isChecked = false
-                logSwitch.setOnCheckedChangeListener(diagnosticsListener)
+                changingDiagnosticsSwitch = false
                 requestPermissions(
                     arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE),
                     REQUEST_DIAGNOSTIC_STORAGE
@@ -473,10 +473,14 @@ class MainActivity : Activity() {
         if (requestCode == REQUEST_DIAGNOSTIC_STORAGE) {
             val granted = grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED
             pendingEnableDiagnosticLogs = false
-            if (granted) {
-                AppDiagnostics.setEnabled(this, true)
-                diagnosticsSwitch?.isChecked = true
-                Toast.makeText(this, "诊断日志已启用：Download/PiliPlus_logs", Toast.LENGTH_LONG).show()
+            if (granted && pendingEnableDiagnosticLogs) {
+                val toggle = diagnosticsSwitch
+                if (toggle != null) {
+                    toggle.isChecked = true
+                } else {
+                    AppDiagnostics.setEnabled(this, true)
+                    Toast.makeText(this, "诊断日志已启用：Download/PiliPlus_logs", Toast.LENGTH_LONG).show()
+                }
             } else {
                 diagnosticsSwitch?.isChecked = false
                 Toast.makeText(this, "没有存储权限，无法写入 Download/PiliPlus_logs", Toast.LENGTH_LONG).show()
