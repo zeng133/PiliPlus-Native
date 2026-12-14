@@ -174,8 +174,12 @@ class VideoDetailActivity : FragmentActivity() {
         }
         root.addView(status)
         setContentView(root)
-        // The player remains a native black placeholder on the detail page.
-        // Flutter/MPV will be created lazily by the first playNetwork/playLegacy call.
+        // Warm up Flutter while detail metadata and the play URL are loading.
+        // This keeps the first FlutterEngine/JVM native-library startup out of
+        // the critical path after the UI has already switched to "buffering".
+        playerView.post {
+            if (canUpdateUi()) playerView.prepare()
+        }
 
         val bvid = intent.getStringExtra("bvid").orEmpty()
         selectedCid = intent.getLongExtra("cid", 0L)
