@@ -9,6 +9,7 @@ import android.view.View
 import android.widget.FrameLayout
 import androidx.fragment.app.FragmentActivity
 import com.zeng133.piliplus.nativeapp.model.DanmakuItem
+import com.zeng133.piliplus.nativeapp.model.MediaStream
 import io.flutter.embedding.android.FlutterFragment
 import io.flutter.embedding.android.RenderMode
 import io.flutter.embedding.engine.FlutterEngine
@@ -178,9 +179,20 @@ class FlutterPlaybackView @JvmOverloads constructor(
         ))
     }
 
-    fun playLegacySegments(urls: List<String>) {
-        if (released.get() || urls.isEmpty()) return
-        sendToFlutter("hostPlay", mapOf("kind" to "legacy", "urls" to urls))
+    fun playLegacySegments(segments: List<MediaStream>) {
+        if (released.get() || segments.isEmpty()) return
+        sendToFlutter(
+            "hostPlay",
+            mapOf(
+                "kind" to "legacy",
+                "segments" to segments.map { segment ->
+                    mapOf(
+                        "url" to segment.url,
+                        "durationMs" to segment.durationMs,
+                    )
+                },
+            ),
+        )
     }
 
     fun stop() { if (!released.get()) sendToFlutter("hostStop") }
