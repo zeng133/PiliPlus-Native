@@ -6,8 +6,10 @@ import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.AttributeSet
+import android.util.Log
 import android.view.View
 import android.widget.FrameLayout
 import androidx.fragment.app.Fragment
@@ -83,9 +85,22 @@ class FlutterPlaybackView @JvmOverloads constructor(
     }
 
     /**
-     * Lazily attach Flutter only when a real playback request arrives.
+     * Prepare the Flutter runtime before a play URL is ready. FlutterEngine's
+     * first construction loads the native Flutter library and starts the Dart
+     * VM, so do that during detail loading rather than on the buffering path.
+     */
+    fun prepare() {
+        if (released.get()) return
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { prepare() }
+            return
+        }
+        attach()
+    }
+
+    /**
      * FragmentManager.commit() is asynchronous; never block the detail page
-     * with commitNow() while the user is merely opening video metadata.
+     * with commitNow() while Flutter is being attached.
      */
     fun attach() {
         if (released.get() || fragment != null || attachmentQueued) return
@@ -95,7 +110,13 @@ class FlutterPlaybackView @JvmOverloads constructor(
 
         attachmentQueued = true
         try {
+            val engineStart = SystemClock.elapsedRealtime()
+            Log.i("PiliPlusPlayer", "FlutterEngine create begin")
             val flutterEngine = FlutterEngine(context.applicationContext)
+            Log.i(
+                "PiliPlusPlayer",
+                "FlutterEngine create completed in ${SystemClock.elapsedRealtime() - engineStart} ms"
+            )
             engine = flutterEngine
             val methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)
             channel = methodChannel
@@ -121,6 +142,7 @@ class FlutterPlaybackView @JvmOverloads constructor(
                     fragmentLifecycleCallback = null
                     if (released.get()) return
                     // Dart starts only once the FlutterFragment has a real view.
+                    Log.i("PiliPlusPlayer", "FlutterFragment view created; starting Dart entrypoint")
                     flutterEngine.dartExecutor.executeDartEntrypoint(
                         DartExecutor.DartEntrypoint.createDefault()
                     )
@@ -146,6 +168,7 @@ class FlutterPlaybackView @JvmOverloads constructor(
         when (call.method) {
             "ready" -> {
                 ready = true
+                Log.i("PiliPlusPlayer", "Dart player runtime ready")
                 result.success(null)
                 val pending = pendingCommand
                 pendingCommand = null
