@@ -240,26 +240,28 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     while (mounted && !_hostDisposed) {
       try {
         final command = await _commandChannel.invokeMapMethod<String, dynamic>(
-          'waitForCommand',
+          'pollCommand',
         );
-        if (!mounted || _hostDisposed || command == null) break;
+        if (!mounted || _hostDisposed) break;
+        if (command == null) {
+          await Future<void>.delayed(const Duration(milliseconds: 80));
+          continue;
+        }
         final method = command['method']?.toString();
         if (method == null || method.isEmpty) {
           _logDiagnostic('COMMAND_LOOP received an empty command');
+          await Future<void>.delayed(const Duration(milliseconds: 80));
           continue;
         }
         final arguments = command['arguments'];
         _logDiagnostic('COMMAND_LOOP received command=$method');
-        // Do not wait for a long MPV open operation before asking Android for
-        // the next command. This allows hostStop/hostPause to arrive while a
-        // previous hostPlay is still waiting for MPV.
         final dispatch = _handleHostCall(MethodCall(method, arguments));
         unawaited(dispatch.catchError((Object error, StackTrace stack) {
           _logDiagnostic('COMMAND_LOOP command=$method failed: $error\\n$stack');
         }));
       } catch (error, stack) {
         if (!mounted || _hostDisposed) break;
-        _logDiagnostic('COMMAND_LOOP wait failed: $error\\n$stack');
+        _logDiagnostic('COMMAND_LOOP poll failed: $error\\n$stack');
         await Future<void>.delayed(const Duration(milliseconds: 500));
       }
     }
