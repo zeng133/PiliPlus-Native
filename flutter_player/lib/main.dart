@@ -32,6 +32,8 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   bool _buffering = false;
   bool _controlsVisible = true;
   bool _seeking = false;
+  bool _longPressBoost = false;
+  double? _longPressOriginalRate;
   int _positionMs = 0;
   int _durationMs = 0;
   String? _error;
@@ -141,6 +143,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         await _open(Map<String, dynamic>.from(call.arguments as Map));
         break;
       case 'hostStop':
+        _endLongPressBoost();
         _loadGeneration++;
         _loadTimeoutTimer?.cancel();
         _bufferingTimeoutTimer?.cancel();
@@ -207,6 +210,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       _reportError('Flutter 播放器尚未初始化');
       return;
     }
+    _endLongPressBoost();
     final generation = ++_loadGeneration;
     _lastReportedErrorGeneration = -1;
     _loadTimeoutTimer?.cancel();
@@ -358,6 +362,21 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     }
   }
 
+  void _beginLongPressBoost() {
+    final player = _player;
+    if (player == null || !player.state.playing || _longPressOriginalRate != null) return;
+    _longPressOriginalRate = player.state.rate;
+    unawaited(player.setRate(2.0));
+    if (mounted) setState(() => _longPressBoost = true);
+  }
+
+  void _endLongPressBoost() {
+    final originalRate = _longPressOriginalRate;
+    if (originalRate == null) return;
+    _longPressOriginalRate = null;
+    unawaited(_player?.setRate(originalRate));
+    if (mounted) setState(() => _longPressBoost = false);
+  }
   void _seekBy(int deltaMs) {
     final player = _player;
     if (player == null || _durationMs <= 0) return;
@@ -416,6 +435,9 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
             GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: _toggleControls,
+              onLongPressStart: (_) => _beginLongPressBoost(),
+              onLongPressEnd: (_) => _endLongPressBoost(),
+              onLongPressCancel: _endLongPressBoost,
               onDoubleTapDown: (details) {
                 final box = context.findRenderObject() as RenderBox?;
                 if (box == null || box.size.width <= 0) return;
@@ -439,6 +461,24 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
               },
               child: const SizedBox.expand(),
             ),
+            if (_longPressBoost)
+              const Positioned(
+                top: 22,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Color(0xaa000000),
+                      borderRadius: BorderRadius.all(Radius.circular(18)),
+                    ),
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                      child: Text('2.0x 倍速', style: TextStyle(color: Colors.white, fontSize: 13)),
+                    ),
+                  ),
+                ),
+              ),
             if (_buffering)
               const Center(
                 child: SizedBox(
