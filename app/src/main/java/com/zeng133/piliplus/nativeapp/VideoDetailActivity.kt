@@ -6,6 +6,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
+import android.net.Uri
 import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
@@ -83,6 +84,19 @@ class VideoDetailActivity : FragmentActivity() {
     private val danmakuSegments = LinkedHashMap<Int, List<DanmakuItem>>()
     private val attemptedDanmakuSegments = HashSet<Int>()
     private val loadingDanmakuSegments = HashSet<Int>()
+
+    // Port of original PiliPlus VideoUtils.getCdnUrl() with the default
+    // CDNService.backupUrl. Prefer a recognized UPOS mirror before a generic
+    // edge/mcdn URL returned as the first item by the playurl API.
+    private val piliMirrorRegex = Regex(
+        """^https?://(?:upos-\w+-(?!302)\w+|(?:upos|proxy)-tf-[^/]+)\.(?:bilivideo|akamaized)\.(?:com|net)/upgcxcode""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val piliMcdnTfRegex = Regex(
+        """^https?://(?:(?:(?:\d{1,3}\.){3}\d{1,3}|[^/]+\.mcdn\.bilivideo\.(?:com|cn|net))(?:\:\d{1,5})?/v\d/resource)""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val defaultPiliCdnHost = "upos-sz-mirrorali.bilivideo.com"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -641,10 +655,10 @@ class VideoDetailActivity : FragmentActivity() {
             .sortedByDescending { it.bandwidth }
         val candidates = ArrayList<Pair<MediaStream, MediaStream?>>()
         orderedVideos.forEach { video ->
-            val videoUrls = (listOf(video.url) + video.backupUrls).filter { it.isNotBlank() }.distinct()
+            val videoUrls = orderedPiliCdnUrls(video)
             val audio = orderedAudios.firstOrNull()
             val audioUrls: List<String?> = if (audio == null) listOf(null) else
-                (listOf(audio.url) + audio.backupUrls).filter { it.isNotBlank() }.distinct().map { it as String? }
+                orderedPiliCdnUrls(audio, isAudio = true).map { it as String? }
             videoUrls.forEach { videoUrl ->
                 audioUrls.forEach { audioUrl ->
                     candidates += video.copy(url = videoUrl) to audio?.let { it.copy(url = audioUrl!!) }
@@ -692,11 +706,14 @@ class VideoDetailActivity : FragmentActivity() {
     /** Original PiliPlus uses durl when the playurl response has no DASH streams. */
     private fun prepareLegacyPlayback(value: PlayStream) {
         val segments = value.legacyStreams
-        val maxBackupCount = segments.maxOfOrNull { it.backupUrls.size } ?: 0
-        legacyPlaybackCandidates = (0..maxBackupCount).map { backupIndex ->
-            segments.map { segment ->
-                val urls = listOf(segment.url) + segment.backupUrls
-                segment.copy(url = urls.getOrElse(backupIndex) { urls.first() })
+        val orderedUrls = segments.map { segment ->
+            orderedPiliCdnUrls(segment).ifEmpty { listOf(segment.url) }
+        }
+        val maxCandidateIndex = (orderedUrls.maxOfOrNull { it.size } ?: 1) - 1
+        legacyPlaybackCandidates = (0..maxCandidateIndex).map { candidateIndex ->
+            segments.mapIndexed { segmentIndex, segment ->
+                val urls = orderedUrls[segmentIndex]
+                segment.copy(url = urls.getOrElse(candidateIndex) { urls.first() })
             }
         }.take(8)
         legacyPlaybackIndex = 0
@@ -745,6 +762,85 @@ class VideoDetailActivity : FragmentActivity() {
             "switching to audio-enabled DASH candidate=${next + 1}/${playbackCandidates.size}"
         )
         return runCatching { playCandidate(next); true }.getOrDefault(false)
+    }
+
+
+    private fun orderedPiliCdnUrls(stream: MediaStream, isAudio: Boolean = false): List<String> {
+        val urls = (listOf(stream.url) + stream.backupUrls)
+            .filter { it.isNotBlank() }
+            .distinct()
+        if (urls.isEmpty()) return emptyList()
+        val preferred = selectPiliPlusCdnUrl(urls, isAudio)
+        AppDiagnostics.log(
+            "CDN_SELECT",
+            "audio=" + isAudio +
+                " inputCount=" + urls.size +
+                " selectedHost=" + Uri.parse(preferred).host.orEmpty() +
+                " originalHost=" + Uri.parse(urls.first()).host.orEmpty()
+        )
+        return listOf(preferred) + urls.filterNot { it == preferred }
+    }
+
+    /**
+     * Original PiliPlus CDN selection for CDNService.backupUrl. Signed query
+     * strings are preserved when the host is rewritten.
+     */
+    private fun selectPiliPlusCdnUrl(urls: List<String>, isAudio: Boolean = false): String {
+        if (urls.isEmpty()) return ""
+        var mcdnTf: String? = null
+        var mcdnUpgcxcode: String? = null
+        var last = urls.first()
+
+        for (url in urls) {
+            last = url
+            val uri = Uri.parse(url)
+            val host = uri.host.orEmpty()
+
+            if (piliMirrorRegex.containsMatchIn(url)) {
+                if (uri.getQueryParameter("os") == "mcdn") {
+                    mcdnUpgcxcode = url
+                } else {
+                    // PiliPlus' default CDNService.backupUrl keeps the UPOS mirror as-is.
+                    return url
+                }
+            }
+
+            if (piliMcdnTfRegex.containsMatchIn(url)) {
+                mcdnTf = url
+                continue
+            }
+
+            if (uri.encodedPath.orEmpty().contains("/upgcxcode/")) {
+                mcdnUpgcxcode = url
+                continue
+            }
+
+            if (host.endsWith("szbdyd.com", ignoreCase = true)) {
+                val targetHost = uri.getQueryParameter("xy_usource") ?: defaultPiliCdnHost
+                return uri.buildUpon()
+                    .scheme("https")
+                    .authority(targetHost)
+                    .build()
+                    .toString()
+            }
+        }
+
+        if (mcdnUpgcxcode != null) {
+            return Uri.parse(mcdnUpgcxcode)
+                .buildUpon()
+                .authority(defaultPiliCdnHost)
+                .build()
+                .toString()
+        }
+        if (mcdnTf != null) {
+            return Uri.Builder()
+                .scheme("https")
+                .authority("proxy-tf-all-ws.bilivideo.com")
+                .appendQueryParameter("url", mcdnTf)
+                .build()
+                .toString()
+        }
+        return last
     }
 
     private fun sectionTitle(value: String) = label(value, 15f, true).apply {
