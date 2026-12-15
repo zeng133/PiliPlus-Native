@@ -392,6 +392,9 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         _hideControlsTimer?.cancel();
         _loadTimeoutTimer?.cancel();
         _bufferingTimeoutTimer?.cancel();
+        _mpvErrorRecoveryTimer?.cancel();
+        _mpvErrorRecoveryTimer = null;
+        _pendingMpvError = null;
         _statePublishTimer?.cancel();
         _statePublishTimer = null;
         final initialization = _playerInitialization;
@@ -449,6 +452,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   }
 
   Future<void> _open(Map<String, dynamic> args) async {
+    if (_hostDisposed) return;
     final openStopwatch = Stopwatch()..start();
     final openKind = args['kind']?.toString() ?? 'network';
     _logDiagnostic('HOST_PLAY begin generation=${_loadGeneration + 1} kind=$openKind');
@@ -776,6 +780,11 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     _hideControlsTimer?.cancel();
     _loadTimeoutTimer?.cancel();
     _bufferingTimeoutTimer?.cancel();
+    _mpvErrorRecoveryTimer?.cancel();
+    _mpvErrorRecoveryTimer = null;
+    _pendingMpvError = null;
+    _commandLoopHeartbeat?.cancel();
+    _commandLoopHeartbeat = null;
     _statePublishTimer?.cancel();
     for (final subscription in _subscriptions) {
       subscription.cancel();
