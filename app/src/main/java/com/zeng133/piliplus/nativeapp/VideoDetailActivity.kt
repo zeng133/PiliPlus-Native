@@ -1000,6 +1000,77 @@ class VideoDetailActivity : FragmentActivity() {
             .show()
     }
 
+    private fun showDanmakuComposer() {
+        val video = detail ?: return
+        val accountId = sessions.activeAccountId()
+        if (accountId.isNullOrBlank()) {
+            toast("登录后即可发送弹幕")
+            return
+        }
+        val input = EditText(this).apply {
+            hint = "发送一条弹幕（最多 100 字）"
+            textSize = 15f
+            setSingleLine(true)
+            filters = arrayOf(android.text.InputFilter.LengthFilter(100))
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("发送弹幕")
+            .setView(input)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("发送", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val message = input.text?.toString()?.trim().orEmpty()
+                if (message.isBlank()) {
+                    input.error = "弹幕内容不能为空"
+                    return@setOnClickListener
+                }
+                val cid = selectedCid
+                val positionMs = currentPositionMs
+                val sendAccountId = sessions.activeAccountId()
+                dialog.dismiss()
+                io.execute {
+                    val result = runCatching {
+                        actionRepository.sendDanmaku(
+                            cid = cid,
+                            bvid = video.bvid,
+                            message = message,
+                            progressMs = positionMs,
+                            accountId = sendAccountId,
+                        )
+                    }
+                    main.post {
+                        if (!canUpdateUi()) return@post
+                        result.onSuccess {
+                            if (selectedCid == cid) {
+                                val index = (positionMs.coerceAtLeast(0L) / 360_000L).toInt() + 1
+                                val local = DanmakuItem(
+                                    id = 0L,
+                                    progressMs = positionMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                                    mode = 1,
+                                    fontSize = 25,
+                                    color = 0x00ffffff,
+                                    text = message,
+                                )
+                                danmakuSegments[index] = danmakuSegments[index].orEmpty() + local
+                                playerView.setDanmakuItems(
+                                    danmakuSegments.values.flatten().sortedBy { it.progressMs }
+                                )
+                            }
+                            toast("弹幕发送成功")
+                        }.onFailure {
+                            toast(it.message ?: "弹幕发送失败")
+                            AppDiagnostics.log("DETAIL_DANMAKU", "send failed cid=$cid", it)
+                        }
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
     private fun setDetailTab(index: Int) {
         selectedDetailTab = index.coerceIn(0, 1)
         if (!::introScrollView.isInitialized) return
