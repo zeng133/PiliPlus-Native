@@ -66,6 +66,9 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   int _loadGeneration = 0;
   int _lastReportedErrorGeneration = -1;
   Future<void>? _playerInitialization;
+  Future<void> _openQueue = Future<void>.value();
+  Timer? _mpvErrorRecoveryTimer;
+  String? _pendingMpvError;
   bool _hostDisposed = false;
   bool _hostCommandLoopStarted = false;
   Timer? _commandLoopHeartbeat;
@@ -179,7 +182,6 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       );
       _videoController = controller;
       _logDiagnostic('MPV_CREATE VideoController.create completed totalElapsedMs=${overall.elapsedMilliseconds}');
-      player.setProperty('force-window', 'no');
       player.setMediaHeader(userAgent: _userAgent, referer: _referer);
 
       _subscriptions.add(player.stream.playing.listen((value) {
@@ -206,6 +208,12 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       }));
       _subscriptions.add(player.stream.position.listen((value) {
         if (!_seeking) _positionMs = value.inMilliseconds;
+        if (value.inMilliseconds > 0 && _mpvErrorRecoveryTimer != null) {
+          _logDiagnostic('MPV_ERROR recovered by playback progress positionMs=${value.inMilliseconds}');
+          _mpvErrorRecoveryTimer?.cancel();
+          _mpvErrorRecoveryTimer = null;
+          _pendingMpvError = null;
+        }
         _publishState();
       }));
       _subscriptions.add(player.stream.duration.listen((value) {
@@ -213,15 +221,12 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         _publishState();
       }));
       _subscriptions.add(player.stream.error.listen((error) {
-        _logDiagnostic('MPV_ERROR stream.error=$error');
-        _reportError('MPV 播放错误：$error');
+        _logDiagnostic('MPV_ERROR recoverable stream error=$error');
+        _scheduleMpvErrorRecovery(error);
       }));
       _subscriptions.add(player.stream.log.listen((log) {
         if (log.level == 'error' || log.level == 'fatal' || log.level == 'warn') {
           _logDiagnostic('MPV_LOG level=${log.level} prefix=${log.prefix} text=${log.text}');
-        }
-        if (log.level == 'error' || log.level == 'fatal') {
-          _reportError('MPV ${log.level}: ${log.prefix}: ${log.text}');
         }
       }));
       _subscriptions.add(player.stream.tracks.listen((tracks) {
@@ -327,13 +332,16 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   Future<void> _handleHostCall(MethodCall call) async {
     switch (call.method) {
       case 'hostPlay':
-        await _open(Map<String, dynamic>.from(call.arguments as Map));
+        await _enqueueOpen(Map<String, dynamic>.from(call.arguments as Map));
         break;
       case 'hostStop':
         _endLongPressBoost();
         _loadGeneration++;
         _loadTimeoutTimer?.cancel();
         _bufferingTimeoutTimer?.cancel();
+        _mpvErrorRecoveryTimer?.cancel();
+        _mpvErrorRecoveryTimer = null;
+        _pendingMpvError = null;
         _statePublishTimer?.cancel();
         _statePublishTimer = null;
         await _player?.stop();
@@ -406,12 +414,49 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     }
   }
 
+  Future<void> _enqueueOpen(Map<String, dynamic> args) {
+    final next = _openQueue.then((_) => _open(args));
+    _openQueue = next;
+    return next;
+  }
+
+  void _scheduleMpvErrorRecovery(String message) {
+    _pendingMpvError = message;
+    _mpvErrorRecoveryTimer?.cancel();
+    final generation = _loadGeneration;
+    _logDiagnostic('MPV_ERROR deferred recovery check scheduled generation=$generation');
+
+    // media_kit maps FFmpeg log-level=error messages to stream.error, including
+    // transient TLS reconnects and initial MediaCodec surface negotiation.
+    // Give the current source time to reconnect and render before switching CDN.
+    _mpvErrorRecoveryTimer = Timer(const Duration(seconds: 2), () {
+      if (!mounted || _hostDisposed || generation != _loadGeneration) return;
+      final error = _pendingMpvError;
+      _mpvErrorRecoveryTimer = null;
+      _pendingMpvError = null;
+      if (error == null) return;
+      if (_positionMs > 0 || (_playing && !_buffering && _durationMs > 0)) {
+        _logDiagnostic(
+          'MPV_ERROR ignored after recovery generation=$generation positionMs=$_positionMs durationMs=$_durationMs'
+        );
+        return;
+      }
+      _logDiagnostic(
+        'MPV_ERROR still failing after grace period generation=$generation buffering=$_buffering positionMs=$_positionMs message=$error'
+      );
+      _reportError('MPV 启动后持续失败：$error');
+    });
+  }
+
   Future<void> _open(Map<String, dynamic> args) async {
     final openStopwatch = Stopwatch()..start();
     final openKind = args['kind']?.toString() ?? 'network';
     _logDiagnostic('HOST_PLAY begin generation=${_loadGeneration + 1} kind=$openKind');
     _endLongPressBoost();
     final generation = ++_loadGeneration;
+    _mpvErrorRecoveryTimer?.cancel();
+    _mpvErrorRecoveryTimer = null;
+    _pendingMpvError = null;
     _lastReportedErrorGeneration = -1;
     _loadTimeoutTimer?.cancel();
     _bufferingTimeoutTimer?.cancel();
@@ -526,6 +571,9 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     });
   }
   void _reportError(String message) {
+    _mpvErrorRecoveryTimer?.cancel();
+    _mpvErrorRecoveryTimer = null;
+    _pendingMpvError = null;
     _logDiagnostic('PLAYBACK_ERROR generation=$_loadGeneration message=$message');
     final generation = _loadGeneration;
     if (_lastReportedErrorGeneration == generation) return;
