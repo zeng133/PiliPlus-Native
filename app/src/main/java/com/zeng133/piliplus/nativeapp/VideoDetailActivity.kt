@@ -303,6 +303,18 @@ class VideoDetailActivity : FragmentActivity() {
         ownerText.addView(label(video.ownerName.ifBlank { "UP主" }, 14f, true))
         ownerText.addView(label("UID ${video.ownerMid}", 11f, false, secondaryColor()))
         ownerRow.addView(ownerText, LinearLayout.LayoutParams(0, dp(48), 1f))
+        ownerRow.isClickable = true
+        ownerRow.isFocusable = true
+        ownerRow.setOnClickListener {
+            if (video.ownerMid > 0L) {
+                startActivity(
+                    Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("https://space.bilibili.com/${video.ownerMid}")
+                    )
+                )
+            }
+        }
         val ownerMeta = label(
             buildString {
                 append("UID ${video.ownerMid}")
@@ -327,7 +339,11 @@ class VideoDetailActivity : FragmentActivity() {
         ownerRow.addView(follow)
         content.addView(ownerRow)
 
-        titleView = label(video.title, 17f, true)
+        val titlePrefix = buildString {
+            if (video.isUpowerExclusive) append("[充电专属] ")
+            if (video.isSteinGate) append("[互动视频] ")
+        }
+        titleView = label(titlePrefix + video.title, 17f, true)
         titleView.maxLines = 2
         titleView.setOnClickListener {
             titleView.maxLines = if (titleView.maxLines == 2) Int.MAX_VALUE else 2
@@ -342,6 +358,9 @@ class VideoDetailActivity : FragmentActivity() {
         stats.addView(label("  ·  ${compact(video.danmakuCount)}弹幕", 12f, false, secondaryColor()))
         if (video.replyCount > 0L) {
             stats.addView(label("  ·  ${compact(video.replyCount)}评论", 12f, false, secondaryColor()))
+        }
+        if (video.videoCount > 1) {
+            stats.addView(label("  ·  ${video.videoCount}P", 12f, false, secondaryColor()))
         }
         stats.addView(label("  ·  ${formatDate(video.publishTime)}", 12f, false, secondaryColor()))
         content.addView(stats)
@@ -989,7 +1008,12 @@ class VideoDetailActivity : FragmentActivity() {
         val accountId = sessions.activeAccountId()
         io.execute {
             val result = runCatching {
-                repository.loadComments(video.aid, accountId, requestedOffset)
+                repository.loadComments(
+                    video.aid,
+                    accountId,
+                    requestedOffset,
+                    ownerMid = video.ownerMid,
+                )
             }
             main.post {
                 if (!canUpdateUi() || detail?.aid != video.aid || commentsAid != video.aid) return@post
