@@ -82,8 +82,91 @@ jobs:
           for path in patched:
               print(f"  {path}")
           print("Both media_kit Android plugins now use compileSdk >= 34.")
+
+          # media_kit_video's stock Android handler waits forever on the
+          # platform/UI thread until ActivityAware has supplied an Activity.
+          # That wait can turn an attach-order bug into an unrecoverable ANR.
+          plugin_files = [
+              path for path in cache.rglob("MediaKitVideoPlugin.java")
+              if "media_kit_video" in path.parts
+              and path.as_posix().endswith(
+                  "media_kit_video/android/src/main/java/com/alexmercerind/media_kit_video/MediaKitVideoPlugin.java"
+              )
+          ]
+          if len(plugin_files) != 1:
+              raise SystemExit(
+                  "Expected exactly one media_kit_video Android plugin source, found: "
+                  + repr([str(path) for path in plugin_files])
+              )
+
+          plugin_file = plugin_files[0]
+          plugin_source = plugin_file.read_text()
+          plugin_source = plugin_source.replace(
+              "import android.app.Activity;",
+              "import android.app.Activity;\\n"
+              "import android.util.Log;"
+          )
+          plugin_source = plugin_source.replace(
+              "public class MediaKitVideoPlugin implements FlutterPlugin, MethodCallHandler, ActivityAware {",
+              "public class MediaKitVideoPlugin implements FlutterPlugin, MethodCallHandler, ActivityAware {\\n"
+              '    private static final String TAG = "PiliPlusMediaKitVideo";'
+          )
+          plugin_source = plugin_source.replace(
+              "            MediaKitVideoPlugin.activity = activityPluginBinding.getActivity();",
+              "            MediaKitVideoPlugin.activity = activityPluginBinding.getActivity();\\n"
+              '            Log.i(TAG, "onAttachedToActivity activity=" + MediaKitVideoPlugin.activity);'
+          )
+          plugin_source = plugin_source.replace(
+              "            channel = new MethodChannel(flutterPluginBinding.getBinaryMessenger(), \"com.alexmercerind/media_kit_video\");",
+              "            channel = new MethodChannel(flutterPluginBinding.getBinaryMessenger(), \"com.alexmercerind/media_kit_video\");\\n"
+              '            Log.i(TAG, "onAttachedToEngine textureRegistry=" + (textureRegistry != null));'
+          )
+          old_wait = """        synchronized (lock) {
+                      while (videoOutputManager == null) {
+                          try {
+                              lock.wait();
+                          } catch (InterruptedException e) {
+                              throw new RuntimeException(e);
+                          }
+                      }
+                      switch (call.method) {"""
+          new_wait = """        synchronized (lock) {
+                      if (videoOutputManager == null) {
+                          Log.e(TAG, "VideoOutputManager unavailable; method=" + call.method
+                              + " activity=" + activity + " thread=" + Thread.currentThread().getName());
+                          result.error("VIDEO_OUTPUT_NOT_READY",
+                              "Flutter engine ActivityAware attachment was not completed before video output creation.",
+                              null);
+                          return;
+                      }
+                      Log.i(TAG, "handling " + call.method + " on " + Thread.currentThread().getName());
+                      switch (call.method) {"""
+          if old_wait not in plugin_source:
+              raise SystemExit("Could not locate media_kit_video's unbounded lock.wait() block.")
+          plugin_source = plugin_source.replace(old_wait, new_wait, 1)
+          if "lock.wait()" in plugin_source:
+              raise SystemExit("Unbounded media_kit_video lock.wait() still remains.")
+          plugin_file.write_text(plugin_source)
+          print(f"Patched ActivityAware and bounded VideoOutput handler: {plugin_file}")
           PY
-          flutter build aar
+          mkdir -p "$GITHUB_WORKSPACE/flutter-symbols"
+          flutter build aar --split-debug-info="$GITHUB_WORKSPACE/flutter-symbols"
+          python3 - <<'PY'
+          from pathlib import Path
+
+          symbols = sorted(Path("..").resolve().joinpath("flutter-symbols").glob("*.symbols"))
+          if not symbols:
+              raise SystemExit("Flutter AOT split-debug-info did not produce any .symbols files.")
+          for symbol in symbols:
+              print(f"AOT symbols: {symbol.name} ({symbol.stat().st_size:,} bytes)")
+          PY
+      - name: Upload Flutter AOT symbols
+        if: ${{ always() && hashFiles('flutter-symbols/*.symbols') != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: piliplus-native-flutter-aot-symbols
+          path: flutter-symbols/*.symbols
+          if-no-files-found: error
       - name: Build installable release APK
         run: gradle --no-daemon assembleRelease
       - name: Verify release APK contents and size
