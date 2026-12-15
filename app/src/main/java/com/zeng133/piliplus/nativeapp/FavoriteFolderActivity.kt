@@ -168,7 +168,7 @@ class FavoriteFolderActivity : Activity() {
                     items.addAll(page.videos)
                     hasMore = page.hasMore
                     nextPage = requestedPage + 1
-                    adapter.submit(items.toList())
+                    adapter.submit(page.videos, append = !refresh)
                     val panel = status.tag as? View
                     panel?.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
                     status.text = if (items.isEmpty()) "这个收藏夹暂无内容" else ""
@@ -204,10 +204,16 @@ class FavoriteFolderActivity : Activity() {
         private val images = NativeImageLoader.get(this@FavoriteFolderActivity)
         private val data = ArrayList<FavoriteVideo>()
 
-        fun submit(next: List<FavoriteVideo>) {
-            data.clear()
-            data.addAll(next)
-            notifyDataSetChanged()
+        fun submit(next: List<FavoriteVideo>, append: Boolean) {
+            if (append) {
+                val start = data.size
+                data.addAll(next)
+                if (next.isNotEmpty()) notifyItemRangeInserted(start, next.size)
+            } else {
+                data.clear()
+                data.addAll(next)
+                notifyDataSetChanged()
+            }
         }
 
         override fun getItemCount() = data.size
