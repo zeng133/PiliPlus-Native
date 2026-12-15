@@ -169,28 +169,28 @@ jobs:
           helper_file = helper_files[0]
           helper_source = helper_file.read_text()
           old_vm_loop = """    Pointer<Void> vm = nullptr;
-              while (true) {
-                // Invoke av_jni_set_java_vm to set reference to JavaVM*.
-                // It is important to call av_jni_set_java_vm so that libavcodec can access JNI environment & thus, mediacodec APIs.
-                vm = MediaKitAndroidHelperGetJavaVM();
-                if (vm != nullptr) {
-                  set_java_vm(vm);
-                  break;
-                }
-                sleep(const Duration(milliseconds: 20));
-              }"""
+    while (true) {
+      // Invoke av_jni_set_java_vm to set reference to JavaVM*.
+      // It is important to call av_jni_set_java_vm so that libavcodec can access JNI environment & thus, mediacodec APIs.
+      vm = MediaKitAndroidHelperGetJavaVM();
+      if (vm != nullptr) {
+        set_java_vm(vm);
+        break;
+      }
+      sleep(const Duration(milliseconds: 20));
+    }"""
           new_vm_check = """    final Pointer<Void> vm = MediaKitAndroidHelperGetJavaVM();
-              if (vm == nullptr) {
-                throw UnsupportedError(
-                  'Android JavaVM is not initialized. The host must load MediaKitAndroidHelper before MediaKit.ensureInitialized().',
-                );
-              }
-              // Set the JavaVM* used by libavcodec for MediaCodec JNI calls.
-              set_java_vm(vm);"""
+    if (vm == nullptr) {
+      throw UnsupportedError(
+        'Android JavaVM is not initialized. The host must load MediaKitAndroidHelper before MediaKit.ensureInitialized().',
+      );
+    }
+    // Set the JavaVM* used by libavcodec for MediaCodec JNI calls.
+    set_java_vm(vm);"""
           if old_vm_loop not in helper_source:
               raise SystemExit("Could not locate media_kit AndroidHelper's synchronous JavaVM sleep loop.")
           helper_source = helper_source.replace(old_vm_loop, new_vm_check, 1)
-          helper_source = helper_source.replace("import 'dart:io';\\n", "")
+          helper_source = helper_source.replace("import 'dart:io';\n", "")
           if "sleep(const Duration(milliseconds: 20))" in helper_source:
               raise SystemExit("Synchronous JavaVM sleep loop still remains in AndroidHelper.")
           helper_file.write_text(helper_source)
