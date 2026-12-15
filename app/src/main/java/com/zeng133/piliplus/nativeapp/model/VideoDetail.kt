@@ -92,6 +92,13 @@ data class MediaStream(
     val durationMs: Long = 0L,
 )
 
+data class VideoCommentPage(
+    val comments: List<VideoComment>,
+    val nextOffset: String,
+    val hasMore: Boolean,
+    val totalCount: Long,
+)
+
 data class VideoComment(
     val id: Long,
     val username: String,
@@ -100,4 +107,7 @@ data class VideoComment(
     val likeCount: Long,
     val replyCount: Long,
     val publishTime: Long,
+    val mid: Long = 0L,
+    val floor: Long = 0L,
+    val isUp: Boolean = false,
 )
