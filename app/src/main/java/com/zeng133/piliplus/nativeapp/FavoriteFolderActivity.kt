@@ -289,19 +289,23 @@ class FavoriteFolderActivity : Activity() {
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
         io.shutdown()
-        val client = http
-        Thread({
-            try {
-                if (!io.awaitTermination(3, java.util.concurrent.TimeUnit.SECONDS)) {
+        if (::http.isInitialized) {
+            val client = http
+            Thread({
+                try {
+                    if (!io.awaitTermination(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                        io.shutdownNow()
+                    }
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
                     io.shutdownNow()
+                } finally {
+                    client.close()
                 }
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                io.shutdownNow()
-            } finally {
-                client.close()
-            }
-        }, "FavoriteFolder-cleanup").apply { isDaemon = true; start() }
+            }, "FavoriteFolder-cleanup").apply { isDaemon = true; start() }
+        } else {
+            io.shutdownNow()
+        }
         super.onDestroy()
     }
 
