@@ -99,8 +99,14 @@ class VideoDetailActivity : FragmentActivity() {
     private var fullscreen = false
     private var savedSystemUiVisibility = 0
     private var normalPlayerHeight = 0
-    private var commentsLoadedAid = 0L
-    private var commentsLoadingAid = 0L
+    private var commentsAid = 0L
+    private val comments = ArrayList<VideoComment>()
+    private var commentsNextOffset = ""
+    private var commentsHasMore = false
+    private var commentsTotalCount = 0L
+    private var commentsLoading = false
+    private var commentsError: String? = null
+    private var commentsContainer: LinearLayout? = null
     private var playbackCandidates: List<Pair<MediaStream, MediaStream?>> = emptyList()
     private var playbackCandidateIndex = 0
     private var legacyPlaybackCandidates: List<List<MediaStream>> = emptyList()
@@ -460,7 +466,7 @@ class VideoDetailActivity : FragmentActivity() {
         }
         content.addView(qualityRow)
         stream?.let(::renderStream)
-        loadComments(video)
+        renderCommentsSection(video)
         updateActionViews(video)
     }
 
@@ -879,41 +885,97 @@ class VideoDetailActivity : FragmentActivity() {
             .show()
     }
 
-    private fun loadComments(video: VideoDetail) {
-        if (commentsLoadedAid == video.aid || commentsLoadingAid == video.aid) return
-        commentsLoadingAid = video.aid
-        content.addView(sectionTitle("评论"))
-        content.addView(label("正在加载评论…", 12f, false, secondaryColor()))
-        val accountId = AccountSessionStore(this).activeAccountId()
+    private fun renderCommentsSection(video: VideoDetail) {
+        if (commentsAid != video.aid) {
+            commentsAid = video.aid
+            comments.clear()
+            commentsNextOffset = ""
+            commentsHasMore = false
+            commentsTotalCount = video.replyCount
+            commentsError = null
+            commentsLoading = false
+        }
+        content.addView(sectionTitle(
+            if (commentsTotalCount > 0L) "评论（${compact(commentsTotalCount)}）" else "评论"
+        ))
+        commentsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        content.addView(commentsContainer)
+        renderCommentItems()
+        if (comments.isEmpty() && !commentsLoading && commentsError == null) {
+            loadComments(video, append = false)
+        }
+    }
+
+    private fun renderCommentItems() {
+        val container = commentsContainer ?: return
+        container.removeAllViews()
+        if (comments.isEmpty() && commentsLoading) {
+            container.addView(label("正在加载评论…", 12f, false, secondaryColor()))
+            return
+        }
+        if (comments.isEmpty() && !commentsError.isNullOrBlank()) {
+            container.addView(label(commentsError.orEmpty(), 12f, false, secondaryColor()))
+            container.addView(label("点击重试", 12f, true, 0xff00a1d6.toInt()).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(10), 0, dp(10))
+                setOnClickListener { detail?.let { loadComments(it, append = false) } }
+            })
+            return
+        }
+        if (comments.isEmpty()) {
+            container.addView(label("暂时没有评论", 12f, false, secondaryColor()))
+        } else {
+            comments.forEach { comment ->
+                container.addView(commentView(comment))
+                container.addView(divider())
+            }
+        }
+        if (commentsLoading) {
+            container.addView(label("正在加载更多评论…", 12f, false, secondaryColor()).apply {
+                gravity = Gravity.CENTER
+            })
+        } else if (commentsHasMore) {
+            container.addView(label("加载更多评论", 12f, true, 0xff00a1d6.toInt()).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(12), 0, dp(12))
+                setOnClickListener { detail?.let { loadComments(it, append = true) } }
+            })
+        }
+    }
+
+    private fun loadComments(video: VideoDetail, append: Boolean) {
+        if (commentsLoading) return
+        if (append && !commentsHasMore) return
+        commentsLoading = true
+        commentsError = null
+        renderCommentItems()
+        val requestedOffset = if (append) commentsNextOffset else ""
+        val accountId = sessions.activeAccountId()
         io.execute {
-            val result = runCatching { repository.loadComments(video.aid, accountId) }
+            val result = runCatching {
+                repository.loadComments(video.aid, accountId, requestedOffset)
+            }
             main.post {
-                if (!canUpdateUi() || detail?.aid != video.aid) return@post
-                commentsLoadingAid = 0L
-                val commentHeaderIndex = (0 until content.childCount).firstOrNull {
-                    (content.getChildAt(it) as? TextView)?.text?.toString() == "评论"
-                }
-                if (commentHeaderIndex != null) {
-                    content.removeViews(
-                        commentHeaderIndex,
-                        2.coerceAtMost(content.childCount - commentHeaderIndex)
+                if (!canUpdateUi() || detail?.aid != video.aid || commentsAid != video.aid) return@post
+                commentsLoading = false
+                result.onSuccess { page ->
+                    if (!append) comments.clear()
+                    comments.addAll(page.comments)
+                    commentsNextOffset = page.nextOffset
+                    commentsHasMore = page.hasMore
+                    commentsTotalCount = page.totalCount.takeIf { it > 0L } ?: video.replyCount
+                    commentsError = null
+                    AppDiagnostics.log(
+                        "DETAIL_COMMENTS",
+                        "loaded aid=${video.aid} append=$append count=${page.comments.size} total=${commentsTotalCount} hasMore=${page.hasMore}"
                     )
+                }.onFailure { error ->
+                    commentsError = error.message ?: "评论加载失败"
+                    AppDiagnostics.log("DETAIL_COMMENTS", "load failed aid=${video.aid}", error)
                 }
-                result.onSuccess { comments ->
-                    commentsLoadedAid = video.aid
-                    content.addView(sectionTitle("评论（${comments.size}）"))
-                    if (comments.isEmpty()) {
-                        content.addView(label("暂时没有评论", 12f, false, secondaryColor()))
-                    } else {
-                        comments.take(12).forEach { comment ->
-                            content.addView(commentView(comment))
-                            content.addView(divider())
-                        }
-                    }
-                }.onFailure {
-                    content.addView(sectionTitle("评论"))
-                    content.addView(label("评论加载失败：${it.message.orEmpty()}", 12f, false, secondaryColor()))
-                }
+                renderCommentItems()
             }
         }
     }
@@ -921,13 +983,34 @@ class VideoDetailActivity : FragmentActivity() {
     private fun commentView(comment: VideoComment): View {
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(7), 0, dp(7))
+            setPadding(0, dp(8), 0, dp(8))
         }
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        head.addView(label(comment.username, 12f, true, secondaryColor()), LinearLayout.LayoutParams(0, -2, 1f))
+        val avatar = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(cardColor())
+            }
+            clipToOutline = true
+        }
+        head.addView(avatar, LinearLayout.LayoutParams(dp(30), dp(30)))
+        if (comment.avatar.isNotBlank()) NativeImageLoader.get(this).load(comment.avatar, avatar, dp(30))
+        val identity = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), 0, dp(6), 0)
+        }
+        identity.addView(label(
+            if (comment.isUp) "${comment.username} · UP主" else comment.username,
+            12f,
+            true,
+            secondaryColor(),
+        ))
+        identity.addView(label(formatDate(comment.publishTime), 10f, false, secondaryColor()))
+        head.addView(identity, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         val meta = buildString {
             if (comment.likeCount > 0) append("♡ ${compact(comment.likeCount)}")
             if (comment.replyCount > 0) {
@@ -935,11 +1018,12 @@ class VideoDetailActivity : FragmentActivity() {
                 append("${compact(comment.replyCount)} 条回复")
             }
         }
-        head.addView(label(meta, 10f, false, secondaryColor()))
+        if (meta.isNotBlank()) head.addView(label(meta, 10f, false, secondaryColor()))
         column.addView(head)
-        column.addView(label(comment.message, 13f, false, textColor()))
-        val date = formatDate(comment.publishTime)
-        if (date.isNotBlank()) column.addView(label(date, 10f, false, secondaryColor()))
+        column.addView(label(comment.message, 13f, false, textColor()).apply {
+            setPadding(dp(38), dp(4), 0, dp(2))
+            setTextIsSelectable(true)
+        })
         return column
     }
 
