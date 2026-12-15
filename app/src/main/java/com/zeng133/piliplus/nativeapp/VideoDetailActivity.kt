@@ -113,11 +113,13 @@ class VideoDetailActivity : FragmentActivity() {
     private val comments = ArrayList<VideoComment>()
     private var commentsNextOffset = ""
     private var commentsHasMore = false
+    private var commentsSortMode = 3
     private var commentsTotalCount = 0L
     private var commentsLoading = false
     private var commentsError: String? = null
     private var commentsContainer: LinearLayout? = null
     private var commentsHeader: TextView? = null
+    private var commentsSortButton: TextView? = null
     private var commentInput: EditText? = null
     private var commentSubmitButton: Button? = null
     private var commentSubmitting = false
@@ -1105,11 +1107,28 @@ class VideoDetailActivity : FragmentActivity() {
             commentsError = null
             commentsLoading = false
         }
+        val commentHeading = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         commentsHeader = sectionTitle(
             if (commentsTotalCount > 0L) "评论（${compact(commentsTotalCount)}）" else "评论"
         )
+        commentsHeader?.let {
+            commentHeading.addView(it, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        commentsSortButton = label(
+            if (commentsSortMode == 3) "最热排序 ⇅" else "最新排序 ⇅",
+            11f,
+            false,
+            secondaryColor(),
+        ).apply {
+            setPadding(dp(8), dp(8), 0, dp(8))
+            setOnClickListener { toggleCommentSort(video) }
+        }
+        commentHeading.addView(commentsSortButton)
         updateCommentsTabTitle()
-        commentsContent.addView(commentsHeader)
+        commentsContent.addView(commentHeading)
         val composeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1196,6 +1215,19 @@ class VideoDetailActivity : FragmentActivity() {
         }
     }
 
+    private fun toggleCommentSort(video: VideoDetail) {
+        if (commentsLoading || commentsSubmitting) return
+        commentsSortMode = if (commentsSortMode == 3) 2 else 3
+        comments.clear()
+        commentsNextOffset = ""
+        commentsHasMore = false
+        commentsError = null
+        commentsTotalCount = video.replyCount
+        commentsSortButton?.text = if (commentsSortMode == 3) "最热排序 ⇅" else "最新排序 ⇅"
+        renderCommentItems()
+        loadComments(video, append = false)
+    }
+
     private fun submitComment(video: VideoDetail) {
         if (commentSubmitting) return
         val message = commentInput?.text?.toString()?.trim().orEmpty()
@@ -1252,6 +1284,7 @@ class VideoDetailActivity : FragmentActivity() {
                     accountId,
                     requestedOffset,
                     ownerMid = video.ownerMid,
+                    mode = commentsSortMode,
                 )
             }
             main.post {
