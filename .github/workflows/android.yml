@@ -43,8 +43,10 @@ jobs:
           cd flutter_player
           flutter pub get
           python3 - <<'PY'
+          import json
           import re
           from pathlib import Path
+          from urllib.parse import urljoin, urlparse, unquote
 
           cache = Path.home() / ".pub-cache" / "git"
           targets = {"media_kit_video", "media_kit_libs_android_video"}
@@ -55,147 +57,132 @@ jobs:
               target = gradle_file.parent.parent.name
               if target not in targets:
                   continue
-
               found.add(target)
               source = gradle_file.read_text()
               updated = re.sub(
-                  r"(compileSdk(?:Version)?\s*(?:=\s*)?)31\b",
-                  r"\g<1>36",
+                  r"(compileSdk(?:Version)?\\s*(?:=\\s*)?)31\\b",
+                  r"\\g<1>36",
                   source,
               )
               if updated != source:
                   gradle_file.write_text(updated)
                   patched.append(str(gradle_file))
                   source = updated
-
-              match = re.search(r"compileSdk(?:Version)?\s*(?:=\s*)?(\d+)", source)
+              match = re.search(r"compileSdk(?:Version)?\\s*(?:=\\s*)?(\\d+)", source)
               if not match or int(match.group(1)) < 34:
-                  raise SystemExit(
-                      f"{target} must use compileSdk 34 or newer: {gradle_file}"
-                  )
+                  raise SystemExit(f"{target} must use compileSdk 34 or newer: {gradle_file}")
 
           missing = targets - found
           if missing:
               raise SystemExit(f"Missing media_kit Android plugin Gradle files: {sorted(missing)}")
 
           print(f"Patched {len(patched)} outdated plugin(s):")
-          for path in patched:
-              print(f"  {path}")
+          for item in patched:
+              print(f"  {item}")
           print("Both media_kit Android plugins now use compileSdk >= 34.")
 
-          # media_kit_video's stock Android handler waits forever on the
-          # platform/UI thread until ActivityAware has supplied an Activity.
-          # That wait can turn an attach-order bug into an unrecoverable ANR.
-          plugin_files = [
-              path for path in cache.rglob("MediaKitVideoPlugin.java")
-              if "media_kit_video" in path.parts
-              and "85f0a69ea66b100882b27a3375c72e5155375343" in path.parts
-              and path.as_posix().endswith(
-                  "media_kit_video/android/src/main/java/com/alexmercerind/media_kit_video/MediaKitVideoPlugin.java"
-              )
-          ]
-          if len(plugin_files) != 1:
+          # Resolve exact dependency roots from Flutter's generated package map.
+          package_config_path = Path(".dart_tool/package_config.json")
+          package_config = json.loads(package_config_path.read_text())
+          package_base_uri = package_config_path.resolve().parent.as_uri() + "/"
+
+          def package_root(name: str) -> Path:
+              entries = [item for item in package_config["packages"] if item["name"] == name]
+              if len(entries) != 1:
+                  raise SystemExit(f"Expected exactly one package_config entry for {name}; found {len(entries)}")
+              resolved = urljoin(package_base_uri, entries[0]["rootUri"])
+              parsed = urlparse(resolved)
+              if parsed.scheme != "file":
+                  raise SystemExit(f"Unexpected package root URI for {name}: {resolved}")
+              root = Path(unquote(parsed.path))
+              if not root.is_dir():
+                  raise SystemExit(f"Package root does not exist for {name}: {root}")
+              return root
+
+          plugin_file = package_root("media_kit_video") / (
+              "android/src/main/java/com/alexmercerind/media_kit_video/MediaKitVideoPlugin.java"
+          )
+          helper_file = package_root("media_kit") / (
+              "lib/src/player/native/utils/android_helper.dart"
+          )
+          if not plugin_file.is_file() or not helper_file.is_file():
               raise SystemExit(
-                  "Expected exactly one media_kit_video Android plugin source, found: "
-                  + repr([str(path) for path in plugin_files])
+                  f"Expected dependency sources are missing: plugin={plugin_file}, helper={helper_file}"
               )
 
-          plugin_file = plugin_files[0]
+          # The stock plugin waits forever on the Android platform thread
+          # while ActivityAware has not completed. Return a bounded error instead.
           plugin_source = plugin_file.read_text()
-          plugin_source = plugin_source.replace(
-              "import android.app.Activity;",
-              "import android.app.Activity;\n"
-              "import android.util.Log;"
-          )
-          plugin_source = plugin_source.replace(
-              "public class MediaKitVideoPlugin implements FlutterPlugin, MethodCallHandler, ActivityAware {",
-              "public class MediaKitVideoPlugin implements FlutterPlugin, MethodCallHandler, ActivityAware {\n"
-              '    private static final String TAG = "PiliPlusMediaKitVideo";'
-          )
+          if "import android.util.Log;" not in plugin_source:
+              plugin_source = plugin_source.replace(
+                  "import android.app.Activity;",
+                  "import android.app.Activity;\\nimport android.util.Log;",
+                  1,
+              )
+          if 'private static final String TAG = "PiliPlusMediaKitVideo";' not in plugin_source:
+              plugin_source = plugin_source.replace(
+                  "public class MediaKitVideoPlugin implements FlutterPlugin, MethodCallHandler, ActivityAware {",
+                  "public class MediaKitVideoPlugin implements FlutterPlugin, MethodCallHandler, ActivityAware {\\n"
+                  '    private static final String TAG = "PiliPlusMediaKitVideo";',
+                  1,
+              )
           plugin_source = plugin_source.replace(
               "            MediaKitVideoPlugin.activity = activityPluginBinding.getActivity();",
-              "            MediaKitVideoPlugin.activity = activityPluginBinding.getActivity();\n"
-              '            Log.i(TAG, "onAttachedToActivity activity=" + MediaKitVideoPlugin.activity);'
+              "            MediaKitVideoPlugin.activity = activityPluginBinding.getActivity();\\n"
+              '            Log.i(TAG, "onAttachedToActivity activity=" + MediaKitVideoPlugin.activity);',
+              1,
           )
-          plugin_source = plugin_source.replace(
-              "            channel = new MethodChannel(flutterPluginBinding.getBinaryMessenger(), \"com.alexmercerind/media_kit_video\");",
-              "            channel = new MethodChannel(flutterPluginBinding.getBinaryMessenger(), \"com.alexmercerind/media_kit_video\");\n"
-              '            Log.i(TAG, "onAttachedToEngine textureRegistry=" + (textureRegistry != null));'
+          wait_pattern = re.compile(
+              r"        synchronized \\(lock\\) \\{\\s*"
+              r"while \\(videoOutputManager == null\\) \\{.*?\\n"
+              r"            switch \\(call.method\\) \\{",
+              re.DOTALL,
           )
-          old_wait = """        synchronized (lock) {
-            while (videoOutputManager == null) {
-                try {
-                    lock.wait();
-                } catch (InterruptedException e) {
-                    throw new RuntimeException(e);
-                }
-            }
-            switch (call.method) {"""
-          new_wait = """        synchronized (lock) {
-            if (videoOutputManager == null) {
-                Log.e(TAG, "VideoOutputManager unavailable; method=" + call.method
-                    + " activity=" + activity + " thread=" + Thread.currentThread().getName());
-                result.error("VIDEO_OUTPUT_NOT_READY",
-                    "Flutter engine ActivityAware attachment was not completed before video output creation.",
-                    null);
-                return;
-            }
-            Log.i(TAG, "handling " + call.method + " on " + Thread.currentThread().getName());
-            switch (call.method) {"""
-          if old_wait not in plugin_source:
-              raise SystemExit("Could not locate media_kit_video's unbounded lock.wait() block.")
-          plugin_source = plugin_source.replace(old_wait, new_wait, 1)
-          if "lock.wait()" in plugin_source:
-              raise SystemExit("Unbounded media_kit_video lock.wait() still remains.")
-          plugin_file.write_text(plugin_source)
-          print(f"Patched ActivityAware and bounded VideoOutput handler: {plugin_file}")
-
-          # media_kit's AndroidHelper currently retries JavaVM acquisition with
-          # a synchronous sleep(20ms) loop on the Dart isolate. Kotlin now
-          # loads MediaKitAndroidHelper before the Dart entrypoint. Replace
-          # the unbounded loop with an immediate checked lookup as a safeguard.
-          helper_files = [
-              path for path in cache.rglob("android_helper.dart")
-              if "73771ec38176be2d984a3049c28177bce23b54a0" in path.parts
-              and path.as_posix().endswith(
-                  "media_kit/lib/src/player/native/utils/android_helper.dart"
-              )
-          ]
-          if len(helper_files) != 1:
+          safe_handler_start = """        synchronized (lock) {
+                      if (videoOutputManager == null) {
+                          Log.e(TAG, "VideoOutputManager unavailable; method=" + call.method
+                              + " activity=" + activity + " thread=" + Thread.currentThread().getName());
+                          result.error("VIDEO_OUTPUT_NOT_READY",
+                              "Flutter engine ActivityAware attachment was not completed before video output creation.",
+                              null);
+                          return;
+                      }
+                      switch (call.method) {"""
+          plugin_source, replacements = wait_pattern.subn(safe_handler_start, plugin_source, count=1)
+          if replacements != 1 or "lock.wait()" in plugin_source:
               raise SystemExit(
-                  "Expected exactly one pinned media_kit AndroidHelper source, found: "
-                  + repr([str(path) for path in helper_files])
+                  f"Could not safely remove the unbounded media_kit_video wait; replacements={replacements}"
               )
-          helper_file = helper_files[0]
+          plugin_file.write_text(plugin_source)
+          print(f"Patched bounded VideoOutput handler: {plugin_file}")
+
+          # media_kit currently busy-waits with synchronous sleep(20ms) until
+          # it sees a JavaVM pointer. Kotlin preloads the Java helper first;
+          # fail immediately if that initialization did not succeed.
           helper_source = helper_file.read_text()
-          old_vm_loop = """    Pointer<Void> vm = nullptr;
-    while (true) {
-      // Invoke av_jni_set_java_vm to set reference to JavaVM*.
-      // It is important to call av_jni_set_java_vm so that libavcodec can access JNI environment & thus, mediacodec APIs.
-      vm = MediaKitAndroidHelperGetJavaVM();
-      if (vm != nullptr) {
-        set_java_vm(vm);
-        break;
-      }
-      sleep(const Duration(milliseconds: 20));
-    }"""
-          new_vm_check = """    final Pointer<Void> vm = MediaKitAndroidHelperGetJavaVM();
-    if (vm == nullptr) {
-      throw UnsupportedError(
-        'Android JavaVM is not initialized. The host must load MediaKitAndroidHelper before MediaKit.ensureInitialized().',
-      );
-    }
-    // Set the JavaVM* used by libavcodec for MediaCodec JNI calls.
-    set_java_vm(vm);"""
-          if old_vm_loop not in helper_source:
-              raise SystemExit("Could not locate media_kit AndroidHelper's synchronous JavaVM sleep loop.")
-          helper_source = helper_source.replace(old_vm_loop, new_vm_check, 1)
-          helper_source = helper_source.replace("import 'dart:io';\n", "")
-          if "sleep(const Duration(milliseconds: 20))" in helper_source:
-              raise SystemExit("Synchronous JavaVM sleep loop still remains in AndroidHelper.")
+          vm_pattern = re.compile(
+              r"    Pointer<Void> vm = nullptr;\\s*while \\(true\\) \\{.*?"
+              r"sleep\\(const Duration\\(milliseconds: 20\\)\\);\\s*\\}",
+              re.DOTALL,
+          )
+          safe_vm = """    final Pointer<Void> vm = MediaKitAndroidHelperGetJavaVM();
+              if (vm == nullptr) {
+                throw UnsupportedError(
+                  'Android JavaVM is not initialized. The host must load MediaKitAndroidHelper before MediaKit.ensureInitialized().',
+                );
+              }
+              // Set the JavaVM* used by libavcodec for MediaCodec JNI calls.
+              set_java_vm(vm);"""
+          helper_source, vm_replacements = vm_pattern.subn(safe_vm, helper_source, count=1)
+          if vm_replacements != 1 or "sleep(const Duration(milliseconds: 20))" in helper_source:
+              raise SystemExit(
+                  f"Could not remove media_kit AndroidHelper's synchronous sleep loop; replacements={vm_replacements}"
+              )
+          helper_source = helper_source.replace("import 'dart:io';\\n", "", 1)
           helper_file.write_text(helper_source)
-          print(f"Patched AndroidHelper to fail fast when JavaVM is unavailable: {helper_file}")
+          print(f"Patched AndroidHelper fail-fast check: {helper_file}")
           PY
+
           mkdir -p "$GITHUB_WORKSPACE/flutter-symbols"
           flutter build aar --split-debug-info="$GITHUB_WORKSPACE/flutter-symbols"
           python3 - <<'PY'
