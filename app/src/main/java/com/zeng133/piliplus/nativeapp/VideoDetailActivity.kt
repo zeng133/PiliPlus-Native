@@ -107,6 +107,7 @@ class VideoDetailActivity : FragmentActivity() {
     private var commentsLoading = false
     private var commentsError: String? = null
     private var commentsContainer: LinearLayout? = null
+    private var commentsHeader: TextView? = null
     private var playbackCandidates: List<Pair<MediaStream, MediaStream?>> = emptyList()
     private var playbackCandidateIndex = 0
     private var legacyPlaybackCandidates: List<List<MediaStream>> = emptyList()
@@ -469,6 +470,9 @@ class VideoDetailActivity : FragmentActivity() {
         stream?.let(::renderStream)
         renderCommentsSection(video)
         updateActionViews(video)
+        if (relatedLoadedAid == video.aid && relatedVideos.isNotEmpty()) {
+            renderRelatedVideos(video)
+        }
     }
 
     private fun loadDetailExtras(video: VideoDetail, forceRelation: Boolean = false) {
@@ -557,6 +561,7 @@ class VideoDetailActivity : FragmentActivity() {
                     relatedVideos = items
                     renderRelatedVideos(video)
                 }.onFailure {
+                    if (detail?.aid == video.aid) relatedLoadedAid = 0L
                     AppDiagnostics.log("DETAIL_RELATED", "related list failed aid=${video.aid}", it)
                 }
             }
@@ -675,8 +680,9 @@ class VideoDetailActivity : FragmentActivity() {
             toast("请先登录 Bilibili 账号")
             return
         }
+        val currentDetail = detail ?: return
         actionBusy = true
-        updateActionViews(detail ?: return)
+        updateActionViews(currentDetail)
         io.execute {
             val result = runCatching { operation() }
             main.post {
@@ -916,9 +922,10 @@ class VideoDetailActivity : FragmentActivity() {
             commentsError = null
             commentsLoading = false
         }
-        content.addView(sectionTitle(
+        commentsHeader = sectionTitle(
             if (commentsTotalCount > 0L) "评论（${compact(commentsTotalCount)}）" else "评论"
-        ))
+        )
+        content.addView(commentsHeader)
         commentsContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -957,6 +964,12 @@ class VideoDetailActivity : FragmentActivity() {
             container.addView(label("正在加载更多评论…", 12f, false, secondaryColor()).apply {
                 gravity = Gravity.CENTER
             })
+        } else if (!commentsError.isNullOrBlank() && comments.isNotEmpty()) {
+            container.addView(label("加载失败：点击重试", 12f, true, 0xff00a1d6.toInt()).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, dp(12), 0, dp(12))
+                setOnClickListener { detail?.let { loadComments(it, append = true) } }
+            })
         } else if (commentsHasMore) {
             container.addView(label("加载更多评论", 12f, true, 0xff00a1d6.toInt()).apply {
                 gravity = Gravity.CENTER
@@ -987,6 +1000,9 @@ class VideoDetailActivity : FragmentActivity() {
                     commentsNextOffset = page.nextOffset
                     commentsHasMore = page.hasMore
                     commentsTotalCount = page.totalCount.takeIf { it > 0L } ?: video.replyCount
+                    commentsHeader?.text = if (commentsTotalCount > 0L) {
+                        "评论（${compact(commentsTotalCount)}）"
+                    } else "评论"
                     commentsError = null
                     AppDiagnostics.log(
                         "DETAIL_COMMENTS",
