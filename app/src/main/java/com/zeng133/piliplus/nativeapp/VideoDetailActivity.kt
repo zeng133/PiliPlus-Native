@@ -1146,7 +1146,9 @@ class VideoDetailActivity : FragmentActivity() {
         }
         commentsContent.addView(commentsContainer)
         renderCommentItems()
-        if (comments.isEmpty() && !commentsLoading && commentsError == null) {
+        if (selectedDetailTab == 1 && comments.isEmpty() &&
+            !commentsLoading && commentsError == null
+        ) {
             loadComments(video, append = false)
         }
     }
@@ -1329,6 +1331,7 @@ class VideoDetailActivity : FragmentActivity() {
     private fun resetPlaybackForNewRequest() {
         // Prevent a delayed response for the previous P from replacing the current P.
         requestGeneration++
+        currentPositionMs = 0L
         loadingStream = false
         loadingStreamCid = 0L
         activeStreamCid = 0L
