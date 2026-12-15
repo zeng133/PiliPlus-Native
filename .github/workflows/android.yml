@@ -89,6 +89,7 @@ jobs:
           plugin_files = [
               path for path in cache.rglob("MediaKitVideoPlugin.java")
               if "media_kit_video" in path.parts
+              and "85f0a69ea66b100882b27a3375c72e5155375343" in path.parts
               and path.as_posix().endswith(
                   "media_kit_video/android/src/main/java/com/alexmercerind/media_kit_video/MediaKitVideoPlugin.java"
               )
