@@ -103,44 +103,44 @@ jobs:
           plugin_source = plugin_file.read_text()
           plugin_source = plugin_source.replace(
               "import android.app.Activity;",
-              "import android.app.Activity;\\n"
+              "import android.app.Activity;\n"
               "import android.util.Log;"
           )
           plugin_source = plugin_source.replace(
               "public class MediaKitVideoPlugin implements FlutterPlugin, MethodCallHandler, ActivityAware {",
-              "public class MediaKitVideoPlugin implements FlutterPlugin, MethodCallHandler, ActivityAware {\\n"
+              "public class MediaKitVideoPlugin implements FlutterPlugin, MethodCallHandler, ActivityAware {\n"
               '    private static final String TAG = "PiliPlusMediaKitVideo";'
           )
           plugin_source = plugin_source.replace(
               "            MediaKitVideoPlugin.activity = activityPluginBinding.getActivity();",
-              "            MediaKitVideoPlugin.activity = activityPluginBinding.getActivity();\\n"
+              "            MediaKitVideoPlugin.activity = activityPluginBinding.getActivity();\n"
               '            Log.i(TAG, "onAttachedToActivity activity=" + MediaKitVideoPlugin.activity);'
           )
           plugin_source = plugin_source.replace(
               "            channel = new MethodChannel(flutterPluginBinding.getBinaryMessenger(), \"com.alexmercerind/media_kit_video\");",
-              "            channel = new MethodChannel(flutterPluginBinding.getBinaryMessenger(), \"com.alexmercerind/media_kit_video\");\\n"
+              "            channel = new MethodChannel(flutterPluginBinding.getBinaryMessenger(), \"com.alexmercerind/media_kit_video\");\n"
               '            Log.i(TAG, "onAttachedToEngine textureRegistry=" + (textureRegistry != null));'
           )
           old_wait = """        synchronized (lock) {
-                      while (videoOutputManager == null) {
-                          try {
-                              lock.wait();
-                          } catch (InterruptedException e) {
-                              throw new RuntimeException(e);
-                          }
-                      }
-                      switch (call.method) {"""
+            while (videoOutputManager == null) {
+                try {
+                    lock.wait();
+                } catch (InterruptedException e) {
+                    throw new RuntimeException(e);
+                }
+            }
+            switch (call.method) {"""
           new_wait = """        synchronized (lock) {
-                      if (videoOutputManager == null) {
-                          Log.e(TAG, "VideoOutputManager unavailable; method=" + call.method
-                              + " activity=" + activity + " thread=" + Thread.currentThread().getName());
-                          result.error("VIDEO_OUTPUT_NOT_READY",
-                              "Flutter engine ActivityAware attachment was not completed before video output creation.",
-                              null);
-                          return;
-                      }
-                      Log.i(TAG, "handling " + call.method + " on " + Thread.currentThread().getName());
-                      switch (call.method) {"""
+            if (videoOutputManager == null) {
+                Log.e(TAG, "VideoOutputManager unavailable; method=" + call.method
+                    + " activity=" + activity + " thread=" + Thread.currentThread().getName());
+                result.error("VIDEO_OUTPUT_NOT_READY",
+                    "Flutter engine ActivityAware attachment was not completed before video output creation.",
+                    null);
+                return;
+            }
+            Log.i(TAG, "handling " + call.method + " on " + Thread.currentThread().getName());
+            switch (call.method) {"""
           if old_wait not in plugin_source:
               raise SystemExit("Could not locate media_kit_video's unbounded lock.wait() block.")
           plugin_source = plugin_source.replace(old_wait, new_wait, 1)
