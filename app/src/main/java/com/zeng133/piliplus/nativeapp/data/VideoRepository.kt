@@ -402,6 +402,7 @@ class VideoRepository(private val http: BiliHttpClient) {
         accountId: String? = null,
         offset: String = "",
         ownerMid: Long = 0L,
+        mode: Int = 3,
     ): VideoCommentPage {
         val pagination = JSONObject().put("offset", offset).toString()
         val response = http.get(
@@ -410,7 +411,7 @@ class VideoRepository(private val http: BiliHttpClient) {
             mapOf(
                 "oid" to aid.toString(),
                 "type" to "1",
-                "mode" to "3",
+                "mode" to mode.toString(),
                 "pagination_str" to pagination,
                 "plat" to "1",
                 "seek_rpid" to "0",
