@@ -18,6 +18,12 @@ data class VideoDetail(
     val shareCount: Long,
     val publishTime: Long,
     val pages: List<VideoPage>,
+    val replyCount: Long = 0L,
+    val videoCount: Int = 1,
+    val copyright: Int = 1,
+    val isSteinGate: Boolean = false,
+    val isUpowerExclusive: Boolean = false,
+    val noReprint: Boolean = false,
 )
 
 data class VideoPage(
@@ -27,6 +33,31 @@ data class VideoPage(
     val durationSeconds: Int,
     val width: Int,
     val height: Int,
+    val firstFrame: String = "",
+)
+
+data class VideoTag(
+    val id: Long,
+    val name: String,
+    val count: Long = 0L,
+)
+
+data class VideoRelationState(
+    val liked: Boolean = false,
+    val disliked: Boolean = false,
+    val coinCount: Int = 0,
+    val favorited: Boolean = false,
+    val watchLater: Boolean = false,
+)
+
+data class VideoOwnerStats(
+    val followerCount: Long = 0L,
+    val archiveCount: Long = 0L,
+)
+
+data class VideoOwnerRelation(
+    val attribute: Int = 0,
+    val special: Int = 0,
 )
 
 data class PlayQuality(
