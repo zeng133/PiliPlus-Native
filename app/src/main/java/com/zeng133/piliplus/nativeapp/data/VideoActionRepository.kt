@@ -127,16 +127,17 @@ class VideoActionRepository(
     }
 
     fun loadFavoriteFoldersForVideo(
-        ownerMid: Long,
         aid: Long,
         accountId: String?,
     ): List<FavoriteFolder> {
-        requireLogin(accountId)
+        val session = requireLogin(accountId)
+        val viewerMid = session.cookies["DedeUserID"]
+            ?: throw IOException("登录 Cookie 缺少 DedeUserID，请重新登录")
         val response = http.get(
             "/x/v3/fav/folder/created/list-all",
             accountId,
             mapOf(
-                "up_mid" to ownerMid.toString(),
+                "up_mid" to viewerMid,
                 "rid" to aid.toString(),
                 "type" to "2",
             ),
@@ -158,7 +159,7 @@ class VideoActionRepository(
                     FavoriteFolder(
                         id = id,
                         fid = item.optLong("fid"),
-                        mid = item.optLong("mid", ownerMid),
+                        mid = item.optLong("mid", viewerMid.toLongOrNull() ?: 0L),
                         title = item.optString("title", "未命名收藏夹"),
                         cover = normalizeUrl(item.optString("cover")),
                         intro = item.optString("intro"),
