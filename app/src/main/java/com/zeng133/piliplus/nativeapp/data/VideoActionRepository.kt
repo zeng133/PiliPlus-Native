@@ -215,6 +215,28 @@ class VideoActionRepository(
         ensureSuccess(response, if (isCurrentlyAdded) "移出稍后再看失败" else "已加入稍后再看失败")
     }
 
+    fun addComment(aid: Long, message: String, accountId: String?) {
+        val session = requireLogin(accountId)
+        val csrf = session.csrf
+            ?: throw IOException("账号 Cookie 缺少 bili_jct，请重新登录")
+        val response = http.postForm(
+            "/x/v2/reply/add",
+            accountId,
+            form = mapOf(
+                "type" to "1",
+                "oid" to aid.toString(),
+                "message" to message,
+                "plat" to "1",
+                "csrf" to csrf,
+            ),
+            headers = mapOf(
+                "Origin" to "https://www.bilibili.com",
+                "Referer" to "https://www.bilibili.com/video/av$aid",
+            ),
+        )
+        ensureSuccess(response, "发表评论失败")
+    }
+
     fun toggleFollow(mid: Long, isFollowing: Boolean, accountId: String?) {
         val csrf = requireLogin(accountId).csrf
             ?: throw IOException("账号 Cookie 缺少 bili_jct，请重新登录")
