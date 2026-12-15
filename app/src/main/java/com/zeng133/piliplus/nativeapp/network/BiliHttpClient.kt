@@ -3,6 +3,7 @@ package com.zeng133.piliplus.nativeapp.network
 import com.zeng133.piliplus.nativeapp.AppDiagnostics
 import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
 import okhttp3.Cookie
+import okhttp3.FormBody
 import okhttp3.CookieJar
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -65,6 +66,61 @@ class BiliHttpClient(private val sessions: AccountSessionStore) : Closeable {
             AppDiagnostics.log(
                 "HTTP",
                 "GET failed path=$logPath elapsedMs=${SystemClock.elapsedRealtime() - httpStartedAt}",
+                error
+            )
+            throw error
+        }
+    }
+
+    @Throws(IOException::class)
+    fun postForm(
+        pathOrUrl: String,
+        accountId: String? = null,
+        form: Map<String, String>,
+        query: Map<String, String> = emptyMap(),
+        headers: Map<String, String> = emptyMap(),
+    ): Response {
+        val session = sessions.get(accountId)
+        val base = if (pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://")) {
+            pathOrUrl.toHttpUrl()
+        } else {
+            ("https://api.bilibili.com/" + pathOrUrl.trimStart('/')).toHttpUrl()
+        }
+        val url = base.newBuilder().apply {
+            query.forEach { (key, value) -> addQueryParameter(key, value) }
+        }.build()
+        val body = FormBody.Builder().apply {
+            form.forEach { (key, value) -> add(key, value) }
+        }.build()
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/json, text/plain, */*")
+            .header("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+            .header("Referer", "https://www.bilibili.com/")
+            .apply {
+                if (!session.accessKey.isNullOrBlank()) header("x-bili-accesskey", session.accessKey)
+                headers.forEach { (key, value) -> header(key, value) }
+            }
+            .post(body)
+            .build()
+        val startedAt = SystemClock.elapsedRealtime()
+        val logPath = "${request.url.host}${request.url.encodedPath}"
+        AppDiagnostics.log(
+            "HTTP",
+            "POST begin path=$logPath formKeys=${form.keys.sorted().joinToString(",")} queryKeys=${query.keys.sorted().joinToString(",")}"
+        )
+        return try {
+            val response = slot(session.id).client.newCall(request).execute()
+            AppDiagnostics.log(
+                "HTTP",
+                "POST response path=$logPath code=${response.code} elapsedMs=${SystemClock.elapsedRealtime() - startedAt}"
+            )
+            response
+        } catch (error: Throwable) {
+            AppDiagnostics.log(
+                "HTTP",
+                "POST failed path=$logPath elapsedMs=${SystemClock.elapsedRealtime() - startedAt}",
                 error
             )
             throw error
