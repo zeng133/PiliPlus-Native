@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.graphics.Typeface
@@ -24,11 +25,18 @@ import android.widget.TextView
 import android.widget.Toast
 import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
 import com.zeng133.piliplus.nativeapp.data.VideoRepository
+import com.zeng133.piliplus.nativeapp.data.VideoActionRepository
 import com.zeng133.piliplus.nativeapp.model.PlayStream
 import com.zeng133.piliplus.nativeapp.model.MediaStream
 import com.zeng133.piliplus.nativeapp.model.VideoComment
 import com.zeng133.piliplus.nativeapp.model.DanmakuItem
 import com.zeng133.piliplus.nativeapp.model.VideoDetail
+import com.zeng133.piliplus.nativeapp.model.VideoItem
+import com.zeng133.piliplus.nativeapp.model.VideoTag
+import com.zeng133.piliplus.nativeapp.model.VideoRelationState
+import com.zeng133.piliplus.nativeapp.model.VideoOwnerStats
+import com.zeng133.piliplus.nativeapp.model.VideoOwnerRelation
+import com.zeng133.piliplus.nativeapp.model.FavoriteFolder
 import com.zeng133.piliplus.nativeapp.network.BiliHttpClient
 import com.zeng133.piliplus.nativeapp.nativeui.NativeImageLoader
 import com.zeng133.piliplus.nativeapp.nativeui.FlutterPlaybackView
@@ -47,6 +55,8 @@ class VideoDetailActivity : FragmentActivity() {
     private val main = Handler(Looper.getMainLooper())
     private val destroyed = AtomicBoolean(false)
     private lateinit var repository: VideoRepository
+    private lateinit var actionRepository: VideoActionRepository
+    private lateinit var sessions: AccountSessionStore
     private lateinit var http: BiliHttpClient
     private lateinit var playerView: FlutterPlaybackView
     private lateinit var toolbarView: View
@@ -57,6 +67,18 @@ class VideoDetailActivity : FragmentActivity() {
     private lateinit var introView: TextView
     private lateinit var introToggle: TextView
     private lateinit var qualityRow: LinearLayout
+    private var followButton: Button? = null
+    private var ownerMetaView: TextView? = null
+    private val actionCountViews = HashMap<Int, TextView>()
+    private val actionIconViews = HashMap<Int, TextView>()
+    private var relationState = VideoRelationState()
+    private var ownerStats = VideoOwnerStats()
+    private var ownerRelation = VideoOwnerRelation()
+    private var videoTags: List<VideoTag> = emptyList()
+    private var relatedVideos: List<VideoItem> = emptyList()
+    private var extrasLoadedAid = 0L
+    private var relatedLoadedAid = 0L
+    private var actionBusy = false
     private var detail: VideoDetail? = null
     private var selectedCid = 0L
     private var selectedQuality = 80
@@ -102,9 +124,10 @@ class VideoDetailActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         AppDiagnostics.initialize(this)
         AppDiagnostics.log("DETAIL", "onCreate bvid=${intent.getStringExtra("bvid").orEmpty()} cid=${intent.getLongExtra("cid", 0L)}")
-        val sessions = AccountSessionStore(this)
+        sessions = AccountSessionStore(this)
         http = BiliHttpClient(sessions)
         repository = VideoRepository(http)
+        actionRepository = VideoActionRepository(http, sessions)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -233,6 +256,8 @@ class VideoDetailActivity : FragmentActivity() {
                     if (selectedCid == 0L) selectedCid = video.pages.firstOrNull()?.cid ?: 0L
                     renderDetail(video)
                     loadStream()
+                    loadDetailExtras(video)
+                    loadRelatedVideos(video)
                 }.onFailure { status.text = "视频详情加载失败：${it.message}" }
             }
         }
