@@ -19,9 +19,11 @@ Future<void> main() async {
 
 void _logDiagnostic(String message) {
   debugPrint('PiliPlusPlayer: $message');
+  // Use the dedicated background TaskQueue: diagnostic events must still
+  // reach the file writer if the Android UI/platform thread is stalled.
   unawaited(
-    _channel.invokeMethod<void>('diagnostic', message).catchError((Object error) {
-      debugPrint('PiliPlusPlayer: unable to deliver diagnostic: $error');
+    _commandChannel.invokeMethod<void>('diagnostic', message).catchError((Object error) {
+      debugPrint('PiliPlusPlayer: unable to deliver background diagnostic: $error');
     }),
   );
 }
