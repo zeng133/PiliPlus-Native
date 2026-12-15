@@ -17,6 +17,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -108,6 +109,9 @@ class VideoDetailActivity : FragmentActivity() {
     private var commentsError: String? = null
     private var commentsContainer: LinearLayout? = null
     private var commentsHeader: TextView? = null
+    private var commentInput: EditText? = null
+    private var commentSubmitButton: Button? = null
+    private var commentSubmitting = false
     private var playbackCandidates: List<Pair<MediaStream, MediaStream?>> = emptyList()
     private var playbackCandidateIndex = 0
     private var legacyPlaybackCandidates: List<List<MediaStream>> = emptyList()
@@ -945,6 +949,37 @@ class VideoDetailActivity : FragmentActivity() {
             if (commentsTotalCount > 0L) "评论（${compact(commentsTotalCount)}）" else "评论"
         )
         content.addView(commentsHeader)
+        val composeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, dp(10))
+        }
+        commentInput = EditText(this).apply {
+            hint = "发一条友善的评论…"
+            textSize = 13f
+            minHeight = dp(42)
+            maxLines = 3
+            setTextColor(textColor())
+            setHintTextColor(secondaryColor())
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(8).toFloat()
+                setColor(cardColor())
+                setStroke(dp(1), if (isNight()) 0xff555555.toInt() else 0xffdddddd.toInt())
+            }
+        }
+        composeRow.addView(commentInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        commentSubmitButton = Button(this).apply {
+            text = "发布"
+            isAllCaps = false
+            minHeight = dp(40)
+            setOnClickListener { detail?.let(::submitComment) }
+        }
+        composeRow.addView(commentSubmitButton, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            dp(42),
+        ).apply { leftMargin = dp(6) })
+        content.addView(composeRow)
         commentsContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -995,6 +1030,46 @@ class VideoDetailActivity : FragmentActivity() {
                 setPadding(0, dp(12), 0, dp(12))
                 setOnClickListener { detail?.let { loadComments(it, append = true) } }
             })
+        }
+    }
+
+    private fun submitComment(video: VideoDetail) {
+        if (commentSubmitting) return
+        val message = commentInput?.text?.toString()?.trim().orEmpty()
+        if (message.isBlank()) {
+            toast("先写点评论内容")
+            return
+        }
+        val accountId = sessions.activeAccountId()
+        if (accountId.isNullOrBlank()) {
+            toast("请先登录 Bilibili 账号")
+            return
+        }
+        commentSubmitting = true
+        commentSubmitButton?.isEnabled = false
+        io.execute {
+            val result = runCatching {
+                actionRepository.addComment(video.aid, message, accountId)
+            }
+            main.post {
+                if (!canUpdateUi() || detail?.aid != video.aid) return@post
+                commentSubmitting = false
+                commentSubmitButton?.isEnabled = true
+                result.onSuccess {
+                    commentInput?.text?.clear()
+                    commentsTotalCount += 1
+                    comments.clear()
+                    commentsNextOffset = ""
+                    commentsHasMore = false
+                    commentsError = null
+                    commentsHeader?.text = "评论（${compact(commentsTotalCount)}）"
+                    toast("评论发表成功")
+                    loadComments(video, append = false)
+                }.onFailure {
+                    toast(it.message ?: "评论发表失败")
+                    AppDiagnostics.log("DETAIL_COMMENTS", "comment submission failed aid=${video.aid}", it)
+                }
+            }
         }
     }
 
