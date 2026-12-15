@@ -569,6 +569,7 @@ class MainActivity : Activity() {
         favoriteFoldersNextPage = 1
         favoriteFoldersHasMore = true
         favoriteFoldersLoaded = false
+        favoriteFoldersLoading = false
         favoriteAccountId = null
         favoriteFoldersView?.reset()
         if (selectedTab == 2) {
