@@ -21,6 +21,7 @@ import com.zeng133.piliplus.nativeapp.model.MediaStream
 import io.flutter.embedding.android.FlutterFragment
 import io.flutter.embedding.android.RenderMode
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodCall
@@ -141,6 +142,17 @@ class FlutterPlaybackView @JvmOverloads constructor(
             Log.i("PiliPlusPlayer", "FlutterEngine create begin")
             AppDiagnostics.log("FLUTTER_ENGINE", "create begin")
             val flutterEngine = FlutterEngine(context.applicationContext)
+            // Flutter's generated registrant is not consistently picked up by
+            // the cached-engine add-to-app path. Explicitly guarantee that the
+            // two media_kit Android plugins are installed before Dart starts.
+            registerRequiredMediaKitPlugin(
+                flutterEngine,
+                "com.alexmercerind.media_kit_libs_android_video.MediaKitLibsAndroidVideoPlugin",
+            )
+            registerRequiredMediaKitPlugin(
+                flutterEngine,
+                "com.alexmercerind.media_kit_video.MediaKitVideoPlugin",
+            )
             val engineElapsed = SystemClock.elapsedRealtime() - engineStart
             Log.i("PiliPlusPlayer", "FlutterEngine create completed in $engineElapsed ms")
             AppDiagnostics.log("FLUTTER_ENGINE", "create completed elapsedMs=$engineElapsed")
@@ -204,6 +216,24 @@ class FlutterPlaybackView @JvmOverloads constructor(
             )
             destroyEngine()
         }
+    }
+
+    private fun registerRequiredMediaKitPlugin(
+        flutterEngine: FlutterEngine,
+        className: String,
+    ) {
+        val pluginClass = Class.forName(className, true, context.classLoader)
+            .asSubclass(FlutterPlugin::class.java)
+        if (flutterEngine.plugins.has(pluginClass)) {
+            AppDiagnostics.log("FLUTTER_PLUGIN", "already registered class=$className")
+            return
+        }
+        val plugin = pluginClass.getDeclaredConstructor().newInstance()
+        flutterEngine.plugins.add(plugin)
+        if (!flutterEngine.plugins.has(pluginClass)) {
+            throw IllegalStateException("Flutter plugin registration did not persist: $className")
+        }
+        AppDiagnostics.log("FLUTTER_PLUGIN", "registered class=$className")
     }
 
     private fun onFlutterMethodCall(call: MethodCall, result: MethodChannel.Result) {
