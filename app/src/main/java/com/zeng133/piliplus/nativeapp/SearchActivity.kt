@@ -130,7 +130,13 @@ class SearchActivity : Activity() {
             .getBoolean("record_history", true)
         loadHistory()
         buildPage()
-        showHome()
+        val initialKeyword = intent.getStringExtra("keyword").orEmpty().trim()
+        if (initialKeyword.isNotBlank()) {
+            keywordInput.setText(initialKeyword)
+            submitSearch(initialKeyword)
+        } else {
+            showHome()
+        }
         loadHomeData()
         loadDefaultKeyword()
     }
