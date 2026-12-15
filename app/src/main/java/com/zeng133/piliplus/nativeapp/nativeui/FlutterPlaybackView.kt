@@ -118,6 +118,25 @@ class FlutterPlaybackView @JvmOverloads constructor(
 
         attachmentQueued = true
         try {
+            // media_kit's AndroidHelper.ensureInitialized() polls this native
+            // JavaVM pointer synchronously. Force the helper class to load and
+            // initialize before Dart main can call MediaKit.ensureInitialized().
+            val helperStart = SystemClock.elapsedRealtime()
+            AppDiagnostics.log("MPV_ANDROID_HELPER", "loading MediaKitAndroidHelper before FlutterEngine/Dart")
+            val helperClass = Class.forName(
+                "com.alexmercerind.mediakitandroidhelper.MediaKitAndroidHelper",
+                true,
+                context.classLoader,
+            )
+            helperClass.getMethod(
+                "setApplicationContextJava",
+                Context::class.java,
+            ).invoke(null, context.applicationContext)
+            AppDiagnostics.log(
+                "MPV_ANDROID_HELPER",
+                "helper class loaded and application context registered elapsedMs=${SystemClock.elapsedRealtime() - helperStart}"
+            )
+
             val engineStart = SystemClock.elapsedRealtime()
             Log.i("PiliPlusPlayer", "FlutterEngine create begin")
             AppDiagnostics.log("FLUTTER_ENGINE", "create begin")
