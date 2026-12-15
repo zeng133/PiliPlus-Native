@@ -1216,7 +1216,7 @@ class VideoDetailActivity : FragmentActivity() {
     }
 
     private fun toggleCommentSort(video: VideoDetail) {
-        if (commentsLoading || commentsSubmitting) return
+        if (commentsLoading || commentSubmitting) return
         commentsSortMode = if (commentsSortMode == 3) 2 else 3
         comments.clear()
         commentsNextOffset = ""
