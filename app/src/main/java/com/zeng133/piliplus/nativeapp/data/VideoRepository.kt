@@ -10,6 +10,10 @@ import com.zeng133.piliplus.nativeapp.model.VideoComment
 import com.zeng133.piliplus.nativeapp.model.DanmakuItem
 import com.zeng133.piliplus.nativeapp.model.DanmakuProtoParser
 import com.zeng133.piliplus.nativeapp.model.VideoPage
+import com.zeng133.piliplus.nativeapp.model.VideoItem
+import com.zeng133.piliplus.nativeapp.model.VideoTag
+import com.zeng133.piliplus.nativeapp.model.VideoOwnerStats
+import com.zeng133.piliplus.nativeapp.model.VideoOwnerRelation
 import com.zeng133.piliplus.nativeapp.network.BiliHttpClient
 import com.zeng133.piliplus.nativeapp.network.WbiSigner
 import org.json.JSONObject
@@ -48,6 +52,7 @@ class VideoRepository(private val http: BiliHttpClient) {
                     durationSeconds = page.optInt("duration"),
                     width = dimension.optInt("width"),
                     height = dimension.optInt("height"),
+                    firstFrame = normalizeUrl(page.optString("first_frame")),
                 )
             }
         }
@@ -69,6 +74,115 @@ class VideoRepository(private val http: BiliHttpClient) {
             shareCount = stat.optLong("share"),
             publishTime = data.optLong("pubdate"),
             pages = pages,
+            replyCount = stat.optLong("reply"),
+            videoCount = data.optInt("videos", pages.size.coerceAtLeast(1)),
+            copyright = data.optInt("copyright", 1),
+            isSteinGate = data.optJSONObject("rights")?.optInt("is_stein_gate") == 1,
+            isUpowerExclusive = data.optBoolean("is_upower_exclusive"),
+            noReprint = data.optJSONObject("rights")?.optInt("no_reprint") == 1,
+        )
+    }
+
+    fun loadRelatedVideos(bvid: String, accountId: String? = null): List<VideoItem> {
+        val response = http.get(
+            "/x/web-interface/archive/related",
+            accountId,
+            mapOf("bvid" to bvid),
+        )
+        val body = response.use { it.body?.string().orEmpty() }
+        if (!response.isSuccessful) throw IOException("相关视频请求 HTTP ${response.code}")
+        val root = JSONObject(body)
+        if (root.optInt("code", -1) != 0) {
+            throw IOException(root.optString("message", "相关视频加载失败"))
+        }
+        val array = root.optJSONArray("data") ?: return emptyList()
+        return buildList {
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                val owner = item.optJSONObject("owner") ?: JSONObject()
+                val stat = item.optJSONObject("stat") ?: JSONObject()
+                val cid = item.optLong("cid")
+                val bvidValue = item.optString("bvid")
+                if (item.optLong("aid") <= 0L || bvidValue.isBlank()) continue
+                add(
+                    VideoItem(
+                        aid = item.optLong("aid"),
+                        bvid = bvidValue,
+                        cid = cid,
+                        cover = normalizeUrl(item.optString("pic")),
+                        title = item.optString("title"),
+                        durationSeconds = item.optInt("duration"),
+                        ownerName = owner.optString("name"),
+                        ownerMid = owner.optLong("mid"),
+                        viewCount = stat.optLong("view"),
+                        likeCount = stat.optLong("like"),
+                        reason = null,
+                    )
+                )
+            }
+        }
+    }
+
+    fun loadVideoTags(
+        bvid: String,
+        cid: Long,
+        accountId: String? = null,
+    ): List<VideoTag> {
+        val response = http.get(
+            "/x/web-interface/view/detail/tag",
+            accountId,
+            mapOf("bvid" to bvid, "cid" to cid.toString()),
+        )
+        val body = response.use { it.body?.string().orEmpty() }
+        if (!response.isSuccessful) throw IOException("视频标签请求 HTTP ${response.code}")
+        val root = JSONObject(body)
+        if (root.optInt("code", -1) != 0) {
+            throw IOException(root.optString("message", "视频标签加载失败"))
+        }
+        val array = root.optJSONArray("data") ?: return emptyList()
+        return buildList {
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                val name = item.optString("tag_name")
+                if (name.isBlank()) continue
+                add(
+                    VideoTag(
+                        id = item.optLong("tag_id"),
+                        name = name,
+                        count = item.optLong("count"),
+                    )
+                )
+            }
+        }
+    }
+
+    fun loadOwnerStats(mid: Long, accountId: String? = null): VideoOwnerStats {
+        val response = http.get("/x/relation/stat", accountId, mapOf("vmid" to mid.toString()))
+        val body = response.use { it.body?.string().orEmpty() }
+        if (!response.isSuccessful) throw IOException("UP 主信息请求 HTTP ${response.code}")
+        val root = JSONObject(body)
+        if (root.optInt("code", -1) != 0) {
+            throw IOException(root.optString("message", "UP 主信息加载失败"))
+        }
+        val data = root.optJSONObject("data") ?: JSONObject()
+        return VideoOwnerStats(
+            followerCount = data.optLong("follower"),
+            archiveCount = data.optLong("archive_count"),
+        )
+    }
+
+    fun loadOwnerRelation(mid: Long, accountId: String? = null): VideoOwnerRelation {
+        val response = http.get("/x/relation", accountId, mapOf("fid" to mid.toString()))
+        val body = response.use { it.body?.string().orEmpty() }
+        if (!response.isSuccessful) throw IOException("关注状态请求 HTTP ${response.code}")
+        val root = JSONObject(body)
+        if (root.optInt("code", -1) != 0) {
+            throw IOException(root.optString("message", "关注状态加载失败"))
+        }
+        val data = root.optJSONObject("data") ?: JSONObject()
+        return VideoOwnerRelation(
+            attribute = data.optInt("attribute"),
+            special = data.optInt("special"),
         )
     }
 
