@@ -256,6 +256,22 @@ jobs:
                   )
 
               names = {info.filename for info in entries}
+              dex_bytes = b"".join(
+                  archive.read(info)
+                  for info in entries
+                  if info.filename.startswith("classes") and info.filename.endswith(".dex")
+              )
+              required_plugins = (
+                  b"com/alexmercerind/media_kit_video/MediaKitVideoPlugin",
+                  b"com/alexmercerind/media_kit_libs_android_video/MediaKitLibsAndroidVideoPlugin",
+              )
+              for plugin_marker in required_plugins:
+                  if plugin_marker not in dex_bytes:
+                      raise SystemExit(
+                          "Release APK is missing required Flutter plugin class: "
+                          + plugin_marker.decode("ascii")
+                      )
+                  print(f"Flutter plugin class retained: {plugin_marker.decode('ascii')}")
               if abis != {"armeabi-v7a"}:
                   raise SystemExit(f"Unexpected ABI set: {sorted(abis)}")
               abi = "armeabi-v7a"
