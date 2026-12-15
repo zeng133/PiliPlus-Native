@@ -215,6 +215,35 @@ class VideoActionRepository(
         ensureSuccess(response, if (isCurrentlyAdded) "移出稍后再看失败" else "已加入稍后再看失败")
     }
 
+    fun sendDanmaku(
+        cid: Long,
+        bvid: String,
+        message: String,
+        progressMs: Long,
+        accountId: String?,
+    ) {
+        val csrf = requireLogin(accountId).csrf
+            ?: throw IOException("账号 Cookie 缺少 bili_jct，请重新登录")
+        val response = http.postForm(
+            "/x/v2/dm/post",
+            accountId,
+            form = mapOf(
+                "type" to "1",
+                "oid" to cid.toString(),
+                "msg" to message,
+                "mode" to "1",
+                "bvid" to bvid,
+                "progress" to progressMs.coerceAtLeast(0L).coerceAtMost(Int.MAX_VALUE.toLong()).toString(),
+                "color" to "16777215",
+                "fontsize" to "25",
+                "pool" to "0",
+                "rnd" to (System.currentTimeMillis() * 1000L).toString(),
+                "csrf" to csrf,
+            ),
+        )
+        ensureSuccess(response, "弹幕发送失败")
+    }
+
     fun addComment(aid: Long, message: String, accountId: String?) {
         val session = requireLogin(accountId)
         val csrf = session.csrf
