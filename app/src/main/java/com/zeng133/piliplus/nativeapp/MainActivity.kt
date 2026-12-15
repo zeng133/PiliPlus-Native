@@ -58,6 +58,7 @@ class MainActivity : Activity() {
     private var favoriteFoldersHasMore = true
     private var favoriteFoldersNextPage = 1
     private var favoriteAccountId: String? = null
+    private var favoriteRequestGeneration = 0
     private var selectedTab = 0
     private var nextFreshIndex = 0
     private var isLoading = false
@@ -251,6 +252,7 @@ class MainActivity : Activity() {
         if (!refresh && !favoriteFoldersHasMore) return
 
         favoriteFoldersLoading = true
+        val requestGeneration = favoriteRequestGeneration
         val requestedPage = if (refresh || favoriteAccountId != accountId) 1 else favoriteFoldersNextPage
         favoriteFoldersView?.setLoading(true)
         if (refresh) favoriteFoldersView?.setRefreshing(true)
@@ -264,7 +266,7 @@ class MainActivity : Activity() {
                 )
             }
             mainHandler.post {
-                if (isFinishing || isDestroyed) return@post
+                if (isFinishing || isDestroyed || requestGeneration != favoriteRequestGeneration) return@post
                 favoriteFoldersLoading = false
                 favoriteFoldersView?.setRefreshing(false)
                 favoriteFoldersView?.setLoading(false)
@@ -278,7 +280,7 @@ class MainActivity : Activity() {
                     favoriteFoldersHasMore = page.hasMore
                     favoriteFoldersLoaded = true
                     favoriteAccountId = accountId
-                    favoriteFoldersView?.submit(favoriteFolders.toList(), append = false)
+                    favoriteFoldersView?.submit(page.folders, append = !refresh && requestedPage > 1)
                     AppDiagnostics.log(
                         "FAVORITES",
                         "folders loaded account=$accountId page=$requestedPage count=${page.folders.size} total=${page.totalCount} hasMore=${page.hasMore}"
@@ -289,6 +291,9 @@ class MainActivity : Activity() {
                         "收藏夹加载失败：${error.message ?: "网络异常"}",
                         hasContent = favoriteFolders.isNotEmpty(),
                     )
+                    if (favoriteFolders.isNotEmpty()) {
+                        Toast.makeText(this, "收藏夹加载失败，请稍后重试", Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
         }
@@ -570,6 +575,7 @@ class MainActivity : Activity() {
         favoriteFoldersHasMore = true
         favoriteFoldersLoaded = false
         favoriteFoldersLoading = false
+        favoriteRequestGeneration++
         favoriteAccountId = null
         favoriteFoldersView?.reset()
         if (selectedTab == 2) {
