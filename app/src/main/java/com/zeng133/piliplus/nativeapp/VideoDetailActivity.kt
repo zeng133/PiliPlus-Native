@@ -360,7 +360,7 @@ class VideoDetailActivity : FragmentActivity() {
             "投币" to compact(currentCoinCount),
             "收藏" to compact(currentFavoriteCount),
             "缓存" to "",
-            if (relationState.watchLater) "已添加" else "再看" to "",
+            (if (relationState.watchLater) "已添加" else "再看") to "",
             "分享" to compact(currentShareCount),
         )
         val actionGlyphs = listOf("♡", "⌄", "B", "☆", "↓", "◷", "↗")
@@ -461,6 +461,422 @@ class VideoDetailActivity : FragmentActivity() {
         content.addView(qualityRow)
         stream?.let(::renderStream)
         loadComments(video)
+        updateActionViews(video)
+    }
+
+    private fun loadDetailExtras(video: VideoDetail, forceRelation: Boolean = false) {
+        val loadRelation = forceRelation || extrasLoadedAid != video.aid
+        val loadTags = tagsLoadedCid != selectedCid
+        if (!loadRelation && !loadTags) return
+        if (loadRelation) extrasLoadedAid = video.aid
+        if (loadTags) tagsLoadedCid = selectedCid
+        val accountId = sessions.activeAccountId()
+        val cid = selectedCid
+        io.execute {
+            val relation = if (loadRelation) {
+                runCatching { actionRepository.loadRelationState(video.aid, video.bvid, accountId) }
+            } else null
+            val stats = if (loadRelation && video.ownerMid > 0L) {
+                runCatching { repository.loadOwnerStats(video.ownerMid, accountId) }
+            } else null
+            val follow = if (loadRelation && !accountId.isNullOrBlank() && video.ownerMid > 0L) {
+                runCatching { repository.loadOwnerRelation(video.ownerMid, accountId) }
+            } else null
+            val tags = if (loadTags) runCatching {
+                repository.loadVideoTags(video.bvid, cid, accountId)
+            } else null
+            main.post {
+                if (!canUpdateUi() || detail?.aid != video.aid) return@post
+                if (loadRelation) {
+                    relation?.onSuccess { relationState = it }
+                    stats?.onSuccess { ownerStats = it }
+                    follow?.onSuccess { ownerRelation = it }
+                    updateFollowButton()
+                    updateActionViews(video)
+                    ownerMetaView?.text = buildString {
+                        append("UID ${video.ownerMid}")
+                        if (ownerStats.followerCount > 0L) append(" · ${compact(ownerStats.followerCount)}粉丝")
+                        if (ownerStats.archiveCount > 0L) append(" · ${compact(ownerStats.archiveCount)}投稿")
+                    }
+                }
+                if (loadTags && selectedCid == cid) {
+                    tags?.onSuccess { videoTags = it }
+                    renderTags()
+                }
+            }
+        }
+    }
+
+    private fun renderTags() {
+        if (!::tagsContainer.isInitialized) return
+        tagsContainer.removeAllViews()
+        if (videoTags.isEmpty()) {
+            tagsContainer.visibility = View.GONE
+            return
+        }
+        tagsContainer.visibility = View.VISIBLE
+        videoTags.forEach { tag ->
+            val chip = TextView(this).apply {
+                text = tag.name
+                textSize = 11f
+                setTextColor(secondaryColor())
+                setPadding(dp(9), dp(5), dp(9), dp(5))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(14).toFloat()
+                    setColor(cardColor())
+                }
+                setOnClickListener {
+                    val query = Intent(this@VideoDetailActivity, SearchActivity::class.java)
+                        .putExtra("keyword", tag.name)
+                    startActivity(query)
+                }
+            }
+            tagsContainer.addView(chip, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+            ).apply { rightMargin = dp(7) })
+        }
+    }
+
+    private fun loadRelatedVideos(video: VideoDetail) {
+        if (relatedLoadedAid == video.aid) return
+        relatedLoadedAid = video.aid
+        val accountId = sessions.activeAccountId()
+        io.execute {
+            val result = runCatching { repository.loadRelatedVideos(video.bvid, accountId) }
+            main.post {
+                if (!canUpdateUi() || detail?.aid != video.aid) return@post
+                result.onSuccess { items ->
+                    relatedVideos = items
+                    renderRelatedVideos(video)
+                }.onFailure {
+                    AppDiagnostics.log("DETAIL_RELATED", "related list failed aid=${video.aid}", it)
+                }
+            }
+        }
+    }
+
+    private fun renderRelatedVideos(video: VideoDetail) {
+        if (relatedVideos.isEmpty()) return
+        content.addView(sectionTitle("相关视频"))
+        val horizontal = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+        }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        relatedVideos.take(12).forEach { item ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    startActivity(Intent(this@VideoDetailActivity, VideoDetailActivity::class.java).apply {
+                        putExtra("bvid", item.bvid)
+                        putExtra("aid", item.aid)
+                        putExtra("cid", item.cid)
+                        putExtra("cover", item.cover)
+                    })
+                }
+            }
+            val cover = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setBackgroundColor(cardColor())
+            }
+            card.addView(cover, LinearLayout.LayoutParams(dp(154), dp(88)))
+            NativeImageLoader.get(this).load(item.cover, cover, dp(154))
+            card.addView(label(item.title, 12f, true).apply {
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            card.addView(label(
+                "${item.ownerName} · ${compact(item.viewCount)}播放",
+                10f,
+                false,
+                secondaryColor(),
+            ).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            row.addView(card, LinearLayout.LayoutParams(dp(154), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                rightMargin = dp(10)
+            })
+        }
+        horizontal.addView(row)
+        content.addView(horizontal, margin(bottom = 12))
+    }
+
+    private fun updateFollowButton() {
+        val button = followButton ?: return
+        button.text = when (ownerRelation.attribute) {
+            1 -> "悄悄关注"
+            2 -> "已关注"
+            4, 6 -> "已互关"
+            128 -> "已拉黑"
+            -10 -> "特别关注"
+            else -> "+ 关注"
+        }
+        button.isEnabled = !actionBusy && ownerRelation.attribute != 128
+    }
+
+    private fun actionColor(index: Int): Int {
+        val selected = when (index) {
+            0 -> relationState.liked
+            1 -> relationState.disliked
+            2 -> relationState.coinCount > 0
+            3 -> relationState.favorited
+            5 -> relationState.watchLater
+            else -> false
+        }
+        return if (selected) 0xff00a1d6.toInt() else textColor()
+    }
+
+    private fun updateActionViews(video: VideoDetail) {
+        actionIconViews[0]?.setTextColor(actionColor(0))
+        actionIconViews[1]?.setTextColor(actionColor(1))
+        actionIconViews[2]?.setTextColor(actionColor(2))
+        actionIconViews[3]?.setTextColor(actionColor(3))
+        actionIconViews[5]?.setTextColor(actionColor(5))
+        actionCountViews[0]?.text = compact(currentLikeCount)
+        actionCountViews[1]?.text = if (relationState.disliked) "已点踩" else "点踩"
+        actionCountViews[2]?.text = compact(currentCoinCount)
+        actionCountViews[3]?.text = compact(currentFavoriteCount)
+        actionCountViews[4]?.text = "缓存"
+        actionCountViews[5]?.text = if (relationState.watchLater) "已添加" else "再看"
+        actionCountViews[6]?.text = compact(currentShareCount)
+        updateFollowButton()
+    }
+
+    private fun onDetailAction(index: Int, video: VideoDetail) {
+        when (index) {
+            0 -> toggleLike(video)
+            1 -> toggleDislike(video)
+            2 -> showCoinDialog(video)
+            3 -> showFavoriteFoldersDialog(video)
+            4 -> toast("缓存面板正在迁移")
+            5 -> toggleWatchLater(video)
+            6 -> showShareDialog(video)
+        }
+    }
+
+    private fun performDetailAction(
+        name: String,
+        operation: () -> Unit,
+        onSuccess: () -> Unit,
+    ) {
+        if (actionBusy) return
+        val accountId = sessions.activeAccountId()
+        if (accountId.isNullOrBlank()) {
+            toast("请先登录 Bilibili 账号")
+            return
+        }
+        actionBusy = true
+        updateActionViews(detail ?: return)
+        io.execute {
+            val result = runCatching { operation() }
+            main.post {
+                if (!canUpdateUi()) return@post
+                actionBusy = false
+                result.onSuccess {
+                    onSuccess()
+                    toast(name)
+                }.onFailure {
+                    toast(it.message ?: "${name}失败")
+                    AppDiagnostics.log("DETAIL_ACTION", "$name failed", it)
+                }
+                detail?.let(::updateActionViews)
+            }
+        }
+    }
+
+    private fun toggleLike(video: VideoDetail) {
+        val next = !relationState.liked
+        performDetailAction(if (next) "点赞成功" else "已取消点赞", {
+            actionRepository.toggleLike(video.aid, next, sessions.activeAccountId())
+        }) {
+            currentLikeCount = (currentLikeCount + if (next) 1 else -1).coerceAtLeast(0)
+            relationState = relationState.copy(
+                liked = next,
+                disliked = if (next) false else relationState.disliked,
+            )
+        }
+    }
+
+    private fun toggleDislike(video: VideoDetail) {
+        val next = !relationState.disliked
+        performDetailAction(if (next) "点踩成功" else "已取消点踩", {
+            actionRepository.toggleDislike(video.aid, next, sessions.activeAccountId())
+        }) {
+            relationState = relationState.copy(
+                disliked = next,
+                liked = if (next) false else relationState.liked,
+            )
+            if (next && relationState.liked) currentLikeCount = (currentLikeCount - 1).coerceAtLeast(0)
+        }
+    }
+
+    private fun showCoinDialog(video: VideoDetail) {
+        AlertDialog.Builder(this)
+            .setTitle("投币")
+            .setItems(arrayOf("投 1 枚硬币", "投 2 枚硬币")) { _, which ->
+                val count = which + 1
+                performDetailAction("投币成功", {
+                    actionRepository.addCoin(video.aid, count, false, sessions.activeAccountId())
+                }) {
+                    currentCoinCount += count
+                    relationState = relationState.copy(coinCount = relationState.coinCount + count)
+                }
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun performTriple(video: VideoDetail) {
+        performDetailAction("已提交一键三连", {
+            actionRepository.triple(video.aid, video.bvid, sessions.activeAccountId())
+        }) {
+            extrasLoadedAid = 0L
+            loadDetailExtras(video, forceRelation = true)
+        }
+    }
+
+    private fun showFavoriteFoldersDialog(video: VideoDetail) {
+        val accountId = sessions.activeAccountId()
+        if (accountId.isNullOrBlank()) {
+            toast("请先登录 Bilibili 账号")
+            return
+        }
+        if (actionBusy) return
+        actionBusy = true
+        updateActionViews(video)
+        io.execute {
+            val result = runCatching {
+                actionRepository.loadFavoriteFoldersForVideo(video.aid, accountId)
+            }
+            main.post {
+                if (!canUpdateUi()) return@post
+                actionBusy = false
+                val folders = result.getOrElse {
+                    toast(it.message ?: "收藏夹加载失败")
+                    return@post
+                }
+                if (folders.isEmpty()) {
+                    toast("没有可用的收藏夹")
+                    updateActionViews(video)
+                    return@post
+                }
+                val selected = BooleanArray(folders.size) { folders[it].favoriteState == 1 }
+                AlertDialog.Builder(this)
+                    .setTitle("收藏到文件夹")
+                    .setMultiChoiceItems(
+                        folders.map { it.title }.toTypedArray(),
+                        selected,
+                    ) { _, which, checked -> selected[which] = checked }
+                    .setPositiveButton("保存") { _, _ ->
+                        val addIds = folders.indices.filter { selected[it] && ! (folders[it].favoriteState == 1) }
+                            .map { folders[it].id }
+                        val removeIds = folders.indices.filter { !selected[it] && folders[it].favoriteState == 1 }
+                            .map { folders[it].id }
+                        if (addIds.isEmpty() && removeIds.isEmpty()) return@setPositiveButton
+                        val wasFavorite = folders.any { it.favoriteState == 1 }
+                        val willFavorite = selected.any { it }
+                        performDetailAction("收藏状态已更新", {
+                            actionRepository.updateFavoriteFolders(
+                                video.aid,
+                                addIds,
+                                removeIds,
+                                accountId,
+                            )
+                        }) {
+                            if (wasFavorite != willFavorite) {
+                                currentFavoriteCount = (
+                                    currentFavoriteCount + if (willFavorite) 1 else -1
+                                ).coerceAtLeast(0)
+                            }
+                            relationState = relationState.copy(favorited = willFavorite)
+                        }
+                    }
+                    .setNegativeButton("取消", null)
+                    .show()
+            }
+        }
+    }
+
+    private fun toggleWatchLater(video: VideoDetail) {
+        val wasAdded = relationState.watchLater
+        performDetailAction(if (wasAdded) "已移出稍后再看" else "已加入稍后再看", {
+            actionRepository.toggleWatchLater(
+                video.aid,
+                video.bvid,
+                wasAdded,
+                sessions.activeAccountId(),
+            )
+        }) {
+            relationState = relationState.copy(watchLater = !wasAdded)
+        }
+    }
+
+    private fun toggleFollow(video: VideoDetail) {
+        val accountId = sessions.activeAccountId()
+        if (accountId.isNullOrBlank()) {
+            toast("请先登录 Bilibili 账号")
+            return
+        }
+        val isFollowing = ownerRelation.attribute != 0
+        performDetailAction(if (isFollowing) "已取消关注" else "关注成功", {
+            actionRepository.toggleFollow(video.ownerMid, isFollowing, accountId)
+        }) {
+            ownerRelation = ownerRelation.copy(attribute = if (isFollowing) 0 else 2)
+        }
+    }
+
+    private fun showShareDialog(video: VideoDetail) {
+        val partIndex = video.pages.indexOfFirst { it.cid == selectedCid }
+        val videoUrl = buildString {
+            append("https://www.bilibili.com/video/")
+            append(video.bvid)
+            if (partIndex > 0) append("/?p=${partIndex + 1}")
+        }
+        AlertDialog.Builder(this)
+            .setTitle("分享视频")
+            .setItems(arrayOf("复制链接", "分享…", "打开网页版")) { _, which ->
+                when (which) {
+                    0 -> copyText(videoUrl)
+                    1 -> {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, "${video.title}\n$videoUrl")
+                        }
+                        startActivity(Intent.createChooser(send, "分享视频"))
+                    }
+                    2 -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(videoUrl)))
+                }
+            }
+            .show()
+    }
+
+    private fun selectPart(video: VideoDetail, cid: Long) {
+        if (cid <= 0L || cid == selectedCid) return
+        selectedCid = cid
+        resetPlaybackForNewRequest()
+        renderDetail(video)
+        loadStream()
+        loadDetailExtras(video)
+    }
+
+    private fun showAllParts(video: VideoDetail) {
+        val selectedIndex = video.pages.indexOfFirst { it.cid == selectedCid }.coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle("视频选集")
+            .setSingleChoiceItems(
+                video.pages.mapIndexed { index, page ->
+                    "P${page.page}  ${page.title}  ${formatDuration(page.durationSeconds)}"
+                }.toTypedArray(),
+                selectedIndex,
+            ) { dialog, which ->
+                dialog.dismiss()
+                selectPart(video, video.pages[which].cid)
+            }
+            .setNegativeButton("取消", null)
+            .show()
     }
 
     private fun loadComments(video: VideoDetail) {
