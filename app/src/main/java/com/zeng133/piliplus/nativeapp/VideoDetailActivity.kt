@@ -67,6 +67,7 @@ class VideoDetailActivity : FragmentActivity() {
     private lateinit var introView: TextView
     private lateinit var introToggle: TextView
     private lateinit var qualityRow: LinearLayout
+    private lateinit var tagsContainer: LinearLayout
     private var followButton: Button? = null
     private var ownerMetaView: TextView? = null
     private val actionCountViews = HashMap<Int, TextView>()
@@ -77,7 +78,13 @@ class VideoDetailActivity : FragmentActivity() {
     private var videoTags: List<VideoTag> = emptyList()
     private var relatedVideos: List<VideoItem> = emptyList()
     private var extrasLoadedAid = 0L
+    private var tagsLoadedCid = 0L
     private var relatedLoadedAid = 0L
+    private var actionCountsAid = 0L
+    private var currentLikeCount = 0L
+    private var currentCoinCount = 0L
+    private var currentFavoriteCount = 0L
+    private var currentShareCount = 0L
     private var actionBusy = false
     private var detail: VideoDetail? = null
     private var selectedCid = 0L
@@ -289,13 +296,26 @@ class VideoDetailActivity : FragmentActivity() {
         ownerText.addView(label(video.ownerName.ifBlank { "UP主" }, 14f, true))
         ownerText.addView(label("UID ${video.ownerMid}", 11f, false, secondaryColor()))
         ownerRow.addView(ownerText, LinearLayout.LayoutParams(0, dp(48), 1f))
+        ownerMetaView = label(
+            buildString {
+                append("UID ${video.ownerMid}")
+                if (ownerStats.followerCount > 0L) append(" · ${compact(ownerStats.followerCount)}粉丝")
+                if (ownerStats.archiveCount > 0L) append(" · ${compact(ownerStats.archiveCount)}投稿")
+            },
+            11f,
+            false,
+            secondaryColor(),
+        )
+        ownerText.removeViewAt(1)
+        ownerText.addView(ownerMetaView)
         val follow = Button(this).apply {
-            text = "+ 关注"
             isAllCaps = false
             textSize = 12f
             minHeight = dp(34)
-            setOnClickListener { toast("关注功能正在迁移") }
+            setOnClickListener { toggleFollow(video) }
         }
+        followButton = follow
+        updateFollowButton()
         ownerRow.addView(follow)
         content.addView(ownerRow)
 
@@ -312,44 +332,62 @@ class VideoDetailActivity : FragmentActivity() {
         }
         stats.addView(label("${compact(video.viewCount)}播放", 12f, false, secondaryColor()))
         stats.addView(label("  ·  ${compact(video.danmakuCount)}弹幕", 12f, false, secondaryColor()))
+        if (video.replyCount > 0L) {
+            stats.addView(label("  ·  ${compact(video.replyCount)}评论", 12f, false, secondaryColor()))
+        }
         stats.addView(label("  ·  ${formatDate(video.publishTime)}", 12f, false, secondaryColor()))
         content.addView(stats)
 
-        // Original action strip order: like, dislike, coin, favorite, cache, later, share.
+        // Original PiliPlus action order: like, dislike, coin, favorite, cache, later, share.
+        if (actionCountsAid != video.aid) {
+            actionCountsAid = video.aid
+            currentLikeCount = video.likeCount
+            currentCoinCount = video.coinCount
+            currentFavoriteCount = video.favoriteCount
+            currentShareCount = video.shareCount
+            relationState = VideoRelationState()
+        }
+        actionCountViews.clear()
+        actionIconViews.clear()
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             setPadding(0, dp(13), 0, dp(12))
         }
-        val actionItems = listOf(
-            "♡" to "点赞\n${compact(video.likeCount)}",
-            "⌄" to "点踩",
-            "B" to "投币\n${compact(video.coinCount)}",
-            "☆" to "收藏\n${compact(video.favoriteCount)}",
-            "↓" to "缓存",
-            "◷" to "再看",
-            "↗" to "分享\n${compact(video.shareCount)}",
+        val actionLabels = listOf(
+            "点赞" to compact(currentLikeCount),
+            "点踩" to "",
+            "投币" to compact(currentCoinCount),
+            "收藏" to compact(currentFavoriteCount),
+            "缓存" to "",
+            if (relationState.watchLater) "已添加" else "再看" to "",
+            "分享" to compact(currentShareCount),
         )
-        actionItems.forEachIndexed { index, item ->
+        val actionGlyphs = listOf("♡", "⌄", "B", "☆", "↓", "◷", "↗")
+        actionLabels.forEachIndexed { index, item ->
             val cell = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 isClickable = true
                 isFocusable = true
-                setOnClickListener {
-                    when (index) {
-                        6 -> copyText("https://www.bilibili.com/video/${video.bvid}")
-                        else -> toast("${item.second.substringBefore('\n')}功能正在迁移")
+                setOnClickListener { onDetailAction(index, video) }
+                if (index == 0) {
+                    setOnLongClickListener {
+                        performTriple(video)
+                        true
                     }
                 }
             }
-            cell.addView(label(item.first, 22f, false, textColor()))
-            cell.addView(label(item.second.substringAfter("\n", ""), 10f, false, secondaryColor()).apply {
-                if (!item.second.contains("\n")) text = item.second
-            })
+            val glyph = label(actionGlyphs[index], 22f, false, actionColor(index))
+            val value = label(item.second.ifBlank { item.first }, 10f, false, secondaryColor())
+            cell.addView(glyph)
+            cell.addView(value)
+            actionIconViews[index] = glyph
+            actionCountViews[index] = value
             actions.addView(cell, LinearLayout.LayoutParams(0, dp(58), 1f))
         }
         content.addView(actions)
+        updateActionViews(video)
         content.addView(divider())
 
         // Expandable description and identifiers, mirroring the original intro panel.
@@ -377,8 +415,17 @@ class VideoDetailActivity : FragmentActivity() {
         ids.addView(aidText)
         content.addView(ids, margin(top = 5, bottom = 8))
 
+        tagsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            visibility = View.GONE
+        }
+        content.addView(tagsContainer, margin(bottom = 7))
+        renderTags()
+
         if (video.pages.size > 1) {
-            content.addView(sectionTitle("选集"))
+            content.addView(sectionTitle("选集（共${video.pages.size}P）").apply {
+                setOnClickListener { showAllParts(video) }
+            })
             val horizontal = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             video.pages.forEach { page ->
@@ -395,10 +442,7 @@ class VideoDetailActivity : FragmentActivity() {
                     }
                     setOnClickListener {
                         if (selectedCid == page.cid) return@setOnClickListener
-                        selectedCid = page.cid
-                        resetPlaybackForNewRequest()
-                        renderDetail(video)
-                        loadStream()
+                        selectPart(video, page.cid)
                     }
                 }
                 row.addView(item, LinearLayout.LayoutParams(dp(150), dp(76)).apply {
