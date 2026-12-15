@@ -18,6 +18,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -63,6 +64,14 @@ class VideoDetailActivity : FragmentActivity() {
     private lateinit var toolbarView: View
     private lateinit var detailScrollView: View
     private lateinit var content: LinearLayout
+    private lateinit var introScrollView: ScrollView
+    private lateinit var commentsScrollView: ScrollView
+    private lateinit var commentsContent: LinearLayout
+    private lateinit var detailTabContainer: FrameLayout
+    private lateinit var introTabButton: TextView
+    private lateinit var commentsTabButton: TextView
+    private var selectedDetailTab = 0
+    private var currentPositionMs = 0L
     private lateinit var status: TextView
     private lateinit var titleView: TextView
     private lateinit var introView: TextView
@@ -182,6 +191,7 @@ class VideoDetailActivity : FragmentActivity() {
                     durationMs: Long,
                 ) {
                     if (!canUpdateUi()) return
+                    currentPositionMs = positionMs
                     if (lastLoggedBuffering != buffering || lastLoggedPaused != paused) {
                         AppDiagnostics.log(
                             "PLAYBACK_STATE",
@@ -226,14 +236,69 @@ class VideoDetailActivity : FragmentActivity() {
         normalPlayerHeight = dp(220)
         root.addView(playerView, LinearLayout.LayoutParams(-1, normalPlayerHeight))
 
-        val scroll = ScrollView(this).apply { clipToPadding = false }
-        detailScrollView = scroll
+        val detailBody = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bgColor())
+        }
+        val tabs = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, dp(12), 0)
+        }
+        introTabButton = label("简介", 13f, true, textColor()).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(12), 0, dp(12), 0)
+            setOnClickListener { setDetailTab(0) }
+        }
+        commentsTabButton = label("评论", 13f, false, secondaryColor()).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(12), 0, dp(12), 0)
+            setOnClickListener { setDetailTab(1) }
+        }
+        tabs.addView(introTabButton, LinearLayout.LayoutParams(dp(62), dp(44)))
+        tabs.addView(commentsTabButton, LinearLayout.LayoutParams(dp(70), dp(44)))
+        val tabSpacer = View(this)
+        tabs.addView(tabSpacer, LinearLayout.LayoutParams(0, 1, 1f))
+        val shootDanmaku = TextView(this).apply {
+            text = "发弹幕"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(0xff00a1d6.toInt())
+            setPadding(dp(10), 0, dp(4), 0)
+            setOnClickListener { showDanmakuComposer() }
+        }
+        tabs.addView(shootDanmaku, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            dp(44),
+        ))
+        detailBody.addView(tabs)
+
+        detailTabContainer = FrameLayout(this)
+        introScrollView = ScrollView(this).apply {
+            clipToPadding = false
+            isFillViewport = true
+        }
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(12), dp(16), dp(28))
         }
-        scroll.addView(content)
-        root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        introScrollView.addView(content)
+        commentsScrollView = ScrollView(this).apply {
+            clipToPadding = false
+            isFillViewport = true
+            visibility = View.GONE
+        }
+        commentsContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(28))
+        }
+        commentsScrollView.addView(commentsContent)
+        detailTabContainer.addView(introScrollView, FrameLayout.LayoutParams(-1, -1))
+        detailTabContainer.addView(commentsScrollView, FrameLayout.LayoutParams(-1, -1))
+        detailBody.addView(detailTabContainer, LinearLayout.LayoutParams(-1, 0, 1f))
+        detailScrollView = detailBody
+        root.addView(detailBody, LinearLayout.LayoutParams(-1, 0, 1f))
+        setDetailTab(0)
         status = TextView(this).apply {
             textSize = 12f
             gravity = Gravity.CENTER
@@ -935,7 +1000,31 @@ class VideoDetailActivity : FragmentActivity() {
             .show()
     }
 
+    private fun setDetailTab(index: Int) {
+        selectedDetailTab = index.coerceIn(0, 1)
+        if (!::introScrollView.isInitialized) return
+        introScrollView.visibility = if (selectedDetailTab == 0) View.VISIBLE else View.GONE
+        commentsScrollView.visibility = if (selectedDetailTab == 1) View.VISIBLE else View.GONE
+        introTabButton.setTextColor(if (selectedDetailTab == 0) textColor() else secondaryColor())
+        commentsTabButton.setTextColor(if (selectedDetailTab == 1) textColor() else secondaryColor())
+        introTabButton.setTypeface(null, if (selectedDetailTab == 0) Typeface.BOLD else Typeface.NORMAL)
+        commentsTabButton.setTypeface(null, if (selectedDetailTab == 1) Typeface.BOLD else Typeface.NORMAL)
+        if (selectedDetailTab == 1 && comments.isEmpty() && !commentsLoading &&
+            commentsError == null
+        ) {
+            detail?.let { loadComments(it, append = false) }
+        }
+    }
+
+    private fun updateCommentsTabTitle() {
+        if (!::commentsTabButton.isInitialized) return
+        commentsTabButton.text = if (commentsTotalCount > 0L) {
+            "评论 ${compact(commentsTotalCount)}"
+        } else "评论"
+    }
+
     private fun renderCommentsSection(video: VideoDetail) {
+        commentsContent.removeAllViews()
         if (commentsAid != video.aid) {
             commentsAid = video.aid
             comments.clear()
@@ -948,7 +1037,8 @@ class VideoDetailActivity : FragmentActivity() {
         commentsHeader = sectionTitle(
             if (commentsTotalCount > 0L) "评论（${compact(commentsTotalCount)}）" else "评论"
         )
-        content.addView(commentsHeader)
+        updateCommentsTabTitle()
+        commentsContent.addView(commentsHeader)
         val composeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -979,11 +1069,11 @@ class VideoDetailActivity : FragmentActivity() {
             ViewGroup.LayoutParams.WRAP_CONTENT,
             dp(42),
         ).apply { leftMargin = dp(6) })
-        content.addView(composeRow)
+        commentsContent.addView(composeRow)
         commentsContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
-        content.addView(commentsContainer)
+        commentsContent.addView(commentsContainer)
         renderCommentItems()
         if (comments.isEmpty() && !commentsLoading && commentsError == null) {
             loadComments(video, append = false)
@@ -1063,6 +1153,7 @@ class VideoDetailActivity : FragmentActivity() {
                     commentsHasMore = false
                     commentsError = null
                     commentsHeader?.text = "评论（${compact(commentsTotalCount)}）"
+                    updateCommentsTabTitle()
                     toast("评论发表成功")
                     loadComments(video, append = false)
                 }.onFailure {
@@ -1102,6 +1193,7 @@ class VideoDetailActivity : FragmentActivity() {
                     commentsHeader?.text = if (commentsTotalCount > 0L) {
                         "评论（${compact(commentsTotalCount)}）"
                     } else "评论"
+                    updateCommentsTabTitle()
                     commentsError = null
                     AppDiagnostics.log(
                         "DETAIL_COMMENTS",
