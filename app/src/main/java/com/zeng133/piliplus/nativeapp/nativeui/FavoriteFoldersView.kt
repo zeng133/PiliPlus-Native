@@ -215,7 +215,7 @@ class FavoriteFoldersView(
         override fun onBindViewHolder(holder: FolderHolder, position: Int) {
             val item = items[position]
             holder.title.text = item.title
-            holder.intro.text = item.intro.ifBlank { if (item.attr and 1 == 0) "公开收藏夹" else "私人收藏夹" }
+            holder.intro.text = item.intro.ifBlank { if ((item.attr and 1) == 0) "公开收藏夹" else "私人收藏夹" }
             holder.count.text = "${item.mediaCount} 个内容"
             images.load(item.cover, holder.cover, holder.cover.width.takeIf { it > 0 } ?: dp(132))
             holder.itemView.setOnClickListener { onClick(item) }
