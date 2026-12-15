@@ -278,6 +278,11 @@ class FlutterPlaybackView @JvmOverloads constructor(
      * from any thread.
      */
     private fun onCommandMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        if (call.method == "diagnostic") {
+            AppDiagnostics.log("FLUTTER_PLAYER_BG", call.arguments?.toString().orEmpty())
+            result.success(null)
+            return
+        }
         if (call.method != "pollCommand") {
             result.notImplemented()
             return
