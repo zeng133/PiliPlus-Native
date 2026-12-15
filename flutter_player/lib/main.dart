@@ -438,7 +438,10 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       _mpvErrorRecoveryTimer = null;
       _pendingMpvError = null;
       if (error == null) return;
-      if (_positionMs > 0 || (_playing && !_buffering && _durationMs > 0)) {
+      // Only elapsed media position confirms decoding/playback recovery.
+      // MPV may report playing=true and a known duration even while the
+      // MediaCodec output Surface is still unavailable.
+      if (_positionMs > 0) {
         _logDiagnostic(
           'MPV_ERROR ignored after recovery generation=$generation positionMs=$_positionMs durationMs=$_durationMs'
         );
