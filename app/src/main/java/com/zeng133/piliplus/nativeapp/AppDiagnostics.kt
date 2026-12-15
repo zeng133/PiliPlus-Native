@@ -43,7 +43,14 @@ object AppDiagnostics {
     @Volatile private var enabled = false
     @Volatile private var appContext: Context? = null
 
-    private val mainHandler = Handler(Looper.getMainLooper())
+    // An asynchronous watchdog message bypasses Choreographer synchronization barriers.
+    private val watchdogHandler = Handler(
+        Looper.getMainLooper(),
+        Handler.Callback { message ->
+            (message.obj as? CountDownLatch)?.countDown()
+            true
+        }
+    )
     private val writerExecutor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "PiliPlus-log-writer").apply { isDaemon = true }
     }
@@ -109,7 +116,7 @@ object AppDiagnostics {
                     info.traceInputStream?.use { input ->
                         val output = java.io.ByteArrayOutputStream()
                         val buffer = ByteArray(4096)
-                        var remaining = 48 * 1024
+                        var remaining = 256 * 1024
                         while (remaining > 0) {
                             val read = input.read(buffer, 0, minOf(buffer.size, remaining))
                             if (read <= 0) break
@@ -120,7 +127,7 @@ object AppDiagnostics {
                     }.orEmpty()
                 }.getOrElse { "Unable to read system trace: ${it.message}" }
                 if (trace.isNotBlank()) {
-                    log("PROCESS_EXIT_TRACE", "previous process system trace:\\n${trace.take(48 * 1024)}")
+                    log("PROCESS_EXIT_TRACE", "previous process system trace:\\n${trace.take(256 * 1024)}")
                 }
                 prefs.edit().putLong(KEY_LAST_EXIT_TIMESTAMP, info.timestamp).apply()
             }
@@ -254,9 +261,13 @@ object AppDiagnostics {
             if (!enabled) return@scheduleWithFixedDelay
             val sentAt = SystemClock.elapsedRealtime()
             val acknowledged = CountDownLatch(1)
-            mainHandler.post { acknowledged.countDown() }
-            val responsive = runCatching { acknowledged.await(1500, TimeUnit.MILLISECONDS) }
-                .getOrDefault(true)
+            val ping = watchdogHandler.obtainMessage(0, acknowledged).apply {
+                isAsynchronous = true
+            }
+            val posted = watchdogHandler.sendMessage(ping)
+            val responsive = posted && runCatching {
+                acknowledged.await(1500, TimeUnit.MILLISECONDS)
+            }.getOrDefault(true)
             if (!responsive) {
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastWatchdogReportAt >= 5000) {
@@ -280,8 +291,10 @@ object AppDiagnostics {
                         }
                     log(
                         "ANR_WATCHDOG",
-                        "main looper delayed for at least ${now - sentAt}ms; " +
-                            "mainThreadState=${mainThread.state}\nMAIN THREAD STACK:\n$mainStack" +
+                        "main looper did not acknowledge asynchronous watchdog ping within 1500ms; " +
+                            "elapsedMs=${now - sentAt} messagePosted=$posted " +
+                            "mainThreadState=${mainThread.state} mainThreadAlive=${mainThread.isAlive}\n" +
+                            "MAIN THREAD STACK:\n$mainStack" +
                             if (relatedStacks.isBlank()) "" else "\nRELATED THREAD STACKS:\n$relatedStacks"
                     )
                 }
