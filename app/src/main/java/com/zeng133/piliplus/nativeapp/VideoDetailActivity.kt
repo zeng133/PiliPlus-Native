@@ -302,7 +302,7 @@ class VideoDetailActivity : FragmentActivity() {
         ownerText.addView(label(video.ownerName.ifBlank { "UP主" }, 14f, true))
         ownerText.addView(label("UID ${video.ownerMid}", 11f, false, secondaryColor()))
         ownerRow.addView(ownerText, LinearLayout.LayoutParams(0, dp(48), 1f))
-        ownerMetaView = label(
+        val ownerMeta = label(
             buildString {
                 append("UID ${video.ownerMid}")
                 if (ownerStats.followerCount > 0L) append(" · ${compact(ownerStats.followerCount)}粉丝")
@@ -312,8 +312,9 @@ class VideoDetailActivity : FragmentActivity() {
             false,
             secondaryColor(),
         )
+        ownerMetaView = ownerMeta
         ownerText.removeViewAt(1)
-        ownerText.addView(ownerMetaView)
+        ownerText.addView(ownerMeta)
         val follow = Button(this).apply {
             isAllCaps = false
             textSize = 12f
@@ -708,6 +709,7 @@ class VideoDetailActivity : FragmentActivity() {
 
     private fun toggleDislike(video: VideoDetail) {
         val next = !relationState.disliked
+        val wasLiked = relationState.liked
         performDetailAction(if (next) "点踩成功" else "已取消点踩", {
             actionRepository.toggleDislike(video.aid, next, sessions.activeAccountId())
         }) {
@@ -715,20 +717,29 @@ class VideoDetailActivity : FragmentActivity() {
                 disliked = next,
                 liked = if (next) false else relationState.liked,
             )
-            if (next && relationState.liked) currentLikeCount = (currentLikeCount - 1).coerceAtLeast(0)
+            if (next && wasLiked) currentLikeCount = (currentLikeCount - 1).coerceAtLeast(0)
         }
     }
 
     private fun showCoinDialog(video: VideoDetail) {
+        val remaining = (2 - relationState.coinCount).coerceIn(0, 2)
+        if (remaining <= 0) {
+            toast("这个视频已经投满两枚硬币")
+            return
+        }
+        val options = if (remaining == 1) arrayOf("投 1 枚硬币") else
+            arrayOf("投 1 枚硬币", "投 2 枚硬币")
         AlertDialog.Builder(this)
             .setTitle("投币")
-            .setItems(arrayOf("投 1 枚硬币", "投 2 枚硬币")) { _, which ->
+            .setItems(options) { _, which ->
                 val count = which + 1
                 performDetailAction("投币成功", {
                     actionRepository.addCoin(video.aid, count, false, sessions.activeAccountId())
                 }) {
                     currentCoinCount += count
-                    relationState = relationState.copy(coinCount = relationState.coinCount + count)
+                    relationState = relationState.copy(
+                        coinCount = (relationState.coinCount + count).coerceAtMost(2)
+                    )
                 }
             }
             .setNegativeButton("取消", null)
@@ -736,9 +747,19 @@ class VideoDetailActivity : FragmentActivity() {
     }
 
     private fun performTriple(video: VideoDetail) {
-        performDetailAction("已提交一键三连", {
+        val previous = relationState
+        performDetailAction("一键三连成功", {
             actionRepository.triple(video.aid, video.bvid, sessions.activeAccountId())
         }) {
+            if (!previous.liked) currentLikeCount++
+            if (previous.coinCount < 2) currentCoinCount += (2 - previous.coinCount)
+            if (!previous.favorited) currentFavoriteCount++
+            relationState = relationState.copy(
+                liked = true,
+                disliked = false,
+                coinCount = 2,
+                favorited = true,
+            )
             extrasLoadedAid = 0L
             loadDetailExtras(video, forceRelation = true)
         }
