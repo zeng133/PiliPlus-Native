@@ -73,9 +73,6 @@ class VideoDetailActivity : FragmentActivity() {
     private var commentsLoadingAid = 0L
     private var playbackCandidates: List<Pair<MediaStream, MediaStream?>> = emptyList()
     private var playbackCandidateIndex = 0
-    private val testedSingleTrackUrls = HashSet<String>()
-    private var singleTrackProbeInProgress = false
-    private var activeSingleTrackFallback = false
     private var legacyPlaybackCandidates: List<List<MediaStream>> = emptyList()
     private var legacyPlaybackIndex = 0
     private var activePlaybackQuality = 80
@@ -141,7 +138,6 @@ class VideoDetailActivity : FragmentActivity() {
                     loadDanmakuForPosition(positionMs)
                     status.text = when {
                         buffering -> "正在缓冲…"
-                        activeSingleTrackFallback && durationMs > 0L -> "视频单轨已经打开（无音频，正在用于定位 EDL 音视频合流问题）"
                         durationMs > 0L && status.text.startsWith("正在缓冲") -> ""
                         else -> status.text
                     }
@@ -457,9 +453,6 @@ class VideoDetailActivity : FragmentActivity() {
         stream = null
         playbackCandidates = emptyList()
         legacyPlaybackCandidates = emptyList()
-        testedSingleTrackUrls.clear()
-        singleTrackProbeInProgress = false
-        activeSingleTrackFallback = false
         playbackCandidateIndex = 0
         legacyPlaybackIndex = 0
         if (::playerView.isInitialized) runCatching { playerView.stop() }
@@ -682,8 +675,6 @@ class VideoDetailActivity : FragmentActivity() {
     private fun playCandidate(index: Int) {
         val pair = playbackCandidates.getOrNull(index) ?: return
         playbackCandidateIndex = index
-        singleTrackProbeInProgress = false
-        activeSingleTrackFallback = false
         status.text = "正在缓冲：${qualityName(activePlaybackQuality)}（线路 ${index + 1}/${playbackCandidates.size}）"
         AppDiagnostics.log(
             "PLAYBACK_START",
@@ -691,17 +682,11 @@ class VideoDetailActivity : FragmentActivity() {
         )
         AppDiagnostics.logSafeUrl("PLAYBACK_VIDEO_URL", pair.first.url)
         pair.second?.url?.let { AppDiagnostics.logSafeUrl("PLAYBACK_AUDIO_URL", it) }
+        AppDiagnostics.log(
+            "PLAYBACK_AUDIO",
+            "candidate hasAudio=${pair.second != null} audioId=${pair.second?.id} audioCodec=${pair.second?.codecs} audioUrlLength=${pair.second?.url?.length ?: 0}"
+        )
         playerView.playNetwork(pair.first.url, pair.second?.url)
-    }
-
-    /** Open the current video URL without the audio EDL stream to isolate CDN access from EDL/audio failures. */
-    private fun playSingleTrackProbe(url: String) {
-        singleTrackProbeInProgress = true
-        activeSingleTrackFallback = true
-        status.text = "正在缓冲：视频单轨诊断（无音频）"
-        AppDiagnostics.log("PLAYBACK_START", "single-track video probe urlLength=${url.length}")
-        AppDiagnostics.logSafeUrl("PLAYBACK_VIDEO_URL", url)
-        playerView.playNetwork(url, null, "单视频轨诊断")
     }
 
     /** Original PiliPlus uses durl when the playurl response has no DASH streams. */
@@ -745,21 +730,20 @@ class VideoDetailActivity : FragmentActivity() {
         }
         if (playbackCandidates.isEmpty()) return false
 
-        // If the single-track probe itself failed, resume with the next DASH pair.
-        if (singleTrackProbeInProgress) {
-            singleTrackProbeInProgress = false
-            activeSingleTrackFallback = false
-        } else {
-            // Probe the current video URL without audio. If it opens, the CDN is reachable
-            // and the remaining failure is in DASH EDL/audio stream handling.
-            val currentVideoUrl = playbackCandidates.getOrNull(playbackCandidateIndex)?.first?.url
-            if (!currentVideoUrl.isNullOrBlank() && testedSingleTrackUrls.add(currentVideoUrl)) {
-                return runCatching { playSingleTrackProbe(currentVideoUrl); true }.getOrDefault(false)
-            }
-        }
-
+        // Never promote a deliberately muted video-only probe as a successful
+        // playback result. Keep a paired DASH audio track for every retry.
         val next = playbackCandidateIndex + 1
-        if (next >= playbackCandidates.size) return false
+        if (next >= playbackCandidates.size) {
+            AppDiagnostics.log(
+                "PLAYBACK_RETRY",
+                "all audio-enabled DASH candidates exhausted count=${playbackCandidates.size}"
+            )
+            return false
+        }
+        AppDiagnostics.log(
+            "PLAYBACK_RETRY",
+            "switching to audio-enabled DASH candidate=${next + 1}/${playbackCandidates.size}"
+        )
         return runCatching { playCandidate(next); true }.getOrDefault(false)
     }
 
