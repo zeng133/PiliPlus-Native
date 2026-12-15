@@ -4,3 +4,7 @@
 -keep class com.alexmercerind.media_kit_video.MediaKitVideoPlugin { *; }
 -keep class com.alexmercerind.media_kit_libs_android_video.MediaKitLibsAndroidVideoPlugin { *; }
 -keep class com.alexmercerind.mediakitandroidhelper.MediaKitAndroidHelper { *; }
+
+# FlutterEngine resolves the module's generated registrant reflectively.
+-keep class io.flutter.plugins.GeneratedPluginRegistrant { *; }
+-keep class com.zeng133.piliplus_player.GeneratedPluginRegistrant { *; }
