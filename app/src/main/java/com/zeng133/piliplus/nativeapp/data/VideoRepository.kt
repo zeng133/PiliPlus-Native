@@ -401,6 +401,7 @@ class VideoRepository(private val http: BiliHttpClient) {
         aid: Long,
         accountId: String? = null,
         offset: String = "",
+        ownerMid: Long = 0L,
     ): VideoCommentPage {
         val pagination = JSONObject().put("offset", offset).toString()
         val response = http.get(
@@ -440,8 +441,7 @@ class VideoRepository(private val http: BiliHttpClient) {
                             publishTime = item.optLong("ctime"),
                             mid = member.optLong("mid"),
                             floor = item.optLong("floor"),
-                            isUp = member.optBoolean("is_senior_member") ||
-                                item.optJSONObject("up_action")?.optBoolean("like") == true,
+                            isUp = ownerMid > 0L && member.optLong("mid") == ownerMid,
                         )
                     )
                 }
