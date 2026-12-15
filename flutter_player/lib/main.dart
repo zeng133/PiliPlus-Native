@@ -87,11 +87,30 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       try {
         await _channel.invokeMethod<void>('ready');
         _startHostCommandLoop();
+        // Cold-start MPV and the Android video output plugin while the
+        // detail page is still loading metadata. The first hostPlay then
+        // reuses this fully initialized player instead of racing startup.
+        unawaited(_warmUpPlayer());
       } catch (error) {
         debugPrint('Unable to notify Android host that Flutter is ready: $error');
         _logDiagnostic('COMMAND_LOOP unable to announce ready: $error');
       }
     });
+  }
+
+  Future<void> _warmUpPlayer() async {
+    if (_hostDisposed) return;
+    final warmup = Stopwatch()..start();
+    _logDiagnostic('PLAYER_WARMUP begin');
+    try {
+      await _ensurePlayer();
+      if (_hostDisposed) return;
+      _logDiagnostic('PLAYER_WARMUP completed elapsedMs=${warmup.elapsedMilliseconds}');
+    } catch (error, stack) {
+      // Do not begin a silent video-only fallback. The first real play
+      // request will retry initialization and report the concrete failure.
+      _logDiagnostic('PLAYER_WARMUP failed elapsedMs=${warmup.elapsedMilliseconds}: $error\\n$stack');
+    }
   }
 
   Future<void> _loadSystemLevels() async {
@@ -206,6 +225,13 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         }
       }));
       _subscriptions.add(player.stream.tracks.listen((tracks) {
+        final audioSummary = tracks.audio
+            .map((track) => '${track.id}:${track.codec}:selected=${track.selected}')
+            .join(',');
+        final selectedAudio = tracks.audio.where((track) => track.selected).map((track) => track.id).join(',');
+        _logDiagnostic(
+          'MPV_TRACKS audioCount=${tracks.audio.length} selectedAudio=$selectedAudio audio=[${audioSummary}]'
+        );
         _channel.invokeMethod<void>('tracks', <String, Object?>{
           'audio': tracks.audio.map(_serializeTrack).toList(),
           'sub': tracks.subtitle.map(_serializeTrack).toList(),
@@ -466,7 +492,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       _logDiagnostic('MPV_OPEN stop begin');
       await player.stop();
       _logDiagnostic('MPV_OPEN stop completed elapsedMs=${openStopwatch.elapsedMilliseconds}');
-      _logDiagnostic('MPV_OPEN open begin kind=$kind sourceLength=${source.length} videoUrlLength=${(args['videoUrl']?.toString() ?? '').length} audioUrlLength=${(args['audioUrl']?.toString() ?? '').length}');
+      _logDiagnostic('MPV_OPEN open begin kind=$kind sourceLength=${source.length} videoUrlLength=${(args['videoUrl']?.toString() ?? '').length} audioUrlLength=${(args['audioUrl']?.toString() ?? '').length} audioRequested=${(args['audioUrl']?.toString() ?? '').isNotEmpty}');
       await player.open(Media(source, extras: extras), play: false);
       _logDiagnostic('MPV_OPEN open completed elapsedMs=${openStopwatch.elapsedMilliseconds}');
       if (generation != _loadGeneration) {
@@ -476,6 +502,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       _logDiagnostic('MPV_OPEN play begin');
       await player.play();
       _logDiagnostic('MPV_OPEN play completed totalElapsedMs=${openStopwatch.elapsedMilliseconds}');
+      _logDiagnostic('MPV_AUDIO open accepted audioRequested=${(args['audioUrl']?.toString() ?? '').isNotEmpty}');
 
       _loadTimeoutTimer = Timer(const Duration(seconds: 20), () {
         if (!mounted || generation != _loadGeneration) return;
