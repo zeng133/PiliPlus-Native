@@ -21,6 +21,9 @@ import com.zeng133.piliplus.nativeapp.account.AccountRepository
 import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
 import com.zeng133.piliplus.nativeapp.account.LoginActivity
 import com.zeng133.piliplus.nativeapp.data.RecommendationRepository
+import com.zeng133.piliplus.nativeapp.data.FavoriteRepository
+import com.zeng133.piliplus.nativeapp.model.FavoriteFolder
+import com.zeng133.piliplus.nativeapp.nativeui.FavoriteFoldersView
 import com.zeng133.piliplus.nativeapp.model.VideoItem
 import com.zeng133.piliplus.nativeapp.nativeui.RecommendationFeedView
 import com.zeng133.piliplus.nativeapp.network.BiliHttpClient
@@ -32,7 +35,7 @@ class MainActivity : Activity() {
     private val tabs = listOf(
         Tab("首页", "推荐视频"),
         Tab("动态", "动态功能正在迁移"),
-        Tab("收藏", "收藏功能正在迁移"),
+        Tab("收藏", "视频收藏夹"),
         Tab("我的", "账户与个人中心")
     )
 
@@ -43,10 +46,18 @@ class MainActivity : Activity() {
     private lateinit var http: BiliHttpClient
     private lateinit var accountRepository: AccountRepository
     private lateinit var recommendationRepository: RecommendationRepository
+    private lateinit var favoriteRepository: FavoriteRepository
     private val io = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var feedView: RecommendationFeedView? = null
+    private var favoriteFoldersView: FavoriteFoldersView? = null
+    private val favoriteFolders = ArrayList<FavoriteFolder>()
+    private var favoriteFoldersLoading = false
+    private var favoriteFoldersLoaded = false
+    private var favoriteFoldersHasMore = true
+    private var favoriteFoldersNextPage = 1
+    private var favoriteAccountId: String? = null
     private var selectedTab = 0
     private var nextFreshIndex = 0
     private var isLoading = false
@@ -72,6 +83,7 @@ class MainActivity : Activity() {
         http = BiliHttpClient(sessions)
         accountRepository = AccountRepository(sessions, http)
         recommendationRepository = RecommendationRepository(http)
+        favoriteRepository = FavoriteRepository(http)
 
         selectedTab = savedInstanceState?.getInt("selected_tab") ?: 0
         renderTabs()
@@ -82,6 +94,14 @@ class MainActivity : Activity() {
         super.onResume()
         // SearchActivity sits above MainActivity. Reattach the retained feed
         // defensively when returning from another Activity; never recreate it.
+        if (::contentContainer.isInitialized && selectedTab == 2 && ::sessions.isInitialized) {
+            val activeId = sessions.activeAccountId()
+            if (activeId.isNullOrBlank()) {
+                favoriteFoldersView?.showLoginRequired()
+            } else if (!favoriteFoldersLoaded || favoriteAccountId != activeId) {
+                loadFavoriteFolders(refresh = true)
+            }
+        }
         if (::contentContainer.isInitialized && selectedTab == 0) {
             val feed = feedView
             if (feed != null && feed.parent !== contentContainer) {
@@ -121,7 +141,11 @@ class MainActivity : Activity() {
     private fun selectTab(index: Int) {
         selectedTab = index.coerceIn(tabs.indices)
         val tab = tabs[selectedTab]
-        toolbarTitle.text = if (selectedTab == 0) "推荐" else tab.title
+        toolbarTitle.text = when (selectedTab) {
+            0 -> "推荐"
+            2 -> "收藏"
+            else -> tab.title
+        }
         for (i in 0 until bottomNavigation.childCount) {
             val item = bottomNavigation.getChildAt(i) as TextView
             val selected = i == selectedTab
@@ -141,6 +165,20 @@ class MainActivity : Activity() {
                 val activeId = sessions.activeAccountId()
                 if ((!hasLoaded || activeId != lastLoadedAccountId) && !isLoading) {
                     loadRecommendations(refresh = true)
+                }
+            }
+            2 -> {
+                val favorites = getOrCreateFavoriteFoldersView()
+                (favorites.parent as? android.view.ViewGroup)?.removeView(favorites)
+                contentContainer.addView(favorites, FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                ))
+                val activeId = sessions.activeAccountId()
+                if (activeId.isNullOrBlank()) {
+                    favorites.showLoginRequired()
+                } else if ((!favoriteFoldersLoaded || favoriteAccountId != activeId) && !favoriteFoldersLoading) {
+                    loadFavoriteFolders(refresh = true)
                 }
             }
             3 -> renderAccountCenter()
@@ -174,6 +212,86 @@ class MainActivity : Activity() {
                 })
             }
         ).also { feedView = it }
+    }
+
+    private fun getOrCreateFavoriteFoldersView(): FavoriteFoldersView {
+        favoriteFoldersView?.let { return it }
+        return FavoriteFoldersView(
+            context = this,
+            onRefresh = { loadFavoriteFolders(refresh = true) },
+            onLoadMore = { loadFavoriteFolders(refresh = false) },
+            onFolderClick = { folder ->
+                val accountId = sessions.activeAccountId()
+                if (accountId.isNullOrBlank()) {
+                    Toast.makeText(this, "请先登录账号", Toast.LENGTH_SHORT).show()
+                } else {
+                    startActivity(Intent(this, FavoriteFolderActivity::class.java).apply {
+                        putExtra(FavoriteFolderActivity.EXTRA_MEDIA_ID, folder.id)
+                        putExtra(FavoriteFolderActivity.EXTRA_ACCOUNT_ID, accountId)
+                        putExtra(FavoriteFolderActivity.EXTRA_TITLE, folder.title)
+                    })
+                }
+            },
+            onLoginClick = {
+                startActivity(Intent(this, LoginActivity::class.java))
+            },
+        ).also { favoriteFoldersView = it }
+    }
+
+    private fun loadFavoriteFolders(refresh: Boolean) {
+        if (favoriteFoldersLoading) {
+            if (refresh) favoriteFoldersView?.setRefreshing(false)
+            return
+        }
+        val accountId = sessions.activeAccountId()
+        if (accountId.isNullOrBlank()) {
+            favoriteFoldersView?.showLoginRequired()
+            return
+        }
+        if (!refresh && !favoriteFoldersHasMore) return
+
+        favoriteFoldersLoading = true
+        val requestedPage = if (refresh || favoriteAccountId != accountId) 1 else favoriteFoldersNextPage
+        favoriteFoldersView?.setLoading(true)
+        if (refresh) favoriteFoldersView?.setRefreshing(true)
+
+        io.execute {
+            val result = runCatching {
+                favoriteRepository.loadFolders(
+                    accountId = accountId,
+                    page = requestedPage,
+                    pageSize = FAVORITE_PAGE_SIZE,
+                )
+            }
+            mainHandler.post {
+                if (isFinishing || isDestroyed) return@post
+                favoriteFoldersLoading = false
+                favoriteFoldersView?.setRefreshing(false)
+                favoriteFoldersView?.setLoading(false)
+                result.onSuccess { page ->
+                    if (refresh || favoriteAccountId != accountId) {
+                        favoriteFolders.clear()
+                        favoriteFoldersNextPage = 1
+                    }
+                    favoriteFolders.addAll(page.folders)
+                    favoriteFoldersNextPage = requestedPage + 1
+                    favoriteFoldersHasMore = page.hasMore
+                    favoriteFoldersLoaded = true
+                    favoriteAccountId = accountId
+                    favoriteFoldersView?.submit(favoriteFolders.toList(), append = false)
+                    AppDiagnostics.log(
+                        "FAVORITES",
+                        "folders loaded account=$accountId page=$requestedPage count=${page.folders.size} total=${page.totalCount} hasMore=${page.hasMore}"
+                    )
+                }.onFailure { error ->
+                    AppDiagnostics.log("FAVORITES", "folder load failed account=$accountId page=$requestedPage", error)
+                    favoriteFoldersView?.showError(
+                        "收藏夹加载失败：${error.message ?: "网络异常"}",
+                        hasContent = favoriteFolders.isNotEmpty(),
+                    )
+                }
+            }
+        }
     }
 
     private fun loadRecommendations(refresh: Boolean) {
@@ -446,6 +564,18 @@ class MainActivity : Activity() {
         hasLoaded = false
         lastLoadedAccountId = null
         feedView?.submit(emptyList(), append = false)
+
+        favoriteFolders.clear()
+        favoriteFoldersNextPage = 1
+        favoriteFoldersHasMore = true
+        favoriteFoldersLoaded = false
+        favoriteAccountId = null
+        favoriteFoldersView?.reset()
+        if (selectedTab == 2) {
+            val activeId = sessions.activeAccountId()
+            if (activeId.isNullOrBlank()) favoriteFoldersView?.showLoginRequired()
+            else loadFavoriteFolders(refresh = true)
+        }
     }
 
     private fun getColorCompat(colorId: Int): Int {
@@ -458,6 +588,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQUEST_DIAGNOSTIC_STORAGE = 4107
+        private const val FAVORITE_PAGE_SIZE = 20
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
