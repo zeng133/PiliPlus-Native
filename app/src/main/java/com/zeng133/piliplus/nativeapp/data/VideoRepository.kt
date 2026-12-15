@@ -7,6 +7,7 @@ import com.zeng133.piliplus.nativeapp.model.PlayQuality
 import com.zeng133.piliplus.nativeapp.model.PlayStream
 import com.zeng133.piliplus.nativeapp.model.VideoDetail
 import com.zeng133.piliplus.nativeapp.model.VideoComment
+import com.zeng133.piliplus.nativeapp.model.VideoCommentPage
 import com.zeng133.piliplus.nativeapp.model.DanmakuItem
 import com.zeng133.piliplus.nativeapp.model.DanmakuProtoParser
 import com.zeng133.piliplus.nativeapp.model.VideoPage
@@ -392,7 +393,16 @@ class VideoRepository(private val http: BiliHttpClient) {
     }
 
     /** Loads the first page of UGC comments using Bilibili's public reply endpoint. */
-    fun loadComments(aid: Long, accountId: String? = null, page: Int = 1): List<VideoComment> {
+    /**
+     * Loads the video reply list using the same pagination_str cursor used by
+     * PiliPlus' comment endpoint. An empty offset requests the first page.
+     */
+    fun loadComments(
+        aid: Long,
+        accountId: String? = null,
+        offset: String = "",
+    ): VideoCommentPage {
+        val pagination = JSONObject().put("offset", offset).toString()
         val response = http.get(
             "/x/v2/reply/main",
             accountId,
@@ -400,37 +410,53 @@ class VideoRepository(private val http: BiliHttpClient) {
                 "oid" to aid.toString(),
                 "type" to "1",
                 "mode" to "3",
-                "next" to "0",
-                "pn" to page.toString(),
-                "ps" to "20",
+                "pagination_str" to pagination,
+                "plat" to "1",
+                "seek_rpid" to "0",
             ),
         )
         val body = response.use { it.body?.string().orEmpty() }
-        if (!response.isSuccessful) throw IOException("Comments HTTP ${response.code}")
+        if (!response.isSuccessful) throw IOException("评论请求 HTTP ${response.code}")
         val root = JSONObject(body)
         if (root.optInt("code", -1) != 0) {
             throw IOException(root.optString("message", "评论加载失败"))
         }
-        val replies = root.optJSONObject("data")?.optJSONArray("replies")
-            ?: return emptyList()
-        return buildList {
-            for (i in 0 until replies.length()) {
-                val item = replies.optJSONObject(i) ?: continue
-                val member = item.optJSONObject("member") ?: JSONObject()
-                val content = item.optJSONObject("content") ?: JSONObject()
-                add(
-                    VideoComment(
-                        id = item.optLong("rpid"),
-                        username = member.optString("uname", "用户"),
-                        avatar = normalizeUrl(member.optString("avatar")),
-                        message = content.optString("message"),
-                        likeCount = item.optLong("like"),
-                        replyCount = item.optLong("rcount"),
-                        publishTime = item.optLong("ctime"),
+        val data = root.optJSONObject("data") ?: JSONObject()
+        val replies = data.optJSONArray("replies")
+        val comments = buildList {
+            if (replies != null) {
+                for (index in 0 until replies.length()) {
+                    val item = replies.optJSONObject(index) ?: continue
+                    val member = item.optJSONObject("member") ?: JSONObject()
+                    val content = item.optJSONObject("content") ?: JSONObject()
+                    add(
+                        VideoComment(
+                            id = item.optLong("rpid"),
+                            username = member.optString("uname", "用户"),
+                            avatar = normalizeUrl(member.optString("avatar")),
+                            message = content.optString("message"),
+                            likeCount = item.optLong("like"),
+                            replyCount = item.optLong("rcount"),
+                            publishTime = item.optLong("ctime"),
+                            mid = member.optLong("mid"),
+                            floor = item.optLong("floor"),
+                            isUp = member.optBoolean("is_senior_member") ||
+                                item.optJSONObject("up_action")?.optBoolean("like") == true,
+                        )
                     )
-                )
+                }
             }
         }
+        val cursor = data.optJSONObject("cursor") ?: JSONObject()
+        val replyCursor = cursor.optJSONObject("pagination_reply") ?: JSONObject()
+        val nextOffset = replyCursor.optString("next_offset")
+        val isEnd = replyCursor.optBoolean("is_end", nextOffset.isBlank())
+        return VideoCommentPage(
+            comments = comments,
+            nextOffset = nextOffset,
+            hasMore = !isEnd && nextOffset.isNotBlank(),
+            totalCount = cursor.optLong("all_count", data.optLong("count")),
+        )
     }
 
     private fun randomDmString(minLength: Int, maxLength: Int): String {
