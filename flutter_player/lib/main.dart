@@ -66,6 +66,9 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   Future<void>? _playerInitialization;
   bool _hostDisposed = false;
   bool _hostCommandLoopStarted = false;
+  Timer? _commandLoopHeartbeat;
+  int _commandPollCount = 0;
+  bool _commandPollPending = false;
 
   @override
   void initState() {
@@ -150,7 +153,6 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         player,
         configuration: const VideoControllerConfiguration(
           enableHardwareAcceleration: true,
-          androidAttachSurfaceAfterVideoParameters: false,
           hwdec: 'mediacodec,auto-safe',
         ),
       );
@@ -233,6 +235,12 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     if (_hostCommandLoopStarted || !mounted || _hostDisposed) return;
     _hostCommandLoopStarted = true;
     _logDiagnostic('COMMAND_LOOP started; waiting for native player commands');
+    _commandLoopHeartbeat?.cancel();
+    _commandLoopHeartbeat = Timer.periodic(const Duration(seconds: 5), (_) {
+      _logDiagnostic(
+        'COMMAND_LOOP heartbeat polls=$_commandPollCount pending=$_commandPollPending disposed=$_hostDisposed'
+      );
+    });
     unawaited(_runHostCommandLoop());
   }
 
@@ -240,9 +248,18 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     var emptyPolls = 0;
     while (mounted && !_hostDisposed) {
       try {
+        final pollId = ++_commandPollCount;
+        _commandPollPending = true;
+        if (pollId <= 3 || pollId % 10 == 0) {
+          _logDiagnostic('COMMAND_LOOP poll begin id=$pollId');
+        }
         final command = await _commandChannel.invokeMapMethod<String, dynamic>(
           'pollCommand',
         );
+        _commandPollPending = false;
+        if (pollId <= 3 || command != null || pollId % 10 == 0) {
+          _logDiagnostic('COMMAND_LOOP poll returned id=$pollId hasCommand=${command != null}');
+        }
         if (!mounted || _hostDisposed) break;
         if (command == null) {
           emptyPolls++;
@@ -266,11 +283,15 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
           _logDiagnostic('COMMAND_LOOP command=$method failed: $error\\n$stack');
         }));
       } catch (error, stack) {
+        _commandPollPending = false;
         if (!mounted || _hostDisposed) break;
         _logDiagnostic('COMMAND_LOOP poll failed: $error\\n$stack');
         await Future<void>.delayed(const Duration(milliseconds: 500));
       }
     }
+    _commandLoopHeartbeat?.cancel();
+    _commandLoopHeartbeat = null;
+    _commandPollPending = false;
     _hostCommandLoopStarted = false;
     _logDiagnostic('COMMAND_LOOP stopped');
   }
@@ -329,6 +350,8 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         break;
       case 'hostDispose':
         _hostDisposed = true;
+        _commandLoopHeartbeat?.cancel();
+        _commandLoopHeartbeat = null;
         _loadGeneration++;
         _hideControlsTimer?.cancel();
         _loadTimeoutTimer?.cancel();
