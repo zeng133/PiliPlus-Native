@@ -105,7 +105,7 @@ class FavoriteFolderActivity : Activity() {
         }
         adapter = VideoAdapter()
         recycler.adapter = adapter
-        refresh.addView(recycler, SwipeRefreshLayout.LayoutParams(
+        refresh.addView(recycler, ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
         body.addView(refresh, FrameLayout.LayoutParams(-1, -1))
