@@ -19,7 +19,6 @@ import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -78,6 +77,7 @@ class VideoDetailActivity : FragmentActivity() {
     private lateinit var introTabIndicator: View
     private lateinit var commentsTabIndicator: View
     private lateinit var danmakuToggleButton: TextView
+    private lateinit var commentFab: TextView
     private var danmakuEnabled = true
     private var selectedDetailTab = 0
     private var currentPositionMs = 0L
@@ -129,8 +129,6 @@ class VideoDetailActivity : FragmentActivity() {
     private var commentsContainer: LinearLayout? = null
     private var commentsHeader: TextView? = null
     private var commentsSortButton: TextView? = null
-    private var commentInput: EditText? = null
-    private var commentSubmitButton: Button? = null
     private var commentSubmitting = false
     private var playbackCandidates: List<Pair<MediaStream, MediaStream?>> = emptyList()
     private var playbackCandidateIndex = 0
@@ -349,6 +347,27 @@ class VideoDetailActivity : FragmentActivity() {
         commentsScrollView.addView(commentsContent)
         detailTabContainer.addView(introScrollView, FrameLayout.LayoutParams(-1, -1))
         detailTabContainer.addView(commentsScrollView, FrameLayout.LayoutParams(-1, -1))
+        commentFab = TextView(this).apply {
+            text = "✎"
+            textSize = 23f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            elevation = dp(6).toFloat()
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(0xff00a1d6.toInt())
+            }
+            visibility = View.GONE
+            contentDescription = "发表评论"
+            setOnClickListener { detail?.let(::showCommentComposer) }
+        }
+        detailTabContainer.addView(
+            commentFab,
+            FrameLayout.LayoutParams(dp(50), dp(50), Gravity.BOTTOM or Gravity.END).apply {
+                rightMargin = dp(20)
+                bottomMargin = dp(20)
+            },
+        )
         detailScrollView = detailTabContainer
         root.addView(
             detailTabContainer,
@@ -1180,6 +1199,7 @@ class VideoDetailActivity : FragmentActivity() {
         if (!::introScrollView.isInitialized) return
         introScrollView.visibility = if (selectedDetailTab == 0) View.VISIBLE else View.GONE
         commentsScrollView.visibility = if (selectedDetailTab == 1) View.VISIBLE else View.GONE
+        commentFab.visibility = if (selectedDetailTab == 1) View.VISIBLE else View.GONE
         updateDanmakuToggleButton()
         introTabButton.setTextColor(if (selectedDetailTab == 0) textColor() else secondaryColor())
         commentsTabButton.setTextColor(if (selectedDetailTab == 1) textColor() else secondaryColor())
@@ -1221,56 +1241,27 @@ class VideoDetailActivity : FragmentActivity() {
         val commentHeading = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(2), 0, dp(4))
         }
-        commentsHeader = sectionTitle(
-            if (commentsTotalCount > 0L) "评论（${compact(commentsTotalCount)}）" else "评论"
+        commentsHeader = label(
+            if (commentsSortMode == 3) "按热度排序" else "按时间排序",
+            13f,
+            false,
+            textColor(),
         )
-        commentsHeader?.let {
-            commentHeading.addView(it, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        }
+        commentHeading.addView(commentsHeader, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         commentsSortButton = label(
-            if (commentsSortMode == 3) "最热排序 ⇅" else "最新排序 ⇅",
-            11f,
+            if (commentsSortMode == 3) "最热 ⇅" else "最新 ⇅",
+            13f,
             false,
             secondaryColor(),
         ).apply {
-            setPadding(dp(8), dp(8), 0, dp(8))
+            setPadding(dp(8), dp(7), dp(2), dp(7))
             setOnClickListener { toggleCommentSort(video) }
         }
         commentHeading.addView(commentsSortButton)
         updateCommentsTabTitle()
         commentsContent.addView(commentHeading)
-        val composeRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(4), 0, dp(10))
-        }
-        commentInput = EditText(this).apply {
-            hint = "发一条友善的评论…"
-            textSize = 13f
-            minHeight = dp(42)
-            maxLines = 3
-            setTextColor(textColor())
-            setHintTextColor(secondaryColor())
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            background = android.graphics.drawable.GradientDrawable().apply {
-                cornerRadius = dp(8).toFloat()
-                setColor(cardColor())
-                setStroke(dp(1), if (isNight()) 0xff555555.toInt() else 0xffdddddd.toInt())
-            }
-        }
-        composeRow.addView(commentInput, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        commentSubmitButton = Button(this).apply {
-            text = "发布"
-            isAllCaps = false
-            minHeight = dp(40)
-            setOnClickListener { detail?.let(::submitComment) }
-        }
-        composeRow.addView(commentSubmitButton, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            dp(42),
-        ).apply { leftMargin = dp(6) })
-        commentsContent.addView(composeRow)
         commentsContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -1334,25 +1325,61 @@ class VideoDetailActivity : FragmentActivity() {
         commentsHasMore = false
         commentsError = null
         commentsTotalCount = video.replyCount
-        commentsSortButton?.text = if (commentsSortMode == 3) "最热排序 ⇅" else "最新排序 ⇅"
+        commentsSortButton?.text = if (commentsSortMode == 3) "最热 ⇅" else "最新 ⇅"
+        commentsHeader?.text = if (commentsSortMode == 3) "按热度排序" else "按时间排序"
         renderCommentItems()
         loadComments(video, append = false)
     }
 
-    private fun submitComment(video: VideoDetail) {
+    private fun showCommentComposer(video: VideoDetail) {
         if (commentSubmitting) return
-        val message = commentInput?.text?.toString()?.trim().orEmpty()
-        if (message.isBlank()) {
-            toast("先写点评论内容")
-            return
-        }
-        val accountId = sessions.activeAccountId()
-        if (accountId.isNullOrBlank()) {
+        if (sessions.activeAccountId().isNullOrBlank()) {
             toast("请先登录 Bilibili 账号")
             return
         }
+        val input = EditText(this).apply {
+            hint = "发一条友善的评论…"
+            textSize = 15f
+            minHeight = dp(46)
+            maxLines = 4
+            setTextColor(textColor())
+            setHintTextColor(secondaryColor())
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(8).toFloat()
+                setColor(cardColor())
+                setStroke(dp(1), if (isNight()) 0xff555555.toInt() else 0xffdddddd.toInt())
+            }
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("发表评论")
+            .setView(input)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("发布", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val message = input.text?.toString()?.trim().orEmpty()
+                if (message.isBlank()) {
+                    input.error = "评论内容不能为空"
+                    return@setOnClickListener
+                }
+                if (submitComment(video, message)) dialog.dismiss()
+            }
+        }
+        dialog.show()
+    }
+
+    private fun submitComment(video: VideoDetail, message: String): Boolean {
+        if (commentSubmitting) return false
+        val accountId = sessions.activeAccountId()
+        if (accountId.isNullOrBlank()) {
+            toast("请先登录 Bilibili 账号")
+            return false
+        }
         commentSubmitting = true
-        commentSubmitButton?.isEnabled = false
+        commentFab.isEnabled = false
+        commentFab.alpha = 0.55f
         io.execute {
             val result = runCatching {
                 actionRepository.addComment(video.aid, message, accountId)
@@ -1360,15 +1387,14 @@ class VideoDetailActivity : FragmentActivity() {
             main.post {
                 if (!canUpdateUi() || detail?.aid != video.aid) return@post
                 commentSubmitting = false
-                commentSubmitButton?.isEnabled = true
+                commentFab.isEnabled = true
+                commentFab.alpha = 1f
                 result.onSuccess {
-                    commentInput?.text?.clear()
                     commentsTotalCount += 1
                     comments.clear()
                     commentsNextOffset = ""
                     commentsHasMore = false
                     commentsError = null
-                    commentsHeader?.text = "评论（${compact(commentsTotalCount)}）"
                     updateCommentsTabTitle()
                     toast("评论发表成功")
                     loadComments(video, append = false)
@@ -1378,6 +1404,7 @@ class VideoDetailActivity : FragmentActivity() {
                 }
             }
         }
+        return true
     }
 
     private fun loadComments(video: VideoDetail, append: Boolean) {
