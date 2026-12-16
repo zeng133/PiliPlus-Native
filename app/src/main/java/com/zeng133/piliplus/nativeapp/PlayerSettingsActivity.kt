@@ -182,6 +182,7 @@ class PlayerSettingsActivity : Activity() {
         selectedValue: Int,
         onSelected: (Int) -> Unit,
     ) {
+        var currentValue = selectedValue
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -211,11 +212,12 @@ class PlayerSettingsActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         })
         row.setOnClickListener {
-            val selected = values.indexOf(selectedValue).coerceAtLeast(0)
+            val selected = values.indexOf(currentValue).coerceAtLeast(0)
             AlertDialog.Builder(this)
                 .setTitle(title)
                 .setSingleChoiceItems(labels, selected) { dialog, which ->
                     val value = values[which]
+                    currentValue = value
                     onSelected(value)
                     (row.getChildAt(1) as TextView).text = labels[which]
                     dialog.dismiss()
