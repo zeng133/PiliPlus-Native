@@ -1187,6 +1187,12 @@ class VideoDetailActivity : FragmentActivity() {
         commentsTabButton.setTypeface(null, if (selectedDetailTab == 1) Typeface.BOLD else Typeface.NORMAL)
         introTabIndicator.setBackgroundColor(if (selectedDetailTab == 0) 0xff00a1d6.toInt() else Color.TRANSPARENT)
         commentsTabIndicator.setBackgroundColor(if (selectedDetailTab == 1) 0xff00a1d6.toInt() else Color.TRANSPARENT)
+        // Original tab taps return the selected panel and the collapsible player to the top.
+        if (detail != null) {
+            appBarLayout.setExpanded(true, true)
+            if (selectedDetailTab == 0) introScrollView.smoothScrollTo(0, 0)
+            else commentsScrollView.smoothScrollTo(0, 0)
+        }
         if (selectedDetailTab == 1 && comments.isEmpty() && !commentsLoading &&
             commentsError == null
         ) {
