@@ -1,6 +1,9 @@
 package com.zeng133.piliplus.nativeapp
 
 import androidx.fragment.app.FragmentActivity
+import androidx.coordinatorlayout.widget.CoordinatorLayout
+import androidx.core.widget.NestedScrollView
+import com.google.android.material.appbar.AppBarLayout
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -22,7 +25,6 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
@@ -62,23 +64,27 @@ class VideoDetailActivity : FragmentActivity() {
     private lateinit var http: BiliHttpClient
     private lateinit var playerView: FlutterPlaybackView
     private lateinit var toolbarView: View
+    private lateinit var appBarLayout: AppBarLayout
+    private lateinit var playerContainer: FrameLayout
+    private lateinit var detailTabsView: LinearLayout
     private lateinit var detailScrollView: View
     private lateinit var content: LinearLayout
-    private lateinit var introScrollView: ScrollView
-    private lateinit var commentsScrollView: ScrollView
+    private lateinit var introScrollView: NestedScrollView
+    private lateinit var commentsScrollView: NestedScrollView
     private lateinit var commentsContent: LinearLayout
     private lateinit var detailTabContainer: FrameLayout
     private lateinit var introTabButton: TextView
     private lateinit var commentsTabButton: TextView
+    private lateinit var introTabIndicator: View
+    private lateinit var commentsTabIndicator: View
     private var selectedDetailTab = 0
     private var currentPositionMs = 0L
     private lateinit var status: TextView
     private lateinit var titleView: TextView
     private lateinit var introView: TextView
-    private lateinit var introToggle: TextView
-    private lateinit var qualityRow: LinearLayout
+    private var introDetailsContainer: LinearLayout? = null
     private lateinit var tagsContainer: LinearLayout
-    private var followButton: Button? = null
+    private var followButton: TextView? = null
     private var ownerMetaView: TextView? = null
     private val actionCountViews = HashMap<Int, TextView>()
     private val actionIconViews = HashMap<Int, TextView>()
@@ -109,6 +115,7 @@ class VideoDetailActivity : FragmentActivity() {
     private var fullscreen = false
     private var savedSystemUiVisibility = 0
     private var normalPlayerHeight = 0
+    private var minPlayerHeight = 0
     private var commentsAid = 0L
     private val comments = ArrayList<VideoComment>()
     private var commentsNextOffset = ""
@@ -158,31 +165,32 @@ class VideoDetailActivity : FragmentActivity() {
         repository = VideoRepository(http)
         actionRepository = VideoActionRepository(http, sessions)
 
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+        val root = CoordinatorLayout(this).apply {
             setBackgroundColor(bgColor())
+        }
+        appBarLayout = AppBarLayout(this).apply {
+            setBackgroundColor(bgColor())
+            elevation = 0f
+            setLiftOnScroll(true)
         }
         val top = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), 0, dp(14), 0)
-            setBackgroundColor(bgColor())
+            setPadding(dp(10), 0, dp(10), 0)
+            setBackgroundColor(Color.TRANSPARENT)
         }
         val back = TextView(this).apply {
-            text = "‹"
-            textSize = 34f
+            text = "←"
+            textSize = 27f
             gravity = Gravity.CENTER
-            setTextColor(textColor())
+            setTextColor(Color.WHITE)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.OVAL
+                setColor(0x55000000)
+            }
             setOnClickListener { closeDetailPage() }
         }
-        top.addView(back, LinearLayout.LayoutParams(dp(42), dp(48)))
-        top.addView(TextView(this).apply {
-            text = "视频详情"
-            textSize = 18f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(textColor())
-        })
+        top.addView(back, LinearLayout.LayoutParams(dp(42), dp(42)))
         toolbarView = top
-        root.addView(top)
 
         playerView = FlutterPlaybackView(this).apply {
             listener = object : FlutterPlaybackView.Listener {
@@ -235,79 +243,117 @@ class VideoDetailActivity : FragmentActivity() {
                 override fun onFullscreenRequest(enter: Boolean) = setFullscreen(enter)
             }
         }
-        normalPlayerHeight = dp(220)
-        root.addView(playerView, LinearLayout.LayoutParams(-1, normalPlayerHeight))
-
-        val detailBody = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(bgColor())
+        val density = resources.displayMetrics.density
+        val widthDp = resources.displayMetrics.widthPixels / density
+        val heightDp = resources.displayMetrics.heightPixels / density
+        val shortSideDp = minOf(widthDp, heightDp)
+        val longSideDp = maxOf(widthDp, heightDp)
+        minPlayerHeight = dp((shortSideDp * 9f / 16f).toInt())
+        normalPlayerHeight = dp(maxOf((longSideDp * 0.65f).toInt(), shortSideDp.toInt()))
+        playerContainer = FrameLayout(this).apply {
+            minimumHeight = minPlayerHeight
+            setBackgroundColor(Color.BLACK)
         }
+        playerContainer.addView(playerView, FrameLayout.LayoutParams(-1, -1))
+        playerContainer.addView(top, FrameLayout.LayoutParams(-1, dp(48), Gravity.TOP))
+        appBarLayout.addView(
+            playerContainer,
+            AppBarLayout.LayoutParams(-1, normalPlayerHeight).apply {
+                scrollFlags = AppBarLayout.LayoutParams.SCROLL_FLAG_SCROLL or
+                    AppBarLayout.LayoutParams.SCROLL_FLAG_EXIT_UNTIL_COLLAPSED
+            },
+        )
+
         val tabs = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), 0, dp(12), 0)
+            setBackgroundColor(bgColor())
         }
+        detailTabsView = tabs
         introTabButton = label("简介", 13f, true, textColor()).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(12), 0, dp(12), 0)
+            setPadding(dp(8), 0, dp(8), 0)
             setOnClickListener { setDetailTab(0) }
         }
+        introTabIndicator = View(this).apply { setBackgroundColor(0xff00a1d6.toInt()) }
+        val introTab = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(introTabButton, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(introTabIndicator, LinearLayout.LayoutParams(-1, dp(2)))
+        }
+        tabs.addView(introTab, LinearLayout.LayoutParams(dp(64), dp(45)))
         commentsTabButton = label("评论", 13f, false, secondaryColor()).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(12), 0, dp(12), 0)
+            setPadding(dp(8), 0, dp(8), 0)
             setOnClickListener { setDetailTab(1) }
         }
-        tabs.addView(introTabButton, LinearLayout.LayoutParams(dp(62), dp(44)))
-        tabs.addView(commentsTabButton, LinearLayout.LayoutParams(dp(70), dp(44)))
-        val tabSpacer = View(this)
-        tabs.addView(tabSpacer, LinearLayout.LayoutParams(0, 1, 1f))
+        commentsTabIndicator = View(this).apply { setBackgroundColor(Color.TRANSPARENT) }
+        val commentsTab = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(commentsTabButton, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(commentsTabIndicator, LinearLayout.LayoutParams(-1, dp(2)))
+        }
+        tabs.addView(commentsTab, LinearLayout.LayoutParams(dp(72), dp(45)))
+        tabs.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         val shootDanmaku = TextView(this).apply {
             text = "发弹幕"
             textSize = 12f
             gravity = Gravity.CENTER
-            setTextColor(0xff00a1d6.toInt())
+            setTextColor(secondaryColor())
             setPadding(dp(10), 0, dp(4), 0)
             setOnClickListener { showDanmakuComposer() }
         }
         tabs.addView(shootDanmaku, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
-            dp(44),
+            dp(45),
         ))
-        detailBody.addView(tabs)
+        appBarLayout.addView(tabs, AppBarLayout.LayoutParams(-1, dp(45)))
+        root.addView(appBarLayout, CoordinatorLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        detailTabContainer = FrameLayout(this)
-        introScrollView = ScrollView(this).apply {
+        detailTabContainer = FrameLayout(this).apply { setBackgroundColor(bgColor()) }
+        introScrollView = NestedScrollView(this).apply {
             clipToPadding = false
             isFillViewport = true
+            overScrollMode = View.OVER_SCROLL_NEVER
         }
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(28))
+            setPadding(dp(12), dp(10), dp(12), dp(32))
         }
         introScrollView.addView(content)
-        commentsScrollView = ScrollView(this).apply {
+        commentsScrollView = NestedScrollView(this).apply {
             clipToPadding = false
             isFillViewport = true
+            overScrollMode = View.OVER_SCROLL_NEVER
             visibility = View.GONE
         }
         commentsContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(12), dp(16), dp(28))
+            setPadding(dp(12), dp(10), dp(12), dp(32))
         }
         commentsScrollView.addView(commentsContent)
         detailTabContainer.addView(introScrollView, FrameLayout.LayoutParams(-1, -1))
         detailTabContainer.addView(commentsScrollView, FrameLayout.LayoutParams(-1, -1))
-        detailBody.addView(detailTabContainer, LinearLayout.LayoutParams(-1, 0, 1f))
-        detailScrollView = detailBody
-        root.addView(detailBody, LinearLayout.LayoutParams(-1, 0, 1f))
-        setDetailTab(0)
+        detailScrollView = detailTabContainer
+        root.addView(
+            detailTabContainer,
+            CoordinatorLayout.LayoutParams(-1, -1).apply {
+                behavior = AppBarLayout.ScrollingViewBehavior()
+            },
+        )
         status = TextView(this).apply {
-            textSize = 12f
+            textSize = 11f
             gravity = Gravity.CENTER
-            setTextColor(secondaryColor())
+            setTextColor(Color.WHITE)
+            setBackgroundColor(0x66000000)
             setPadding(dp(12), dp(5), dp(12), dp(5))
         }
-        root.addView(status)
+        playerContainer.addView(
+            status,
+            FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM),
+        )
+        setDetailTab(0)
         setContentView(root)
         // Warm up Flutter while detail metadata and the play URL are loading.
         // This keeps the first FlutterEngine/JVM native-library startup out of
@@ -351,7 +397,8 @@ class VideoDetailActivity : FragmentActivity() {
     private fun renderDetail(video: VideoDetail) {
         content.removeAllViews()
 
-        // Uploader row: avatar, name and follow action, matching the original intro panel.
+        // Original PiliPlus UGC panel order: uploader, title/stat/expanded
+        // details, action strip, part selector, and then the related-video grid.
         val ownerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -364,45 +411,40 @@ class VideoDetailActivity : FragmentActivity() {
             }
             clipToOutline = true
         }
-        ownerRow.addView(avatar, LinearLayout.LayoutParams(dp(40), dp(40)))
-        if (video.ownerFace.isNotBlank()) NativeImageLoader.get(this).load(video.ownerFace, avatar, dp(40))
+        ownerRow.addView(avatar, LinearLayout.LayoutParams(dp(35), dp(35)))
+        if (video.ownerFace.isNotBlank()) NativeImageLoader.get(this).load(video.ownerFace, avatar, dp(35))
+
         val ownerText = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), 0, dp(8), 0)
+            setPadding(dp(9), 0, dp(8), 0)
         }
-        ownerText.addView(label(video.ownerName.ifBlank { "UP主" }, 14f, true))
-        ownerText.addView(label("UID ${video.ownerMid}", 11f, false, secondaryColor()))
-        ownerRow.addView(ownerText, LinearLayout.LayoutParams(0, dp(48), 1f))
-        ownerRow.isClickable = true
-        ownerRow.isFocusable = true
-        ownerRow.setOnClickListener {
-            if (video.ownerMid > 0L) {
-                startActivity(
-                    Intent(
-                        Intent.ACTION_VIEW,
-                        Uri.parse("https://space.bilibili.com/${video.ownerMid}")
-                    )
-                )
-            }
-        }
+        ownerText.addView(label(video.ownerName.ifBlank { "UP主" }, 13f, false))
         val ownerMeta = label(
-            buildString {
-                append("UID ${video.ownerMid}")
-                if (ownerStats.followerCount > 0L) append(" · ${compact(ownerStats.followerCount)}粉丝")
-                if (ownerStats.archiveCount > 0L) append(" · ${compact(ownerStats.archiveCount)}投稿")
-            },
+            listOfNotNull(
+                ownerStats.followerCount.takeIf { it > 0L }?.let { "${compact(it)}粉丝" },
+                ownerStats.archiveCount.takeIf { it > 0L }?.let { "${compact(it)}视频" },
+            ).joinToString("  ").ifBlank { "UP主" },
             11f,
             false,
             secondaryColor(),
         )
         ownerMetaView = ownerMeta
-        ownerText.removeViewAt(1)
         ownerText.addView(ownerMeta)
-        val follow = Button(this).apply {
-            isAllCaps = false
-            textSize = 12f
-            minHeight = dp(34)
+        ownerRow.addView(ownerText, LinearLayout.LayoutParams(0, dp(44), 1f))
+        ownerRow.isClickable = true
+        ownerRow.isFocusable = true
+        ownerRow.setOnClickListener {
+            if (video.ownerMid > 0L) {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://space.bilibili.com/${video.ownerMid}")))
+            }
+        }
+
+        val follow = TextView(this).apply {
+            gravity = Gravity.CENTER
+            textSize = 13f
+            minHeight = dp(32)
+            setPadding(dp(12), 0, dp(12), 0)
             setOnClickListener { toggleFollow(video) }
         }
         followButton = follow
@@ -410,33 +452,55 @@ class VideoDetailActivity : FragmentActivity() {
         ownerRow.addView(follow)
         content.addView(ownerRow)
 
-        val titlePrefix = buildString {
-            if (video.isUpowerExclusive) append("[充电专属] ")
-            if (video.isSteinGate) append("[互动视频] ")
+        val titlePrefix = when {
+            video.isUpowerExclusive -> "[充电专属] "
+            video.isSteinGate -> "[互动视频] "
+            else -> ""
         }
-        titleView = label(titlePrefix + video.title, 17f, true)
+        titleView = label(titlePrefix + video.title, 16f, false)
         titleView.maxLines = 2
-        titleView.setOnClickListener {
-            titleView.maxLines = if (titleView.maxLines == 2) Int.MAX_VALUE else 2
-        }
-        content.addView(titleView, margin(top = 10, bottom = 6))
+        titleView.setOnClickListener { toggleIntroExpanded() }
+        content.addView(titleView, margin(top = 8, bottom = 7))
 
         val stats = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setOnClickListener { toggleIntroExpanded() }
         }
         stats.addView(label("${compact(video.viewCount)}播放", 12f, false, secondaryColor()))
-        stats.addView(label("  ·  ${compact(video.danmakuCount)}弹幕", 12f, false, secondaryColor()))
-        if (video.replyCount > 0L) {
-            stats.addView(label("  ·  ${compact(video.replyCount)}评论", 12f, false, secondaryColor()))
-        }
-        if (video.videoCount > 1) {
-            stats.addView(label("  ·  ${video.videoCount}P", 12f, false, secondaryColor()))
-        }
-        stats.addView(label("  ·  ${formatDate(video.publishTime)}", 12f, false, secondaryColor()))
+        stats.addView(label("  ${compact(video.danmakuCount)}弹幕", 12f, false, secondaryColor()))
+        stats.addView(label("  ${formatDate(video.publishTime)}", 12f, false, secondaryColor()))
         content.addView(stats)
 
-        // Original PiliPlus action order: like, dislike, coin, favorite, cache, later, share.
+        val detailExtras = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (introExpanded) View.VISIBLE else View.GONE
+        }
+        introDetailsContainer = detailExtras
+        val ids = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val bvidText = label(video.bvid, 13f, false, 0xff00a1d6.toInt())
+        bvidText.setOnClickListener { copyText(video.bvid) }
+        val aidText = label("av${video.aid}", 13f, false, 0xff00a1d6.toInt()).apply {
+            setPadding(dp(10), dp(3), 0, dp(3))
+            setOnClickListener { copyText("av${video.aid}") }
+        }
+        ids.addView(bvidText)
+        ids.addView(aidText)
+        detailExtras.addView(ids, margin(top = 8))
+
+        introView = label(video.description.ifBlank { "暂无简介" }, 13f, false)
+        detailExtras.addView(introView, margin(top = 7))
+        tagsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        detailExtras.addView(tagsContainer, margin(top = 7))
+        content.addView(detailExtras)
+        renderTags()
+
         if (actionCountsAid != video.aid) {
             actionCountsAid = video.aid
             currentLikeCount = video.likeCount
@@ -450,7 +514,7 @@ class VideoDetailActivity : FragmentActivity() {
         val actions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(0, dp(13), 0, dp(12))
+            setPadding(0, dp(8), 0, 0)
         }
         val actionLabels = listOf(
             "点赞" to compact(currentLikeCount),
@@ -469,100 +533,90 @@ class VideoDetailActivity : FragmentActivity() {
                 isClickable = true
                 isFocusable = true
                 setOnClickListener { onDetailAction(index, video) }
-                if (index == 0) {
-                    setOnLongClickListener {
-                        performTriple(video)
-                        true
-                    }
+                if (index == 0) setOnLongClickListener {
+                    performTriple(video)
+                    true
                 }
             }
-            val glyph = label(actionGlyphs[index], 22f, false, actionColor(index))
-            val value = label(item.second.ifBlank { item.first }, 10f, false, secondaryColor())
-            cell.addView(glyph)
-            cell.addView(value)
+            val glyph = label(actionGlyphs[index], 19f, false, actionColor(index)).apply {
+                gravity = Gravity.CENTER
+            }
+            val value = label(item.second.ifBlank { item.first }, 10f, false, secondaryColor()).apply {
+                gravity = Gravity.CENTER
+                maxLines = 1
+            }
+            cell.addView(glyph, LinearLayout.LayoutParams(-1, dp(25)))
+            cell.addView(value, LinearLayout.LayoutParams(-1, dp(17)))
             actionIconViews[index] = glyph
             actionCountViews[index] = value
-            actions.addView(cell, LinearLayout.LayoutParams(0, dp(58), 1f))
+            actions.addView(cell, LinearLayout.LayoutParams(0, dp(46), 1f))
         }
-        content.addView(actions)
+        content.addView(actions, margin(top = 5, bottom = 6))
         updateActionViews(video)
-        content.addView(divider())
-
-        // Expandable description and identifiers, mirroring the original intro panel.
-        introView = label(video.description.ifBlank { "暂无简介" }, 13f, false)
-        introView.maxLines = 3
-        content.addView(introView)
-        introToggle = label("展开更多 ⌄", 12f, false, secondaryColor()).apply {
-            gravity = Gravity.END
-            setOnClickListener {
-                introExpanded = !introExpanded
-                introView.maxLines = if (introExpanded) Int.MAX_VALUE else 3
-                text = if (introExpanded) "收起 ⌃" else "展开更多 ⌄"
-            }
-        }
-        content.addView(introToggle)
-        val ids = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val bvidText = label(video.bvid, 12f, false, secondaryColor())
-        bvidText.setOnClickListener { copyText(video.bvid) }
-        val aidText = label("  AV${video.aid}", 12f, false, secondaryColor())
-        aidText.setOnClickListener { copyText("av${video.aid}") }
-        ids.addView(bvidText)
-        ids.addView(aidText)
-        content.addView(ids, margin(top = 5, bottom = 8))
-
-        tagsContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            visibility = View.GONE
-        }
-        content.addView(tagsContainer, margin(bottom = 7))
-        renderTags()
 
         if (video.pages.size > 1) {
-            content.addView(sectionTitle("选集（共${video.pages.size}P）").apply {
+            val currentPage = video.pages.firstOrNull { it.cid == selectedCid } ?: video.pages.first()
+            val pageHeader = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(7), 0, dp(3))
+            }
+            pageHeader.addView(label("视频选集", 13f, true))
+            pageHeader.addView(label(
+                "正在播放：${currentPage.title}",
+                11f,
+                false,
+                secondaryColor(),
+            ).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(dp(8), 0, dp(4), 0)
+            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            pageHeader.addView(label("共${video.pages.size}集  ›", 12f, false, 0xff00a1d6.toInt()).apply {
                 setOnClickListener { showAllParts(video) }
             })
-            val horizontal = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+            content.addView(pageHeader)
+
+            val horizontal = HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                overScrollMode = View.OVER_SCROLL_NEVER
+            }
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             video.pages.forEach { page ->
                 val selected = page.cid == selectedCid
                 val item = TextView(this).apply {
-                    text = "P${page.page}\n${page.title}\n${formatDuration(page.durationSeconds)}"
+                    text = "P${page.page}  ${page.title}"
                     textSize = 12f
-                    gravity = Gravity.CENTER
-                    setTextColor(if (selected) Color.WHITE else textColor())
-                    setPadding(dp(14), dp(9), dp(14), dp(9))
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(9), 0, dp(9), 0)
+                    setTextColor(if (selected) 0xff00a1d6.toInt() else textColor())
                     background = android.graphics.drawable.GradientDrawable().apply {
-                        cornerRadius = dp(8).toFloat()
-                        setColor(if (selected) 0xff00a1d6.toInt() else cardColor())
+                        cornerRadius = dp(6).toFloat()
+                        setColor(if (selected) {
+                            if (isNight()) 0xff173b4a.toInt() else 0xffe5f7fc.toInt()
+                        } else cardColor())
                     }
-                    setOnClickListener {
-                        if (selectedCid == page.cid) return@setOnClickListener
-                        selectPart(video, page.cid)
-                    }
+                    setOnClickListener { if (!selected) selectPart(video, page.cid) }
                 }
-                row.addView(item, LinearLayout.LayoutParams(dp(150), dp(76)).apply {
+                row.addView(item, LinearLayout.LayoutParams(dp(126), dp(45)).apply {
                     rightMargin = dp(8)
                 })
             }
             horizontal.addView(row)
-            content.addView(horizontal)
+            content.addView(horizontal, margin(bottom = 7))
         }
 
-        sectionTitle("播放设置").also(content::addView)
-        qualityRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        content.addView(qualityRow)
-        stream?.let(::renderStream)
         renderCommentsSection(video)
         updateActionViews(video)
-        if (relatedLoadedAid == video.aid && relatedVideos.isNotEmpty()) {
-            renderRelatedVideos(video)
-        }
+        if (relatedLoadedAid == video.aid && relatedVideos.isNotEmpty()) renderRelatedVideos(video)
+    }
+
+    private fun toggleIntroExpanded() {
+        introExpanded = !introExpanded
+        if (::titleView.isInitialized) titleView.maxLines = if (introExpanded) Int.MAX_VALUE else 2
+        introDetailsContainer?.visibility = if (introExpanded) View.VISIBLE else View.GONE
     }
 
     private fun loadDetailExtras(video: VideoDetail, forceRelation: Boolean = false) {
@@ -594,11 +648,10 @@ class VideoDetailActivity : FragmentActivity() {
                     follow?.onSuccess { ownerRelation = it }
                     updateFollowButton()
                     updateActionViews(video)
-                    ownerMetaView?.text = buildString {
-                        append("UID ${video.ownerMid}")
-                        if (ownerStats.followerCount > 0L) append(" · ${compact(ownerStats.followerCount)}粉丝")
-                        if (ownerStats.archiveCount > 0L) append(" · ${compact(ownerStats.archiveCount)}投稿")
-                    }
+                    ownerMetaView?.text = listOfNotNull(
+                        ownerStats.followerCount.takeIf { it > 0L }?.let { "${compact(it)}粉丝" },
+                        ownerStats.archiveCount.takeIf { it > 0L }?.let { "${compact(it)}视频" },
+                    ).joinToString("  ").ifBlank { "UP主" }
                 }
                 if (loadTags && selectedCid == cid) {
                     tags?.onSuccess { videoTags = it }
@@ -616,26 +669,41 @@ class VideoDetailActivity : FragmentActivity() {
             return
         }
         tagsContainer.visibility = View.VISIBLE
+        val maxRowWidth = resources.displayMetrics.widthPixels - dp(24)
+        var row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        var rowWidth = 0
         videoTags.forEach { tag ->
             val chip = TextView(this).apply {
                 text = tag.name
-                textSize = 11f
-                setTextColor(secondaryColor())
-                setPadding(dp(9), dp(5), dp(9), dp(5))
+                textSize = 12f
+                setTextColor(0xff00a1d6.toInt())
+                setPadding(dp(7), dp(4), dp(7), dp(4))
                 background = android.graphics.drawable.GradientDrawable().apply {
-                    cornerRadius = dp(14).toFloat()
-                    setColor(cardColor())
+                    cornerRadius = dp(4).toFloat()
+                    setColor(if (isNight()) 0xff353d41.toInt() else 0xfff1f4f6.toInt())
                 }
                 setOnClickListener {
-                    val query = Intent(this@VideoDetailActivity, SearchActivity::class.java)
-                        .putExtra("keyword", tag.name)
-                    startActivity(query)
+                    startActivity(Intent(this@VideoDetailActivity, SearchActivity::class.java)
+                        .putExtra("keyword", tag.name))
                 }
             }
-            tagsContainer.addView(chip, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT,
-            ).apply { rightMargin = dp(7) })
+            chip.measure(
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+            )
+            val width = chip.measuredWidth + dp(8)
+            if (row.childCount > 0 && rowWidth + width > maxRowWidth) {
+                tagsContainer.addView(row, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+                row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                rowWidth = 0
+            }
+            row.addView(chip, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = dp(8); bottomMargin = dp(7) })
+            rowWidth += width
+        }
+        if (row.childCount > 0) {
+            tagsContainer.addView(row, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
         }
     }
 
@@ -660,63 +728,76 @@ class VideoDetailActivity : FragmentActivity() {
 
     private fun renderRelatedVideos(video: VideoDetail) {
         if (relatedVideos.isEmpty()) return
-        content.addView(sectionTitle("相关视频"))
-        val horizontal = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-        }
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        relatedVideos.take(12).forEach { item ->
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                isClickable = true
-                isFocusable = true
-                setOnClickListener {
-                    startActivity(Intent(this@VideoDetailActivity, VideoDetailActivity::class.java).apply {
-                        putExtra("bvid", item.bvid)
-                        putExtra("aid", item.aid)
-                        putExtra("cid", item.cid)
-                        putExtra("cover", item.cover)
-                    })
+        content.addView(sectionTitle("相关视频").apply {
+            setPadding(0, dp(12), 0, dp(8))
+        })
+        val screenWidthDp = resources.displayMetrics.widthPixels / resources.displayMetrics.density
+        val cardWidthDp = ((screenWidthDp - 24f - 10f) / 2f).toInt()
+        relatedVideos.take(12).chunked(2).forEach { pair ->
+            val gridRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.TOP
+            }
+            pair.forEachIndexed { index, item ->
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    isClickable = true
+                    isFocusable = true
+                    setOnClickListener {
+                        startActivity(Intent(this@VideoDetailActivity, VideoDetailActivity::class.java).apply {
+                            putExtra("bvid", item.bvid)
+                            putExtra("aid", item.aid)
+                            putExtra("cid", item.cid)
+                            putExtra("cover", item.cover)
+                        })
+                    }
                 }
+                val cover = ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    setBackgroundColor(cardColor())
+                }
+                card.addView(cover, LinearLayout.LayoutParams(-1, dp((cardWidthDp * 9f / 16f).toInt())))
+                NativeImageLoader.get(this).load(item.cover, cover, dp(cardWidthDp))
+                card.addView(label(item.title, 12f, false).apply {
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setPadding(0, dp(4), 0, 0)
+                })
+                card.addView(label(
+                    "${item.ownerName} · ${compact(item.viewCount)}播放",
+                    10f,
+                    false,
+                    secondaryColor(),
+                ).apply {
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+                gridRow.addView(card, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (index == 0) rightMargin = dp(10)
+                })
             }
-            val cover = ImageView(this).apply {
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                setBackgroundColor(cardColor())
-            }
-            card.addView(cover, LinearLayout.LayoutParams(dp(154), dp(88)))
-            NativeImageLoader.get(this).load(item.cover, cover, dp(154))
-            card.addView(label(item.title, 12f, true).apply {
-                maxLines = 2
-                ellipsize = android.text.TextUtils.TruncateAt.END
-            })
-            card.addView(label(
-                "${item.ownerName} · ${compact(item.viewCount)}播放",
-                10f,
-                false,
-                secondaryColor(),
-            ).apply {
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-            })
-            row.addView(card, LinearLayout.LayoutParams(dp(154), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                rightMargin = dp(10)
-            })
+            if (pair.size == 1) gridRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+            content.addView(gridRow, margin(bottom = 12))
         }
-        horizontal.addView(row)
-        content.addView(horizontal, margin(bottom = 12))
     }
 
     private fun updateFollowButton() {
         val button = followButton ?: return
+        val following = ownerRelation.attribute != 0
         button.text = when (ownerRelation.attribute) {
             1 -> "悄悄关注"
             2 -> "已关注"
             4, 6 -> "已互关"
             128 -> "已拉黑"
             -10 -> "特别关注"
-            else -> "+ 关注"
+            else -> "关注"
         }
         button.isEnabled = !actionBusy && ownerRelation.attribute != 128
+        button.setTextColor(if (following) secondaryColor() else Color.WHITE)
+        button.background = android.graphics.drawable.GradientDrawable().apply {
+            cornerRadius = dp(18).toFloat()
+            setColor(if (following) cardColor() else 0xff00a1d6.toInt())
+        }
     }
 
     private fun actionColor(index: Int): Int {
@@ -1082,6 +1163,8 @@ class VideoDetailActivity : FragmentActivity() {
         commentsTabButton.setTextColor(if (selectedDetailTab == 1) textColor() else secondaryColor())
         introTabButton.setTypeface(null, if (selectedDetailTab == 0) Typeface.BOLD else Typeface.NORMAL)
         commentsTabButton.setTypeface(null, if (selectedDetailTab == 1) Typeface.BOLD else Typeface.NORMAL)
+        introTabIndicator.setBackgroundColor(if (selectedDetailTab == 0) 0xff00a1d6.toInt() else Color.TRANSPARENT)
+        commentsTabIndicator.setBackgroundColor(if (selectedDetailTab == 1) 0xff00a1d6.toInt() else Color.TRANSPARENT)
         if (selectedDetailTab == 1 && comments.isEmpty() && !commentsLoading &&
             commentsError == null
         ) {
@@ -1479,33 +1562,7 @@ class VideoDetailActivity : FragmentActivity() {
     }
 
     private fun renderStream(value: PlayStream) {
-        if (!::qualityRow.isInitialized) return
-        qualityRow.removeAllViews()
-        value.acceptedQualities.forEach { quality ->
-            val chip = TextView(this).apply {
-                text = quality.description.ifBlank { qualityName(quality.id) }
-                textSize = 12f
-                gravity = Gravity.CENTER
-                setPadding(dp(12), dp(8), dp(12), dp(8))
-                setTextColor(if (quality.id == selectedQuality) Color.WHITE else textColor())
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    cornerRadius = dp(18).toFloat()
-                    setColor(if (quality.id == selectedQuality) 0xff00a1d6.toInt() else cardColor())
-                }
-                setOnClickListener {
-                    if (quality.id == selectedQuality) return@setOnClickListener
-                    selectedQuality = quality.id
-                    resetPlaybackForNewRequest()
-                    loadStream()
-                }
-            }
-            qualityRow.addView(chip, LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, dp(36)
-            ).apply { rightMargin = dp(7) })
-        }
-        if (value.acceptedQualities.isEmpty()) {
-            qualityRow.addView(label(qualityName(value.quality), 12f, false, secondaryColor()))
-        }
+        // Quality is selected from the player settings overlay, not the intro panel.
         preparePlayback(value)
     }
 
@@ -1821,14 +1878,16 @@ class VideoDetailActivity : FragmentActivity() {
         val decor = window.decorView
         fullscreen = true
         savedSystemUiVisibility = decor.systemUiVisibility
-        normalPlayerHeight = playerView.layoutParams.height.takeIf { it > 0 } ?: dp(220)
         toolbarView.visibility = View.GONE
+        detailTabsView.visibility = View.GONE
         detailScrollView.visibility = View.GONE
         if (::status.isInitialized) status.visibility = View.GONE
-        (playerView.layoutParams as? LinearLayout.LayoutParams)?.let {
-            it.height = LinearLayout.LayoutParams.MATCH_PARENT
-            playerView.layoutParams = it
+        playerContainer.minimumHeight = 0
+        playerContainer.layoutParams = AppBarLayout.LayoutParams(-1, ViewGroup.LayoutParams.MATCH_PARENT).apply {
+            scrollFlags = 0
         }
+        appBarLayout.layoutParams = CoordinatorLayout.LayoutParams(-1, ViewGroup.LayoutParams.MATCH_PARENT)
+        appBarLayout.setExpanded(true, false)
         decor.systemUiVisibility = (
             View.SYSTEM_UI_FLAG_FULLSCREEN
                 or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
@@ -1844,14 +1903,18 @@ class VideoDetailActivity : FragmentActivity() {
         if (!fullscreen) return
         fullscreen = false
         toolbarView.visibility = View.VISIBLE
+        detailTabsView.visibility = View.VISIBLE
         detailScrollView.visibility = View.VISIBLE
         if (::status.isInitialized) status.visibility = View.VISIBLE
-        (playerView.layoutParams as? LinearLayout.LayoutParams)?.let {
-            it.height = normalPlayerHeight.takeIf { height -> height > 0 } ?: dp(220)
-            playerView.layoutParams = it
+        playerContainer.minimumHeight = minPlayerHeight
+        playerContainer.layoutParams = AppBarLayout.LayoutParams(-1, normalPlayerHeight).apply {
+            scrollFlags = AppBarLayout.LayoutParams.SCROLL_FLAG_SCROLL or
+                AppBarLayout.LayoutParams.SCROLL_FLAG_EXIT_UNTIL_COLLAPSED
         }
+        appBarLayout.layoutParams = CoordinatorLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT)
+        appBarLayout.setExpanded(true, false)
         window.decorView.systemUiVisibility = savedSystemUiVisibility
-        playerView.requestLayout()
+        playerContainer.requestLayout()
     }
 
     private fun switchPart(offset: Int) {
@@ -1868,14 +1931,40 @@ class VideoDetailActivity : FragmentActivity() {
     private fun showPlaybackSettings() {
         AlertDialog.Builder(this)
             .setTitle("播放设置")
-            .setItems(arrayOf("播放速度", "音轨选择", "字幕选择", "画面比例")) { _, which ->
+            .setItems(arrayOf("视频清晰度", "播放速度", "音轨选择", "字幕选择", "画面比例")) { _, which ->
                 when (which) {
-                    0 -> showPlaybackSpeedDialog()
-                    1 -> showMpvTrackDialog("audio")
-                    2 -> showMpvTrackDialog("sub")
-                    3 -> showVideoAspectDialog()
+                    0 -> showQualityDialog()
+                    1 -> showPlaybackSpeedDialog()
+                    2 -> showMpvTrackDialog("audio")
+                    3 -> showMpvTrackDialog("sub")
+                    4 -> showVideoAspectDialog()
                 }
             }
+            .show()
+    }
+
+    private fun showQualityDialog() {
+        val available = stream?.acceptedQualities.orEmpty()
+        if (available.isEmpty()) {
+            toast("当前视频没有可切换的清晰度")
+            return
+        }
+        val labels = available.map { quality ->
+            quality.description.ifBlank { qualityName(quality.id) }
+        }.toTypedArray()
+        val selected = available.indexOfFirst { it.id == selectedQuality }.coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle("视频清晰度")
+            .setSingleChoiceItems(labels, selected) { dialog, which ->
+                val quality = available[which]
+                dialog.dismiss()
+                if (quality.id != selectedQuality) {
+                    selectedQuality = quality.id
+                    resetPlaybackForNewRequest()
+                    loadStream()
+                }
+            }
+            .setNegativeButton("取消", null)
             .show()
     }
 
