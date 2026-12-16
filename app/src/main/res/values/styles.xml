@@ -7,4 +7,21 @@
         <item name="android:navigationBarColor">#FFF7F7F7</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>
+
+    <style name="VideoDetailTheme" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">#00A1D6</item>
+        <item name="colorPrimaryVariant">#0087B3</item>
+        <item name="colorSecondary">#00A1D6</item>
+        <item name="colorSecondaryVariant">#007CA8</item>
+        <item name="colorSurface">#FFF7F7F7</item>
+        <item name="colorOnPrimary">#FFFFFFFF</item>
+        <item name="colorOnSecondary">#FFFFFFFF</item>
+        <item name="colorOnSurface">#FF212121</item>
+        <item name="colorError">#FFB3261E</item>
+        <item name="android:colorBackground">#FFF7F7F7</item>
+        <item name="android:statusBarColor">#FFF7F7F7</item>
+        <item name="android:navigationBarColor">#FFF7F7F7</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
 </resources>
