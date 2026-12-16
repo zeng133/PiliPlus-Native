@@ -109,7 +109,7 @@ class VideoDetailActivity : FragmentActivity() {
     private var actionBusy = false
     private var detail: VideoDetail? = null
     private var selectedCid = 0L
-    private var selectedQuality = 80
+    private var selectedQuality = PlayerSettingsStore.DEFAULT_VIDEO_QUALITY
     private var stream: PlayStream? = null
     private var loadingStream = false
     private var loadingStreamCid = 0L
@@ -162,7 +162,8 @@ class VideoDetailActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppDiagnostics.initialize(this)
-        AppDiagnostics.log("DETAIL", "onCreate bvid=${intent.getStringExtra("bvid").orEmpty()} cid=${intent.getLongExtra("cid", 0L)}")
+        selectedQuality = PlayerSettingsStore(this).defaultVideoQuality
+        AppDiagnostics.log("DETAIL", "onCreate bvid=${intent.getStringExtra("bvid").orEmpty()} cid=${intent.getLongExtra("cid", 0L)} defaultQuality=$selectedQuality")
         sessions = AccountSessionStore(this)
         http = BiliHttpClient(sessions)
         repository = VideoRepository(http)
@@ -298,6 +299,8 @@ class VideoDetailActivity : FragmentActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), 0, dp(12), 0)
             setBackgroundColor(bgColor())
+            clipChildren = false
+            clipToPadding = false
         }
         detailTabsView = tabs
         introTabButton = label("简介", 13f, true, textColor()).apply {
@@ -308,8 +311,10 @@ class VideoDetailActivity : FragmentActivity() {
         introTabIndicator = View(this).apply { setBackgroundColor(0xff00a1d6.toInt()) }
         val introTab = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
             addView(introTabButton, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(introTabIndicator, LinearLayout.LayoutParams(-1, dp(2)))
+            addView(introTabIndicator, LinearLayout.LayoutParams(dp(64), dp(2)))
         }
         tabs.addView(introTab, LinearLayout.LayoutParams(dp(64), dp(45)))
         commentsTabButton = label("评论", 13f, false, secondaryColor()).apply {
@@ -317,7 +322,7 @@ class VideoDetailActivity : FragmentActivity() {
             setPadding(dp(8), 0, dp(8), 0)
             setOnClickListener { setDetailTab(1) }
         }
-        commentsTabIndicator = View(this).apply { setBackgroundColor(Color.TRANSPARENT) }
+        commentsTabIndicator = View(this).apply { visibility = View.GONE }
         val commentsTab = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(commentsTabButton, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -405,6 +410,11 @@ class VideoDetailActivity : FragmentActivity() {
                 ),
             )
             registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
+                override fun onPageScrolled(position: Int, positionOffset: Float, positionOffsetPixels: Int) {
+                    val progress = if (position <= 0) positionOffset else 1f
+                    updateDetailPagerIndicator(progress)
+                }
+
                 override fun onPageSelected(position: Int) {
                     applyDetailTabState(position)
                 }
@@ -1369,11 +1379,42 @@ class VideoDetailActivity : FragmentActivity() {
         commentsTabButton.setTextColor(if (nextTab == 1) textColor() else secondaryColor())
         introTabButton.setTypeface(null, if (nextTab == 0) Typeface.BOLD else Typeface.NORMAL)
         commentsTabButton.setTypeface(null, if (nextTab == 1) Typeface.BOLD else Typeface.NORMAL)
-        introTabIndicator.setBackgroundColor(if (nextTab == 0) 0xff00a1d6.toInt() else Color.TRANSPARENT)
-        commentsTabIndicator.setBackgroundColor(if (nextTab == 1) 0xff00a1d6.toInt() else Color.TRANSPARENT)
+        updateDetailPagerIndicator(nextTab.toFloat())
         if (nextTab == 1 && comments.isEmpty() && !commentsLoading && commentsError == null) {
             detail?.let { loadComments(it, append = false) }
         }
+    }
+
+    private fun updateDetailPagerIndicator(rawProgress: Float) {
+        if (!::introTabIndicator.isInitialized) return
+        val progress = rawProgress.coerceIn(0f, 1f)
+        val params = introTabIndicator.layoutParams as? LinearLayout.LayoutParams
+        val targetWidth = dp(64 + 8 * progress).coerceAtLeast(dp(1))
+        if (params != null && params.width != targetWidth) {
+            params.width = targetWidth
+            introTabIndicator.layoutParams = params
+        }
+        // The indicator is one shared view: it follows ViewPager2's exact
+        // scroll fraction rather than waiting for onPageSelected to snap.
+        introTabIndicator.translationX = dp((64f * progress).toInt()).toFloat()
+        introTabIndicator.setBackgroundColor(0xff00a1d6.toInt())
+        commentsTabIndicator.visibility = View.GONE
+
+        introTabButton.setTextColor(blendColor(textColor(), secondaryColor(), progress))
+        commentsTabButton.setTextColor(blendColor(secondaryColor(), textColor(), progress))
+    }
+
+    private fun blendColor(from: Int, to: Int, fraction: Float): Int {
+        val f = fraction.coerceIn(0f, 1f)
+        fun channel(shift: Int): Int {
+            val a = (from shr shift) and 0xff
+            val b = (to shr shift) and 0xff
+            return (a + (b - a) * f).toInt().coerceIn(0, 255)
+        }
+        return (channel(24) shl 24) or
+            (channel(16) shl 16) or
+            (channel(8) shl 8) or
+            channel(0)
     }
 
     private fun setPlayerStatus(message: String) {
