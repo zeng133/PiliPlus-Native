@@ -359,7 +359,7 @@ class VideoDetailActivity : FragmentActivity() {
         )
         detailScrollView.addView(
             detailTabContainer,
-            NestedScrollView.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT),
+            FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
         root.addView(
             detailScrollView,
