@@ -66,10 +66,10 @@ class VideoDetailActivity : FragmentActivity() {
     private lateinit var appBarLayout: AppBarLayout
     private lateinit var playerContainer: FrameLayout
     private lateinit var detailTabsView: LinearLayout
-    private lateinit var detailScrollView: View
+    private lateinit var detailScrollView: NestedScrollView
     private lateinit var content: LinearLayout
-    private lateinit var introScrollView: NestedScrollView
-    private lateinit var commentsScrollView: NestedScrollView
+    private lateinit var introPage: LinearLayout
+    private lateinit var commentsPage: LinearLayout
     private lateinit var commentsContent: LinearLayout
     private lateinit var detailTabContainer: FrameLayout
     private lateinit var introTabButton: TextView
@@ -323,30 +323,50 @@ class VideoDetailActivity : FragmentActivity() {
         appBarLayout.addView(tabs, AppBarLayout.LayoutParams(-1, dp(45)))
         root.addView(appBarLayout, CoordinatorLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        detailTabContainer = FrameLayout(this).apply { setBackgroundColor(bgColor()) }
-        introScrollView = NestedScrollView(this).apply {
+        // The nested-scrolling child must be a direct CoordinatorLayout sibling
+        // of AppBarLayout. Wrapping it in a plain FrameLayout prevents the app bar
+        // from receiving nested-scroll deltas and collapsing like original PiliPlus.
+        detailScrollView = NestedScrollView(this).apply {
             clipToPadding = false
             isFillViewport = true
             overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        detailTabContainer = FrameLayout(this).apply { setBackgroundColor(bgColor()) }
+        introPage = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
         }
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(32))
         }
-        introScrollView.addView(content)
-        commentsScrollView = NestedScrollView(this).apply {
-            clipToPadding = false
-            isFillViewport = true
-            overScrollMode = View.OVER_SCROLL_NEVER
+        introPage.addView(content, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+        commentsPage = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
         commentsContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(32))
         }
-        commentsScrollView.addView(commentsContent)
-        detailTabContainer.addView(introScrollView, FrameLayout.LayoutParams(-1, -1))
-        detailTabContainer.addView(commentsScrollView, FrameLayout.LayoutParams(-1, -1))
+        commentsPage.addView(commentsContent, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+        detailTabContainer.addView(
+            introPage,
+            FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        detailTabContainer.addView(
+            commentsPage,
+            FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        detailScrollView.addView(
+            detailTabContainer,
+            NestedScrollView.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT),
+        )
+        root.addView(
+            detailScrollView,
+            CoordinatorLayout.LayoutParams(-1, -1).apply {
+                behavior = AppBarLayout.ScrollingViewBehavior()
+            },
+        )
         commentFab = TextView(this).apply {
             text = "✎"
             textSize = 23f
@@ -361,18 +381,12 @@ class VideoDetailActivity : FragmentActivity() {
             contentDescription = "发表评论"
             setOnClickListener { detail?.let(::showCommentComposer) }
         }
-        detailTabContainer.addView(
+        root.addView(
             commentFab,
-            FrameLayout.LayoutParams(dp(50), dp(50), Gravity.BOTTOM or Gravity.END).apply {
+            CoordinatorLayout.LayoutParams(dp(50), dp(50)).apply {
+                gravity = Gravity.BOTTOM or Gravity.END
                 rightMargin = dp(20)
                 bottomMargin = dp(20)
-            },
-        )
-        detailScrollView = detailTabContainer
-        root.addView(
-            detailTabContainer,
-            CoordinatorLayout.LayoutParams(-1, -1).apply {
-                behavior = AppBarLayout.ScrollingViewBehavior()
             },
         )
         status = TextView(this).apply {
@@ -1233,9 +1247,9 @@ class VideoDetailActivity : FragmentActivity() {
 
     private fun setDetailTab(index: Int) {
         selectedDetailTab = index.coerceIn(0, 1)
-        if (!::introScrollView.isInitialized) return
-        introScrollView.visibility = if (selectedDetailTab == 0) View.VISIBLE else View.GONE
-        commentsScrollView.visibility = if (selectedDetailTab == 1) View.VISIBLE else View.GONE
+        if (!::introPage.isInitialized) return
+        introPage.visibility = if (selectedDetailTab == 0) View.VISIBLE else View.GONE
+        commentsPage.visibility = if (selectedDetailTab == 1) View.VISIBLE else View.GONE
         commentFab.visibility = if (selectedDetailTab == 1) View.VISIBLE else View.GONE
         updateDanmakuToggleButton()
         introTabButton.setTextColor(if (selectedDetailTab == 0) textColor() else secondaryColor())
@@ -1247,8 +1261,7 @@ class VideoDetailActivity : FragmentActivity() {
         // Original tab taps return the selected panel and the collapsible player to the top.
         if (detail != null) {
             appBarLayout.setExpanded(true, true)
-            if (selectedDetailTab == 0) introScrollView.smoothScrollTo(0, 0)
-            else commentsScrollView.smoothScrollTo(0, 0)
+            detailScrollView.smoothScrollTo(0, 0)
         }
         if (selectedDetailTab == 1 && comments.isEmpty() && !commentsLoading &&
             commentsError == null
@@ -1974,6 +1987,7 @@ class VideoDetailActivity : FragmentActivity() {
         toolbarView.visibility = View.GONE
         detailTabsView.visibility = View.GONE
         detailScrollView.visibility = View.GONE
+        commentFab.visibility = View.GONE
         if (::status.isInitialized) status.visibility = View.GONE
         playerContainer.minimumHeight = 0
         playerContainer.layoutParams = AppBarLayout.LayoutParams(-1, ViewGroup.LayoutParams.MATCH_PARENT).apply {
@@ -1998,6 +2012,7 @@ class VideoDetailActivity : FragmentActivity() {
         toolbarView.visibility = View.VISIBLE
         detailTabsView.visibility = View.VISIBLE
         detailScrollView.visibility = View.VISIBLE
+        commentFab.visibility = if (selectedDetailTab == 1) View.VISIBLE else View.GONE
         if (::status.isInitialized) status.visibility = View.VISIBLE
         playerContainer.minimumHeight = minPlayerHeight
         playerContainer.layoutParams = AppBarLayout.LayoutParams(-1, normalPlayerHeight).apply {
