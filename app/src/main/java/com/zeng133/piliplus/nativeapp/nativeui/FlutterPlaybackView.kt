@@ -17,6 +17,7 @@ import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentManager
 import com.zeng133.piliplus.nativeapp.AppDiagnostics
+import com.zeng133.piliplus.nativeapp.PlayerSettingsStore
 import com.zeng133.piliplus.nativeapp.model.DanmakuItem
 import com.zeng133.piliplus.nativeapp.model.MediaStream
 import io.flutter.embedding.android.FlutterFragment
@@ -264,6 +265,9 @@ class FlutterPlaybackView @JvmOverloads constructor(
                 Log.i("PiliPlusPlayer", "Dart player runtime ready")
                 AppDiagnostics.log("FLUTTER_ENGINE", "Dart player runtime ready")
                 result.success(null)
+            }
+            "getPlayerSettings" -> {
+                result.success(PlayerSettingsStore(context).asFlutterMap())
             }
             "getSystemVolume" -> {
                 val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
