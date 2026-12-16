@@ -44,6 +44,13 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   bool _buffering = false;
   bool _controlsVisible = true;
   bool _seeking = false;
+  bool _enableQuickDouble = true;
+  int _quickSeekSeconds = 10;
+  bool _enableSlideVolumeBrightness = true;
+  bool _enableSlideFullscreen = true;
+  int _seekDurationSeconds = 90;
+  bool _reverseFullscreenGesture = false;
+  bool _hardwareDecoding = true;
   bool _longPressBoost = false;
   double? _longPressOriginalRate;
   double? _horizontalDragWidth;
@@ -88,6 +95,8 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     // Native playback initialization is deferred until the first hostPlay.
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
+      await _loadPlayerSettings();
+      if (!mounted) return;
       setState(() => _ready = true);
       try {
         await _channel.invokeMethod<void>('ready');
@@ -115,6 +124,30 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       // Do not begin a silent video-only fallback. The first real play
       // request will retry initialization and report the concrete failure.
       _logDiagnostic('PLAYER_WARMUP failed elapsedMs=${warmup.elapsedMilliseconds}: $error\\n$stack');
+    }
+  }
+
+  Future<void> _loadPlayerSettings() async {
+    try {
+      final values = await _channel.invokeMapMethod<String, dynamic>('getPlayerSettings');
+      if (!mounted || values == null) return;
+      setState(() {
+        _enableQuickDouble = values['enableQuickDouble'] as bool? ?? true;
+        _quickSeekSeconds = ((values['quickSeekSeconds'] as num?)?.toInt() ?? 10).clamp(5, 15);
+        _enableSlideVolumeBrightness = values['enableSlideVolumeBrightness'] as bool? ?? true;
+        _enableSlideFullscreen = values['enableSlideFullscreen'] as bool? ?? true;
+        _seekDurationSeconds = ((values['seekDurationSeconds'] as num?)?.toInt() ?? 90).clamp(25, 100);
+        _reverseFullscreenGesture = values['reverseFullscreenGesture'] as bool? ?? false;
+        _hardwareDecoding = values['hardwareDecoding'] as bool? ?? true;
+      });
+      _logDiagnostic(
+        'PLAYER_SETTINGS loaded quickDouble=$_enableQuickDouble quickSeek=$_quickSeekSeconds '
+        'sideGestures=$_enableSlideVolumeBrightness centerFullscreen=$_enableSlideFullscreen '
+        'seekRange=$_seekDurationSeconds reverseFullscreen=$_reverseFullscreenGesture '
+        'hardwareDecoding=$_hardwareDecoding'
+      );
+    } catch (error, stack) {
+      _logDiagnostic('PLAYER_SETTINGS load failed: $error\\n$stack');
     }
   }
 
@@ -177,9 +210,9 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       _logDiagnostic('MPV_CREATE VideoController.create begin');
       final controller = await VideoController.create(
         player,
-        configuration: const VideoControllerConfiguration(
-          enableHardwareAcceleration: true,
-          hwdec: 'mediacodec,auto-safe',
+        configuration: VideoControllerConfiguration(
+          enableHardwareAcceleration: _hardwareDecoding,
+          hwdec: _hardwareDecoding ? 'mediacodec,auto-safe' : 'no',
         ),
       );
       _videoController = controller;
@@ -720,13 +753,25 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         // right = system volume. The zone is locked to the initial touch point.
         final x = startPoint.dx;
         if (x < box.size.width / 3) {
+          if (!_enableSlideVolumeBrightness) {
+            _playerGestureType = 'disabled';
+            return;
+          }
           _playerGestureType = 'brightness';
           _playerGestureStartLevel = _gestureBrightness;
           _verticalGestureLabel = '亮度 ${(_gestureBrightness * 100).round()}%';
         } else if (x < box.size.width * 2 / 3) {
+          if (!_enableSlideFullscreen) {
+            _playerGestureType = 'disabled';
+            return;
+          }
           _playerGestureType = 'fullscreen';
           _verticalGestureLabel = '全屏手势';
         } else {
+          if (!_enableSlideVolumeBrightness) {
+            _playerGestureType = 'disabled';
+            return;
+          }
           _playerGestureType = 'volume';
           _playerGestureStartLevel = _gestureVolume;
           _verticalGestureLabel = '音量 ${(_gestureVolume * 100).round()}%';
@@ -742,8 +787,9 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       final width = _horizontalDragWidth;
       final startMs = _horizontalDragStartMs;
       if (width == null || width <= 0 || startMs == null || _durationMs <= 0) return;
-      // Original PiliPlus default slider duration is 90 seconds per player width.
-      final deltaMs = (details.delta.dx * 90000 / width).round();
+      // Match PiliPlus sliderDuration: the selected number of seconds spans
+      // the full width of the player surface.
+      final deltaMs = (details.delta.dx * _seekDurationSeconds * 1000 / width).round();
       _horizontalDragPreviewMs = (
         (_horizontalDragPreviewMs ?? startMs) + deltaMs
       ).clamp(0, _durationMs).toInt();
@@ -770,16 +816,22 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       unawaited(_channel.invokeMethod<void>('setSystemVolume', _gestureVolume));
       if (mounted) setState(() {});
     } else if (gesture == 'fullscreen') {
-      // Centre-zone vertical swipe: up enters fullscreen, down exits it.
-      if (cumulative.dy > 2.5) {
-        _playerGestureType = 'fullscreen-exit';
-        _verticalGestureLabel = '退出全屏';
-        unawaited(_channel.invokeMethod<void>('fullscreenRequest', false));
-        if (mounted) setState(() {});
-      } else if (cumulative.dy < -2.5) {
+      // Centre-zone swipe follows PiliPlus' optional direction reversal.
+      final enterFullscreen = _reverseFullscreenGesture
+          ? cumulative.dy > 2.5
+          : cumulative.dy < -2.5;
+      final exitFullscreen = _reverseFullscreenGesture
+          ? cumulative.dy < -2.5
+          : cumulative.dy > 2.5;
+      if (enterFullscreen) {
         _playerGestureType = 'fullscreen-enter';
         _verticalGestureLabel = '进入全屏';
         unawaited(_channel.invokeMethod<void>('fullscreenRequest', true));
+        if (mounted) setState(() {});
+      } else if (exitFullscreen) {
+        _playerGestureType = 'fullscreen-exit';
+        _verticalGestureLabel = '退出全屏';
+        unawaited(_channel.invokeMethod<void>('fullscreenRequest', false));
         if (mounted) setState(() {});
       }
     }
@@ -888,20 +940,19 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
               onDoubleTapDown: (details) {
                 final box = context.findRenderObject() as RenderBox?;
                 if (box == null || box.size.width <= 0) return;
-                // Original PiliPlus: outer quarters seek; middle half toggles playback.
+                // Original PiliPlus: left/right double tap seeks; disabling
+                // the option makes a double tap anywhere toggle play/pause.
                 final x = details.localPosition.dx / box.size.width;
-                if (x < 0.25) {
-                  _seekBy(-5000);
-                } else if (x > 0.75) {
-                  _seekBy(15000);
-                } else {
-                  final player = _player;
-                  if (player != null) {
-                    if (_playing) {
-                      player.pause();
-                    } else {
-                      player.play();
-                    }
+                final player = _player;
+                if (_enableQuickDouble && x < 0.25) {
+                  _seekBy(-_quickSeekSeconds * 1000);
+                } else if (_enableQuickDouble && x > 0.75) {
+                  _seekBy(_quickSeekSeconds * 1000);
+                } else if (player != null) {
+                  if (_playing) {
+                    player.pause();
+                  } else {
+                    player.play();
                   }
                 }
                 _showControls();
