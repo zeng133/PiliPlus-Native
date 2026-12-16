@@ -19,7 +19,7 @@
         <activity android:name=".OpenSourceLicensesActivity" android:exported="false" />
             <activity android:name=".SearchActivity" android:exported="false" />
         <activity android:name=".FavoriteFolderActivity" android:exported="false" />
-            <activity android:name=".VideoDetailActivity" android:exported="false" />
+            <activity android:name=".VideoDetailActivity" android:exported="false" android:theme="@style/VideoDetailTheme" />
             <activity android:name=".account.LoginActivity" android:exported="false" />
             <activity android:name=".account.PasswordSmsLoginActivity" android:exported="false" />
     </application>
