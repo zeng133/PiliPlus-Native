@@ -428,13 +428,20 @@ class VideoDetailActivity : FragmentActivity() {
     }
 
     private fun configurePlayerHeader(video: VideoDetail) {
+        val page = video.pages.firstOrNull { it.cid == selectedCid } ?: video.pages.firstOrNull()
+        if (page != null && page.width > 0 && page.height > 0) {
+            updatePlayerHeaderDimensions(page.width, page.height)
+        }
+    }
+
+    private fun updatePlayerHeaderDimensions(videoWidth: Int, videoHeight: Int) {
+        if (videoWidth <= 0 || videoHeight <= 0) return
         val density = resources.displayMetrics.density
         val widthDp = resources.displayMetrics.widthPixels / density
         val heightDp = resources.displayMetrics.heightPixels / density
         val shortSideDp = minOf(widthDp, heightDp)
         val longSideDp = maxOf(widthDp, heightDp)
-        val page = video.pages.firstOrNull { it.cid == selectedCid } ?: video.pages.firstOrNull()
-        val isVerticalVideo = page != null && page.height > page.width
+        val isVerticalVideo = videoHeight > videoWidth
         val targetHeightDp = if (isVerticalVideo) {
             maxOf((longSideDp * 0.65f).toInt(), shortSideDp.toInt())
         } else {
@@ -1679,6 +1686,9 @@ class VideoDetailActivity : FragmentActivity() {
                 if (preferredCodec != null && it.codecs.startsWith(preferredCodec, true)) 0 else 1
             }.thenByDescending { it.bandwidth }
         )
+        orderedVideos.firstOrNull()?.let {
+            updatePlayerHeaderDimensions(it.width, it.height)
+        }
 
         // Match PiliPlus' default Wi-Fi audio preference: Hi-Res first,
         // then Dolby, 192K, 132K and 64K. The previous native code capped
