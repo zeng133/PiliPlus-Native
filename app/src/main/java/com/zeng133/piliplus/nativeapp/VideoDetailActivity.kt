@@ -250,7 +250,7 @@ class VideoDetailActivity : FragmentActivity() {
         val longSideDp = maxOf(widthDp, heightDp)
         // Original VideoHeader uses kToolbarHeight as the collapsed sliver extent.
         minPlayerHeight = dp(56)
-        normalPlayerHeight = dp(maxOf((longSideDp * 0.65f).toInt(), shortSideDp.toInt()))
+        normalPlayerHeight = dp((shortSideDp * 9f / 16f).toInt())
         playerContainer = FrameLayout(this).apply {
             minimumHeight = minPlayerHeight
             setBackgroundColor(Color.BLACK)
@@ -427,8 +427,38 @@ class VideoDetailActivity : FragmentActivity() {
         }
     }
 
+    private fun configurePlayerHeader(video: VideoDetail) {
+        val density = resources.displayMetrics.density
+        val widthDp = resources.displayMetrics.widthPixels / density
+        val heightDp = resources.displayMetrics.heightPixels / density
+        val shortSideDp = minOf(widthDp, heightDp)
+        val longSideDp = maxOf(widthDp, heightDp)
+        val page = video.pages.firstOrNull { it.cid == selectedCid } ?: video.pages.firstOrNull()
+        val isVerticalVideo = page != null && page.height > page.width
+        val targetHeightDp = if (isVerticalVideo) {
+            maxOf((longSideDp * 0.65f).toInt(), shortSideDp.toInt())
+        } else {
+            (shortSideDp * 9f / 16f).toInt()
+        }
+        val targetHeight = dp(targetHeightDp)
+        val changed = normalPlayerHeight != targetHeight
+        normalPlayerHeight = targetHeight
+        if (!fullscreen && ::playerContainer.isInitialized) {
+            val params = playerContainer.layoutParams as? AppBarLayout.LayoutParams
+            if (params != null && params.height != targetHeight) {
+                params.height = targetHeight
+                params.scrollFlags = AppBarLayout.LayoutParams.SCROLL_FLAG_SCROLL or
+                    AppBarLayout.LayoutParams.SCROLL_FLAG_EXIT_UNTIL_COLLAPSED
+                playerContainer.layoutParams = params
+                if (changed) appBarLayout.setExpanded(true, false)
+                playerContainer.requestLayout()
+            }
+        }
+    }
+
     private fun renderDetail(video: VideoDetail) {
         content.removeAllViews()
+        configurePlayerHeader(video)
 
         // Original PiliPlus UGC panel order: uploader, title/stat/expanded
         // details, action strip, part selector, and then the related-video grid.
