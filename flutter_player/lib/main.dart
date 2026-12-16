@@ -49,11 +49,13 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   double? _horizontalDragWidth;
   int? _horizontalDragStartMs;
   int? _horizontalDragPreviewMs;
-  String? _verticalGestureType;
+  Offset? _playerGestureStartPoint;
+  String? _playerGestureType;
+  double? _playerGestureStartLevel;
+  double? _playerGestureHeight;
   String? _verticalGestureLabel;
   double _gestureVolume = 0.5;
   double _gestureBrightness = 0.5;
-  double? _verticalGestureHeight;
   int _positionMs = 0;
   int _durationMs = 0;
   String? _error;
@@ -674,89 +676,144 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     unawaited(_player?.setRate(originalRate));
     if (mounted) setState(() => _longPressBoost = false);
   }
-  void _onVerticalSeekStart(DragStartDetails details) {
-    final box = context.findRenderObject() as RenderBox?;
-    if (box == null || box.size.width <= 0 || box.size.height <= 0) return;
-    final x = details.localPosition.dx;
-    if (x < box.size.width / 3) {
-      _verticalGestureType = 'brightness';
-      _verticalGestureLabel = '亮度 ${(_gestureBrightness * 100).round()}%';
-    } else if (x > box.size.width * 2 / 3) {
-      _verticalGestureType = 'volume';
-      _verticalGestureLabel = '音量 ${(_gestureVolume * 100).round()}%';
-    } else {
-      _verticalGestureType = null;
-      _verticalGestureLabel = null;
-      return;
-    }
-    _verticalGestureHeight = box.size.height;
-    _hideControlsTimer?.cancel();
-    if (mounted) setState(() {});
-  }
-
-  void _onVerticalSeekUpdate(DragUpdateDetails details) {
-    final type = _verticalGestureType;
-    final height = _verticalGestureHeight;
-    if (type == null || height == null || height <= 0) return;
-    if (type == 'brightness') {
-      _gestureBrightness = (_gestureBrightness - details.delta.dy / (height * 3))
-          .clamp(0.0, 1.0)
-          .toDouble();
-      _verticalGestureLabel = '亮度 ${(_gestureBrightness * 100).round()}%';
-      unawaited(_channel.invokeMethod<void>('setScreenBrightness', _gestureBrightness));
-    } else {
-      _gestureVolume = (_gestureVolume - details.delta.dy / (height * 0.5))
-          .clamp(0.0, 1.0)
-          .toDouble();
-      _verticalGestureLabel = '音量 ${(_gestureVolume * 100).round()}%';
-      unawaited(_channel.invokeMethod<void>('setSystemVolume', _gestureVolume));
-    }
-    if (mounted) setState(() {});
-  }
-
-  void _onVerticalSeekEnd() {
-    _verticalGestureType = null;
-    _verticalGestureHeight = null;
-    _verticalGestureLabel = null;
-    if (mounted) setState(() {});
-  }
-  void _onHorizontalSeekStart(DragStartDetails details) {
-    final box = context.findRenderObject() as RenderBox?;
-    if (box == null || box.size.width <= 0 || _durationMs <= 0) return;
-    _horizontalDragWidth = box.size.width;
-    _horizontalDragStartMs = _positionMs;
-    _horizontalDragPreviewMs = _positionMs;
-    _seeking = true;
-    _hideControlsTimer?.cancel();
-    _showControls();
-    if (mounted) setState(() {});
-  }
-
-  void _onHorizontalSeekUpdate(DragUpdateDetails details) {
-    final width = _horizontalDragWidth;
-    final start = _horizontalDragStartMs;
-    if (width == null || start == null || _durationMs <= 0) return;
-    // Original PiliPlus defaults to 90 seconds of seek range per screen width.
-    final deltaMs = (details.delta.dx * 90000 / width).round();
-    _horizontalDragPreviewMs = (
-      (_horizontalDragPreviewMs ?? start) + deltaMs
-    ).clamp(0, _durationMs).toInt();
-    if (mounted) setState(() {});
-  }
-
-  void _onHorizontalSeekEnd(DragEndDetails details) {
-    final target = _horizontalDragPreviewMs;
+  // Match original PiliPlus gesture classification: a pan must be clearly
+  // horizontal (3:1) or vertical (3:1) before it is assigned an action.
+  void _onPlayerPanStart(DragStartDetails details) {
+    _playerGestureStartPoint = details.localPosition;
+    _playerGestureType = null;
+    _playerGestureStartLevel = null;
+    _playerGestureHeight = null;
     _horizontalDragWidth = null;
     _horizontalDragStartMs = null;
     _horizontalDragPreviewMs = null;
     _seeking = false;
-    if (target != null) {
-      _positionMs = target;
-      _player?.seek(Duration(milliseconds: target));
-    }
-    if (mounted) setState(() {});
-    if (_playing) _hideControlsSoon();
+    _verticalGestureLabel = null;
   }
+
+  void _onPlayerPanUpdate(DragUpdateDetails details) {
+    final startPoint = _playerGestureStartPoint;
+    if (startPoint == null) return;
+    final box = context.findRenderObject() as RenderBox?;
+    if (box == null || box.size.width <= 0 || box.size.height <= 0) return;
+
+    final cumulative = details.localPosition - startPoint;
+    final dx = cumulative.dx.abs();
+    final dy = cumulative.dy.abs();
+    final gesture = _playerGestureType;
+
+    if (gesture == null) {
+      if (dx > dy * 3) {
+        if (_durationMs <= 0) return;
+        _playerGestureType = 'horizontal';
+        _horizontalDragWidth = box.size.width;
+        _horizontalDragStartMs = _positionMs;
+        _horizontalDragPreviewMs = _positionMs;
+        _seeking = true;
+        _hideControlsTimer?.cancel();
+        _showControls();
+        if (mounted) setState(() {});
+        return;
+      }
+
+      if (dy > dx * 3) {
+        // Original PiliPlus zones: left = brightness, centre = fullscreen,
+        // right = system volume. The zone is locked to the initial touch point.
+        final x = startPoint.dx;
+        if (x < box.size.width / 3) {
+          _playerGestureType = 'brightness';
+          _playerGestureStartLevel = _gestureBrightness;
+          _verticalGestureLabel = '亮度 ${(_gestureBrightness * 100).round()}%';
+        } else if (x < box.size.width * 2 / 3) {
+          _playerGestureType = 'fullscreen';
+          _verticalGestureLabel = '全屏手势';
+        } else {
+          _playerGestureType = 'volume';
+          _playerGestureStartLevel = _gestureVolume;
+          _verticalGestureLabel = '音量 ${(_gestureVolume * 100).round()}%';
+        }
+        _playerGestureHeight = box.size.height;
+        _hideControlsTimer?.cancel();
+        if (mounted) setState(() {});
+      }
+      return;
+    }
+
+    if (gesture == 'horizontal') {
+      final width = _horizontalDragWidth;
+      final startMs = _horizontalDragStartMs;
+      if (width == null || width <= 0 || startMs == null || _durationMs <= 0) return;
+      // Original PiliPlus default slider duration is 90 seconds per player width.
+      final deltaMs = (details.delta.dx * 90000 / width).round();
+      _horizontalDragPreviewMs = (
+        (_horizontalDragPreviewMs ?? startMs) + deltaMs
+      ).clamp(0, _durationMs).toInt();
+      if (mounted) setState(() {});
+      return;
+    }
+
+    final height = _playerGestureHeight;
+    if (height == null || height <= 0) return;
+    if (gesture == 'brightness') {
+      final startLevel = _playerGestureStartLevel ?? _gestureBrightness;
+      _gestureBrightness = (startLevel - cumulative.dy / (height * 3))
+          .clamp(0.0, 1.0)
+          .toDouble();
+      _verticalGestureLabel = '亮度 ${(_gestureBrightness * 100).round()}%';
+      unawaited(_channel.invokeMethod<void>('setScreenBrightness', _gestureBrightness));
+      if (mounted) setState(() {});
+    } else if (gesture == 'volume') {
+      final startLevel = _playerGestureStartLevel ?? _gestureVolume;
+      _gestureVolume = (startLevel - cumulative.dy / (height * 0.5))
+          .clamp(0.0, 1.0)
+          .toDouble();
+      _verticalGestureLabel = '音量 ${(_gestureVolume * 100).round()}%';
+      unawaited(_channel.invokeMethod<void>('setSystemVolume', _gestureVolume));
+      if (mounted) setState(() {});
+    } else if (gesture == 'fullscreen') {
+      // Centre-zone vertical swipe: up enters fullscreen, down exits it.
+      if (cumulative.dy > 2.5) {
+        _playerGestureType = 'fullscreen-exit';
+        _verticalGestureLabel = '退出全屏';
+        unawaited(_channel.invokeMethod<void>('fullscreenRequest', false));
+        if (mounted) setState(() {});
+      } else if (cumulative.dy < -2.5) {
+        _playerGestureType = 'fullscreen-enter';
+        _verticalGestureLabel = '进入全屏';
+        unawaited(_channel.invokeMethod<void>('fullscreenRequest', true));
+        if (mounted) setState(() {});
+      }
+    }
+  }
+
+  void _finishPlayerPan({required bool commitSeek}) {
+    if (_playerGestureType == 'horizontal' && commitSeek) {
+      final target = _horizontalDragPreviewMs;
+      if (target != null) {
+        _positionMs = target;
+        unawaited(_player?.seek(Duration(milliseconds: target)));
+      }
+    }
+    _playerGestureStartPoint = null;
+    _playerGestureType = null;
+    _playerGestureStartLevel = null;
+    _playerGestureHeight = null;
+    _horizontalDragWidth = null;
+    _horizontalDragStartMs = null;
+    _horizontalDragPreviewMs = null;
+    _seeking = false;
+    _verticalGestureLabel = null;
+    if (mounted) setState(() {});
+    if (commitSeek && _playing) _hideControlsSoon();
+  }
+
+  void _onPlayerPanEnd(DragEndDetails details) {
+    _finishPlayerPan(commitSeek: true);
+  }
+
+  void _onPlayerPanCancel() {
+    _finishPlayerPan(commitSeek: false);
+  }
+
   void _seekBy(int deltaMs) {
     final player = _player;
     if (player == null || _durationMs <= 0) return;
@@ -821,23 +878,21 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
             GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: _toggleControls,
-              onHorizontalDragStart: _onHorizontalSeekStart,
-              onHorizontalDragUpdate: _onHorizontalSeekUpdate,
-              onHorizontalDragEnd: _onHorizontalSeekEnd,
-              onVerticalDragStart: _onVerticalSeekStart,
-              onVerticalDragUpdate: _onVerticalSeekUpdate,
-              onVerticalDragEnd: (_) => _onVerticalSeekEnd(),
-              onVerticalDragCancel: _onVerticalSeekEnd,
+              onPanStart: _onPlayerPanStart,
+              onPanUpdate: _onPlayerPanUpdate,
+              onPanEnd: _onPlayerPanEnd,
+              onPanCancel: _onPlayerPanCancel,
               onLongPressStart: (_) => _beginLongPressBoost(),
               onLongPressEnd: (_) => _endLongPressBoost(),
               onLongPressCancel: _endLongPressBoost,
               onDoubleTapDown: (details) {
                 final box = context.findRenderObject() as RenderBox?;
                 if (box == null || box.size.width <= 0) return;
+                // Original PiliPlus: outer quarters seek; middle half toggles playback.
                 final x = details.localPosition.dx / box.size.width;
-                if (x < 0.33) {
+                if (x < 0.25) {
                   _seekBy(-5000);
-                } else if (x > 0.67) {
+                } else if (x > 0.75) {
                   _seekBy(15000);
                 } else {
                   final player = _player;
