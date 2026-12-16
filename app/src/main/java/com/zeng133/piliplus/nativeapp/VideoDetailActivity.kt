@@ -3,6 +3,8 @@ package com.zeng133.piliplus.nativeapp
 import androidx.fragment.app.FragmentActivity
 import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.core.widget.NestedScrollView
+import androidx.recyclerview.widget.RecyclerView
+import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.appbar.AppBarLayout
 import android.app.AlertDialog
 import android.content.ClipData
@@ -17,8 +19,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Gravity
-import android.view.MotionEvent
-import android.view.ViewConfiguration
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
@@ -68,12 +68,13 @@ class VideoDetailActivity : FragmentActivity() {
     private lateinit var appBarLayout: AppBarLayout
     private lateinit var playerContainer: FrameLayout
     private lateinit var detailTabsView: LinearLayout
-    private lateinit var detailScrollView: NestedScrollView
+    private lateinit var detailPager: ViewPager2
+    private lateinit var introScrollView: NestedScrollView
+    private lateinit var commentsScrollView: NestedScrollView
     private lateinit var content: LinearLayout
     private lateinit var introPage: LinearLayout
     private lateinit var commentsPage: LinearLayout
     private lateinit var commentsContent: LinearLayout
-    private lateinit var detailTabContainer: FrameLayout
     private lateinit var introTabButton: TextView
     private lateinit var commentsTabButton: TextView
     private lateinit var introTabIndicator: View
@@ -82,7 +83,6 @@ class VideoDetailActivity : FragmentActivity() {
     private lateinit var commentFab: TextView
     private var danmakuEnabled = true
     private var selectedDetailTab = 0
-    private var detailPageAnimating = false
     private var currentPositionMs = 0L
     private lateinit var status: TextView
     private lateinit var titleView: TextView
@@ -351,25 +351,10 @@ class VideoDetailActivity : FragmentActivity() {
         appBarLayout.addView(tabs, AppBarLayout.LayoutParams(-1, dp(45)))
         root.addView(appBarLayout, CoordinatorLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        // The nested-scrolling child must be a direct CoordinatorLayout sibling
-        // of AppBarLayout. Wrapping it in a plain FrameLayout prevents the app bar
-        // from receiving nested-scroll deltas and collapsing like original PiliPlus.
-        // Keep the nested scroll container purely vertical. Horizontal page
-        // paging belongs to the body below the player, never to the player surface.
-        detailScrollView = NestedScrollView(this).apply {
-            clipToPadding = false
-            isFillViewport = true
-            overScrollMode = View.OVER_SCROLL_NEVER
-        }
-        detailTabContainer = SwipeableDetailFrameLayout(this).apply {
-            onHorizontalSwipe = { delta ->
-                if (!detailPageAnimating) {
-                    val next = (selectedDetailTab + delta).coerceIn(0, 1)
-                    if (next != selectedDetailTab) setDetailTab(next, animate = true)
-                }
-            }
-            setBackgroundColor(bgColor())
-        }
+        // Mirror the original PiliPlus TabBarView with Android's native
+        // ViewPager2 (the same pager implementation used by the login screen).
+        // The intro page owns the uploader/info/actions/related-video vertical
+        // list; comments is a separate independently scrollable page.
         introPage = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -378,29 +363,58 @@ class VideoDetailActivity : FragmentActivity() {
             setPadding(dp(12), dp(10), dp(12), dp(32))
         }
         introPage.addView(content, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
+        introScrollView = NestedScrollView(this).apply {
+            clipToPadding = false
+            isFillViewport = true
+            isNestedScrollingEnabled = true
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addView(
+                introPage,
+                NestedScrollView.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+        }
+
         commentsPage = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
         }
         commentsContent = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(32))
         }
         commentsPage.addView(commentsContent, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
-        detailTabContainer.addView(
-            introPage,
-            FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT),
-        )
-        detailTabContainer.addView(
-            commentsPage,
-            FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT),
-        )
-        detailScrollView.addView(
-            detailTabContainer,
-            FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT),
-        )
+        commentsScrollView = NestedScrollView(this).apply {
+            clipToPadding = false
+            isFillViewport = true
+            isNestedScrollingEnabled = true
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addView(
+                commentsPage,
+                NestedScrollView.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT),
+            )
+        }
+
+        detailPager = ViewPager2(this).apply {
+            orientation = ViewPager2.ORIENTATION_HORIZONTAL
+            isUserInputEnabled = true
+            offscreenPageLimit = 1
+            overScrollMode = View.OVER_SCROLL_NEVER
+            adapter = DetailPagerAdapter(
+                listOf(
+                    { introScrollView },
+                    { commentsScrollView },
+                ),
+            )
+            registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
+                override fun onPageSelected(position: Int) {
+                    applyDetailTabState(position)
+                }
+            })
+        }
+        // ViewPager2 internally uses RecyclerView. Keep nested vertical scroll
+        // enabled so each page can still collapse the AppBarLayout naturally.
+        (detailPager.getChildAt(0) as? RecyclerView)?.isNestedScrollingEnabled = true
         root.addView(
-            detailScrollView,
+            detailPager,
             CoordinatorLayout.LayoutParams(-1, -1).apply {
                 behavior = AppBarLayout.ScrollingViewBehavior()
             },
@@ -439,8 +453,8 @@ class VideoDetailActivity : FragmentActivity() {
             status,
             FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM),
         )
-        setDetailTab(0)
         setContentView(root)
+        applyDetailTabState(0)
         // Warm up Flutter while detail metadata and the play URL are loading.
         // This keeps the first FlutterEngine/JVM native-library startup out of
         // the critical path after the UI has already switched to "buffering".
@@ -1323,52 +1337,32 @@ class VideoDetailActivity : FragmentActivity() {
         danmakuToggleButton.contentDescription = if (danmakuEnabled) "关闭弹幕" else "开启弹幕"
     }
 
-    private fun setDetailTab(index: Int, animate: Boolean = false) {
+    private fun setDetailTab(index: Int) {
         val nextTab = index.coerceIn(0, 1)
-        if (!::introPage.isInitialized) {
+        if (!::detailPager.isInitialized) {
             selectedDetailTab = nextTab
             return
         }
-        val previousTab = selectedDetailTab
-        if (detailPageAnimating) {
-            introPage.animate().cancel()
-            commentsPage.animate().cancel()
-            introPage.translationX = 0f
-            commentsPage.translationX = 0f
-            detailPageAnimating = false
-        }
-        selectedDetailTab = nextTab
-        val oldPage = if (previousTab == 0) introPage else commentsPage
-        val newPage = if (nextTab == 0) introPage else commentsPage
-        if (animate && nextTab != previousTab && detailTabContainer.width > 0 &&
-            detailTabContainer.isAttachedToWindow
-        ) {
-            val direction = if (nextTab > previousTab) 1f else -1f
-            val distance = detailTabContainer.width.toFloat()
-            oldPage.visibility = View.VISIBLE
-            newPage.visibility = View.VISIBLE
-            newPage.translationX = direction * distance
-            detailPageAnimating = true
-            oldPage.animate()
-                .translationX(-direction * distance)
-                .setDuration(190L)
-                .start()
-            newPage.animate()
-                .translationX(0f)
-                .setDuration(190L)
-                .withEndAction {
-                    oldPage.visibility = View.GONE
-                    oldPage.translationX = 0f
-                    detailPageAnimating = false
-                    detailTabContainer.requestLayout()
-                }
-                .start()
+        if (detailPager.currentItem == nextTab) {
+            // Tapping the active tab returns that page to its top, like the
+            // original PiliPlus tab action; switching pages preserves each
+            // page's independent scroll position.
+            appBarLayout.setExpanded(true, true)
+            currentDetailPageScrollView().smoothScrollTo(0, 0)
+            applyDetailTabState(nextTab)
         } else {
-            introPage.visibility = if (nextTab == 0) View.VISIBLE else View.GONE
-            commentsPage.visibility = if (nextTab == 1) View.VISIBLE else View.GONE
-            introPage.translationX = 0f
-            commentsPage.translationX = 0f
+            detailPager.setCurrentItem(nextTab, true)
         }
+    }
+
+    private fun currentDetailPageScrollView(): NestedScrollView {
+        return if (selectedDetailTab == 0) introScrollView else commentsScrollView
+    }
+
+    private fun applyDetailTabState(index: Int) {
+        val nextTab = index.coerceIn(0, 1)
+        selectedDetailTab = nextTab
+        if (!::commentFab.isInitialized) return
         commentFab.visibility = if (nextTab == 1) View.VISIBLE else View.GONE
         updateDanmakuToggleButton()
         introTabButton.setTextColor(if (nextTab == 0) textColor() else secondaryColor())
@@ -1377,10 +1371,6 @@ class VideoDetailActivity : FragmentActivity() {
         commentsTabButton.setTypeface(null, if (nextTab == 1) Typeface.BOLD else Typeface.NORMAL)
         introTabIndicator.setBackgroundColor(if (nextTab == 0) 0xff00a1d6.toInt() else Color.TRANSPARENT)
         commentsTabIndicator.setBackgroundColor(if (nextTab == 1) 0xff00a1d6.toInt() else Color.TRANSPARENT)
-        if (detail != null) {
-            appBarLayout.setExpanded(true, true)
-            detailScrollView.smoothScrollTo(0, 0)
-        }
         if (nextTab == 1 && comments.isEmpty() && !commentsLoading && commentsError == null) {
             detail?.let { loadComments(it, append = false) }
         }
@@ -2108,7 +2098,7 @@ class VideoDetailActivity : FragmentActivity() {
         savedSystemUiVisibility = decor.systemUiVisibility
         toolbarView.visibility = View.GONE
         detailTabsView.visibility = View.GONE
-        detailScrollView.visibility = View.GONE
+        detailPager.visibility = View.GONE
         commentFab.visibility = View.GONE
         if (::status.isInitialized) status.visibility = View.GONE
         playerContainer.minimumHeight = 0
@@ -2133,7 +2123,7 @@ class VideoDetailActivity : FragmentActivity() {
         fullscreen = false
         toolbarView.visibility = View.VISIBLE
         detailTabsView.visibility = View.VISIBLE
-        detailScrollView.visibility = View.VISIBLE
+        detailPager.visibility = View.VISIBLE
         commentFab.visibility = if (selectedDetailTab == 1) View.VISIBLE else View.GONE
         if (::status.isInitialized) {
             status.visibility = if (status.text.isBlank()) View.GONE else View.VISIBLE
@@ -2294,81 +2284,31 @@ class VideoDetailActivity : FragmentActivity() {
 }
 
 /**
- * Horizontal paging is restricted to the detail/comment body. Horizontal
- * controls inside the page (such as the parts selector) keep their own events.
+ * Same native ViewPager2 page-factory pattern as LoginActivity. The pager owns
+ * horizontal gesture arbitration; the pages themselves own vertical scrolling.
  */
-private class SwipeableDetailFrameLayout(context: Context) : FrameLayout(context) {
-    var onHorizontalSwipe: ((Int) -> Unit)? = null
-
-    private val swipeThreshold = maxOf(
-        48f * resources.displayMetrics.density,
-        ViewConfiguration.get(context).scaledTouchSlop * 2f,
-    )
-    private var downX = 0f
-    private var downY = 0f
-    private var horizontalGesture = false
-    private var downInsideHorizontalScroller = false
-
-    private fun containsHorizontalScroller(group: ViewGroup, x: Float, y: Float): Boolean {
-        for (index in group.childCount - 1 downTo 0) {
-            val child = group.getChildAt(index)
-            if (child.visibility != View.VISIBLE) continue
-            if (x < child.left || x >= child.right || y < child.top || y >= child.bottom) continue
-            if (child is HorizontalScrollView) return true
-            if (child is ViewGroup) {
-                val childX = x - child.left + child.scrollX
-                val childY = y - child.top + child.scrollY
-                if (containsHorizontalScroller(child, childX, childY)) return true
-            }
+private class DetailPagerAdapter(
+    private val pageFactories: List<() -> View>,
+) : RecyclerView.Adapter<DetailPageHolder>() {
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): DetailPageHolder {
+        val page = FrameLayout(parent.context).apply {
+            layoutParams = RecyclerView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            )
         }
-        return false
+        return DetailPageHolder(page)
     }
 
-    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                downX = event.x
-                downY = event.y
-                horizontalGesture = false
-                downInsideHorizontalScroller = containsHorizontalScroller(this, event.x, event.y)
-            }
-            MotionEvent.ACTION_MOVE -> {
-                if (downInsideHorizontalScroller) return false
-                val dx = event.x - downX
-                val dy = event.y - downY
-                if (!horizontalGesture && kotlin.math.abs(dx) > swipeThreshold &&
-                    kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f
-                ) {
-                    horizontalGesture = true
-                    parent?.requestDisallowInterceptTouchEvent(true)
-                    return true
-                }
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                if (!horizontalGesture) downInsideHorizontalScroller = false
-            }
-        }
-        return if (horizontalGesture) true else super.onInterceptTouchEvent(event)
+    override fun onBindViewHolder(holder: DetailPageHolder, position: Int) {
+        val container = holder.itemView as FrameLayout
+        container.removeAllViews()
+        val page = pageFactories[position]()
+        (page.parent as? ViewGroup)?.removeView(page)
+        container.addView(page, FrameLayout.LayoutParams(-1, -1))
     }
 
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        if (!horizontalGesture) return super.onTouchEvent(event)
-        when (event.actionMasked) {
-            MotionEvent.ACTION_UP -> {
-                val dx = event.x - downX
-                if (kotlin.math.abs(dx) >= swipeThreshold) {
-                    onHorizontalSwipe?.invoke(if (dx < 0f) 1 else -1)
-                }
-                horizontalGesture = false
-                downInsideHorizontalScroller = false
-                parent?.requestDisallowInterceptTouchEvent(false)
-            }
-            MotionEvent.ACTION_CANCEL -> {
-                horizontalGesture = false
-                downInsideHorizontalScroller = false
-                parent?.requestDisallowInterceptTouchEvent(false)
-            }
-        }
-        return true
-    }
+    override fun getItemCount(): Int = pageFactories.size
 }
+
+private class DetailPageHolder(view: View) : RecyclerView.ViewHolder(view)
