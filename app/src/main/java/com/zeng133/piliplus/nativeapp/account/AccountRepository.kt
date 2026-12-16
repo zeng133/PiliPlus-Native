@@ -3,6 +3,7 @@ package com.zeng133.piliplus.nativeapp.account
 import com.zeng133.piliplus.nativeapp.network.BiliHttpClient
 import org.json.JSONObject
 import java.io.IOException
+import java.util.Locale
 
 data class AccountProfile(
     val mid: String,
@@ -91,31 +92,62 @@ class AccountRepository(
         val text = raw.trim()
         if (text.startsWith("{")) {
             val json = JSONObject(text)
+            val values = json.optJSONObject("cookies") ?: json
             return buildMap {
-                val keys = json.keys()
+                val keys = values.keys()
                 while (keys.hasNext()) {
                     val key = keys.next()
-                    put(key, json.optString(key))
+                    val value = values.optString(key).trim()
+                    if (value.isNotEmpty()) put(key.trim(), value)
                 }
             }
         }
-        // Original PiliPlus input is a plain Cookie header:
-        // SESSDATA=...; bili_jct=...; DedeUserID=...
-        // Filter malformed items like Cookie.fromSetCookieValue does, while
-        // preserving '=' characters that legitimately occur inside values.
-        return text.replace("\r", ";").replace("\n", ";")
-            .split(';')
-            .mapNotNull { part ->
+
+        // Accept the plain Cookie header used by PiliPlus, as well as copied
+        // request/response headers from browser developer tools:
+        //   Cookie: SESSDATA=...; bili_jct=...; DedeUserID=...
+        //   Set-Cookie: SESSDATA=...; Path=/; HttpOnly
+        //   Set-Cookie: bili_jct=...; Path=/; Domain=.bilibili.com
+        // Keep everything after the first '=' so encoded values remain intact.
+        val ignoredAttributes = setOf(
+            "path", "domain", "expires", "max-age", "samesite",
+            "secure", "httponly", "priority", "partitioned",
+        )
+        val cookies = LinkedHashMap<String, String>()
+        val lines = text.replace("\r\n", "\n").replace('\r', '\n').lines()
+        for (rawLine in lines) {
+            var line = rawLine.trim()
+            if (line.isEmpty()) continue
+
+            val isSetCookieHeader = line.startsWith("Set-Cookie:", ignoreCase = true)
+            if (line.startsWith("Cookie:", ignoreCase = true)) {
+                line = line.substringAfter(':').trim()
+            } else if (isSetCookieHeader) {
+                line = line.substringAfter(':').trim()
+            }
+
+            val parts = line.split(';')
+            val candidates = if (isSetCookieHeader) parts.take(1) else parts
+            for (part in candidates) {
                 val token = part.trim()
                 val separator = token.indexOf('=')
-                if (separator <= 0) null else {
-                    val name = token.substring(0, separator).trim()
-                    val value = token.substring(separator + 1).trim()
-                    val validName = name.matches(Regex("""[!#$%&'*+.^_`|~0-9A-Za-z_-]+"""))
-                    if (!validName || value.isEmpty() || value.any { it == '\r' || it == '\n' }) null
-                    else name to value
+                if (separator <= 0) continue
+                val name = token.substring(0, separator).trim()
+                var value = token.substring(separator + 1).trim()
+                if (name.isEmpty() || name.equals("Cookie", ignoreCase = true) ||
+                    name.equals("Set-Cookie", ignoreCase = true) ||
+                    name.lowercase(Locale.ROOT) in ignoredAttributes
+                ) continue
+                val validName = name.matches(Regex("""[!#$%&'*+.^_`|~0-9A-Za-z_-]+"""))
+                if (!validName) continue
+                if (value.length >= 2 && value.first() == '"' && value.last() == '"') {
+                    value = value.substring(1, value.length - 1)
+                }
+                if (value.isNotEmpty() && !value.any { it == '\r' || it == '\n' }) {
+                    cookies[name] = value
                 }
             }
-            .toMap(LinkedHashMap())
+        }
+        return cookies
     }
 }
