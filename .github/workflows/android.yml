@@ -37,7 +37,24 @@ jobs:
       - name: Install Android SDK packages
         run: |
           yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses
-          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "platforms;android-36" "build-tools;35.0.0" "ndk;27.0.12077973"
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          # Flutter 3.47's generated AAR project uses NDK 28.2, while the app
+          # intentionally pins NDK 27. Install both to prevent Gradle's
+          # mid-build auto-download of NDK 28.2.
+          for attempt in 1 2 3; do
+            if "${SDKMANAGER}" "platform-tools" "platforms;android-36" "build-tools;35.0.0" "ndk;27.0.12077973" "ndk;28.2.13676358"; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Android SDK package installation failed after 3 attempts."
+              exit 1
+            fi
+            echo "SDK download or extraction failed (attempt $attempt); removing partial NDK 28.2 and retrying."
+            rm -rf "${ANDROID_HOME}/.temp" "${ANDROID_HOME}/ndk/28.2.13676358"
+            sleep 5
+          done
+          test -d "${ANDROID_HOME}/ndk/27.0.12077973"
+          test -d "${ANDROID_HOME}/ndk/28.2.13676358"
       - name: Build Flutter player AARs
         run: |
           cd flutter_player
