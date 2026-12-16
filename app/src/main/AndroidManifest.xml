@@ -17,6 +17,7 @@
             </intent-filter>
         </activity>
         <activity android:name=".OpenSourceLicensesActivity" android:exported="false" />
+        <activity android:name=".PlayerSettingsActivity" android:exported="false" />
             <activity android:name=".SearchActivity" android:exported="false" />
         <activity android:name=".FavoriteFolderActivity" android:exported="false" />
             <activity android:name=".VideoDetailActivity" android:exported="false" android:theme="@style/VideoDetailTheme" />
