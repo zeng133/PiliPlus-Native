@@ -133,10 +133,10 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       if (!mounted || values == null) return;
       setState(() {
         _enableQuickDouble = values['enableQuickDouble'] as bool? ?? true;
-        _quickSeekSeconds = ((values['quickSeekSeconds'] as num?)?.toInt() ?? 10).clamp(5, 15);
+        _quickSeekSeconds = ((values['quickSeekSeconds'] as num?)?.toInt() ?? 10).clamp(5, 15).toInt();
         _enableSlideVolumeBrightness = values['enableSlideVolumeBrightness'] as bool? ?? true;
         _enableSlideFullscreen = values['enableSlideFullscreen'] as bool? ?? true;
-        _seekDurationSeconds = ((values['seekDurationSeconds'] as num?)?.toInt() ?? 90).clamp(25, 100);
+        _seekDurationSeconds = ((values['seekDurationSeconds'] as num?)?.toInt() ?? 90).clamp(25, 100).toInt();
         _reverseFullscreenGesture = values['reverseFullscreenGesture'] as bool? ?? false;
         _hardwareDecoding = values['hardwareDecoding'] as bool? ?? true;
       });
