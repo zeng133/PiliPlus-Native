@@ -250,7 +250,8 @@ class VideoDetailActivity : FragmentActivity() {
         val heightDp = resources.displayMetrics.heightPixels / density
         val shortSideDp = minOf(widthDp, heightDp)
         val longSideDp = maxOf(widthDp, heightDp)
-        minPlayerHeight = dp((shortSideDp * 9f / 16f).toInt())
+        // Original VideoHeader uses kToolbarHeight as the collapsed sliver extent.
+        minPlayerHeight = dp(56)
         normalPlayerHeight = dp(maxOf((longSideDp * 0.65f).toInt(), shortSideDp.toInt()))
         playerContainer = FrameLayout(this).apply {
             minimumHeight = minPlayerHeight
