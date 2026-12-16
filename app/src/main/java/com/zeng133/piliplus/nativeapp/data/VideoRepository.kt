@@ -191,7 +191,7 @@ class VideoRepository(private val http: BiliHttpClient) {
         bvid: String,
         aid: Long,
         cid: Long,
-        quality: Int = 80,
+        quality: Int = 16, // PiliPlus fluent 360p default (qn=16)
         accountId: String? = null,
         expectedDurationSeconds: Int = 0,
     ): PlayStream {
