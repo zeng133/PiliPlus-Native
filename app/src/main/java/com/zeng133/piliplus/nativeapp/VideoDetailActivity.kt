@@ -1434,9 +1434,7 @@ class VideoDetailActivity : FragmentActivity() {
                     commentsNextOffset = page.nextOffset
                     commentsHasMore = page.hasMore
                     commentsTotalCount = page.totalCount.takeIf { it > 0L } ?: video.replyCount
-                    commentsHeader?.text = if (commentsTotalCount > 0L) {
-                        "评论（${compact(commentsTotalCount)}）"
-                    } else "评论"
+                    commentsHeader?.text = if (commentsSortMode == 3) "按热度排序" else "按时间排序"
                     updateCommentsTabTitle()
                     commentsError = null
                     AppDiagnostics.log(
