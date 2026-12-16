@@ -454,6 +454,21 @@ class MainActivity : Activity() {
             setPadding(0, dp(24), 0, dp(8))
         })
 
+        val playerSettingsButton = Button(this).apply {
+            text = "播放器设置"
+            isAllCaps = false
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, PlayerSettingsActivity::class.java))
+            }
+        }
+        content.addView(
+            playerSettingsButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(48),
+            ).apply { bottomMargin = dp(8) },
+        )
+
         val diagnosticRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
