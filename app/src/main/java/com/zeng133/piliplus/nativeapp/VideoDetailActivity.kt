@@ -77,6 +77,8 @@ class VideoDetailActivity : FragmentActivity() {
     private lateinit var commentsTabButton: TextView
     private lateinit var introTabIndicator: View
     private lateinit var commentsTabIndicator: View
+    private lateinit var danmakuToggleButton: TextView
+    private var danmakuEnabled = true
     private var selectedDetailTab = 0
     private var currentPositionMs = 0L
     private lateinit var status: TextView
@@ -308,6 +310,17 @@ class VideoDetailActivity : FragmentActivity() {
             ViewGroup.LayoutParams.WRAP_CONTENT,
             dp(45),
         ))
+        danmakuToggleButton = label("弹", 19f, false, 0xff00a1d6.toInt()).apply {
+            gravity = Gravity.CENTER
+            setPadding(dp(8), 0, dp(5), 0)
+            contentDescription = "关闭弹幕"
+            setOnClickListener {
+                danmakuEnabled = !danmakuEnabled
+                playerView.setDanmakuEnabled(danmakuEnabled)
+                updateDanmakuToggleButton()
+            }
+        }
+        tabs.addView(danmakuToggleButton, LinearLayout.LayoutParams(dp(38), dp(45)))
         appBarLayout.addView(tabs, AppBarLayout.LayoutParams(-1, dp(45)))
         root.addView(appBarLayout, CoordinatorLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
 
@@ -1154,11 +1167,19 @@ class VideoDetailActivity : FragmentActivity() {
         dialog.show()
     }
 
+    private fun updateDanmakuToggleButton() {
+        if (!::danmakuToggleButton.isInitialized) return
+        danmakuToggleButton.text = if (danmakuEnabled) "弹" else "弹×"
+        danmakuToggleButton.setTextColor(if (danmakuEnabled) 0xff00a1d6.toInt() else secondaryColor())
+        danmakuToggleButton.contentDescription = if (danmakuEnabled) "关闭弹幕" else "开启弹幕"
+    }
+
     private fun setDetailTab(index: Int) {
         selectedDetailTab = index.coerceIn(0, 1)
         if (!::introScrollView.isInitialized) return
         introScrollView.visibility = if (selectedDetailTab == 0) View.VISIBLE else View.GONE
         commentsScrollView.visibility = if (selectedDetailTab == 1) View.VISIBLE else View.GONE
+        updateDanmakuToggleButton()
         introTabButton.setTextColor(if (selectedDetailTab == 0) textColor() else secondaryColor())
         commentsTabButton.setTextColor(if (selectedDetailTab == 1) textColor() else secondaryColor())
         introTabButton.setTypeface(null, if (selectedDetailTab == 0) Typeface.BOLD else Typeface.NORMAL)
