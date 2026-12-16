@@ -137,7 +137,7 @@ class VideoDetailActivity : FragmentActivity() {
     private var playbackCandidateIndex = 0
     private var legacyPlaybackCandidates: List<List<MediaStream>> = emptyList()
     private var legacyPlaybackIndex = 0
-    private var activePlaybackQuality = 80
+    private var activePlaybackQuality = PlayerSettingsStore.DEFAULT_VIDEO_QUALITY
     private var lastLoggedBuffering: Boolean? = null
     private var lastLoggedPaused: Boolean? = null
     private var danmakuCid = 0L
@@ -1389,7 +1389,7 @@ class VideoDetailActivity : FragmentActivity() {
         if (!::introTabIndicator.isInitialized) return
         val progress = rawProgress.coerceIn(0f, 1f)
         val params = introTabIndicator.layoutParams as? LinearLayout.LayoutParams
-        val targetWidth = dp(64 + 8 * progress).coerceAtLeast(dp(1))
+        val targetWidth = dp((64f + 8f * progress).toInt()).coerceAtLeast(dp(1))
         if (params != null && params.width != targetWidth) {
             params.width = targetWidth
             introTabIndicator.layoutParams = params
