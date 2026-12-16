@@ -354,18 +354,22 @@ class VideoDetailActivity : FragmentActivity() {
         // The nested-scrolling child must be a direct CoordinatorLayout sibling
         // of AppBarLayout. Wrapping it in a plain FrameLayout prevents the app bar
         // from receiving nested-scroll deltas and collapsing like original PiliPlus.
-        detailScrollView = SwipeableNestedScrollView(this).apply {
+        // Keep the nested scroll container purely vertical. Horizontal page
+        // paging belongs to the body below the player, never to the player surface.
+        detailScrollView = NestedScrollView(this).apply {
+            clipToPadding = false
+            isFillViewport = true
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        detailTabContainer = SwipeableDetailFrameLayout(this).apply {
             onHorizontalSwipe = { delta ->
                 if (!detailPageAnimating) {
                     val next = (selectedDetailTab + delta).coerceIn(0, 1)
                     if (next != selectedDetailTab) setDetailTab(next, animate = true)
                 }
             }
-            clipToPadding = false
-            isFillViewport = true
-            overScrollMode = View.OVER_SCROLL_NEVER
+            setBackgroundColor(bgColor())
         }
-        detailTabContainer = FrameLayout(this).apply { setBackgroundColor(bgColor()) }
         introPage = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
@@ -2290,19 +2294,35 @@ class VideoDetailActivity : FragmentActivity() {
 }
 
 /**
- * A vertical nested scroll container that only intercepts clearly horizontal
- * gestures. Vertical drags continue to the normal NestedScrollView/AppBarLayout.
+ * Horizontal paging is restricted to the detail/comment body. Horizontal
+ * controls inside the page (such as the parts selector) keep their own events.
  */
-private class SwipeableNestedScrollView(context: Context) : NestedScrollView(context) {
+private class SwipeableDetailFrameLayout(context: Context) : FrameLayout(context) {
     var onHorizontalSwipe: ((Int) -> Unit)? = null
 
     private val swipeThreshold = maxOf(
-        56f * resources.displayMetrics.density,
-        ViewConfiguration.get(context).scaledTouchSlop * 3f,
+        48f * resources.displayMetrics.density,
+        ViewConfiguration.get(context).scaledTouchSlop * 2f,
     )
     private var downX = 0f
     private var downY = 0f
     private var horizontalGesture = false
+    private var downInsideHorizontalScroller = false
+
+    private fun containsHorizontalScroller(group: ViewGroup, x: Float, y: Float): Boolean {
+        for (index in group.childCount - 1 downTo 0) {
+            val child = group.getChildAt(index)
+            if (child.visibility != View.VISIBLE) continue
+            if (x < child.left || x >= child.right || y < child.top || y >= child.bottom) continue
+            if (child is HorizontalScrollView) return true
+            if (child is ViewGroup) {
+                val childX = x - child.left + child.scrollX
+                val childY = y - child.top + child.scrollY
+                if (containsHorizontalScroller(child, childX, childY)) return true
+            }
+        }
+        return false
+    }
 
     override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
@@ -2310,17 +2330,22 @@ private class SwipeableNestedScrollView(context: Context) : NestedScrollView(con
                 downX = event.x
                 downY = event.y
                 horizontalGesture = false
+                downInsideHorizontalScroller = containsHorizontalScroller(this, event.x, event.y)
             }
             MotionEvent.ACTION_MOVE -> {
+                if (downInsideHorizontalScroller) return false
                 val dx = event.x - downX
                 val dy = event.y - downY
                 if (!horizontalGesture && kotlin.math.abs(dx) > swipeThreshold &&
-                    kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.25f
+                    kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f
                 ) {
                     horizontalGesture = true
                     parent?.requestDisallowInterceptTouchEvent(true)
                     return true
                 }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (!horizontalGesture) downInsideHorizontalScroller = false
             }
         }
         return if (horizontalGesture) true else super.onInterceptTouchEvent(event)
@@ -2335,10 +2360,12 @@ private class SwipeableNestedScrollView(context: Context) : NestedScrollView(con
                     onHorizontalSwipe?.invoke(if (dx < 0f) 1 else -1)
                 }
                 horizontalGesture = false
+                downInsideHorizontalScroller = false
                 parent?.requestDisallowInterceptTouchEvent(false)
             }
             MotionEvent.ACTION_CANCEL -> {
                 horizontalGesture = false
+                downInsideHorizontalScroller = false
                 parent?.requestDisallowInterceptTouchEvent(false)
             }
         }
