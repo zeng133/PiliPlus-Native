@@ -11,6 +11,7 @@ import android.provider.Settings
 import android.util.AttributeSet
 import android.util.Log
 import android.view.View
+import android.view.MotionEvent
 import android.widget.FrameLayout
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
@@ -81,6 +82,26 @@ class FlutterPlaybackView @JvmOverloads constructor(
     private val commandQueue = ArrayDeque<HostCommand>()
     private val tracks = LinkedHashMap<String, List<Track>>()
     private val destroyFallback = Runnable { destroyEngine() }
+
+    /**
+     * The original PiliPlus player owns gestures that start on the video
+     * surface. Stop CoordinatorLayout/AppBarLayout/NestedScrollView from
+     * stealing vertical brightness/volume and horizontal seek gestures.
+     */
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val terminal = event.actionMasked == MotionEvent.ACTION_UP ||
+            event.actionMasked == MotionEvent.ACTION_CANCEL
+        if (event.actionMasked == MotionEvent.ACTION_DOWN ||
+            event.actionMasked == MotionEvent.ACTION_POINTER_DOWN
+        ) {
+            parent?.requestDisallowInterceptTouchEvent(true)
+        }
+        val handled = super.dispatchTouchEvent(event)
+        if (terminal) {
+            parent?.requestDisallowInterceptTouchEvent(false)
+        }
+        return handled
+    }
 
     init {
         setBackgroundColor(Color.BLACK)
