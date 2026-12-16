@@ -370,7 +370,7 @@ class VideoDetailActivity : FragmentActivity() {
             overScrollMode = View.OVER_SCROLL_NEVER
             addView(
                 introPage,
-                NestedScrollView.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT),
+                FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
         }
 
@@ -389,7 +389,7 @@ class VideoDetailActivity : FragmentActivity() {
             overScrollMode = View.OVER_SCROLL_NEVER
             addView(
                 commentsPage,
-                NestedScrollView.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT),
+                FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT),
             )
         }
 
