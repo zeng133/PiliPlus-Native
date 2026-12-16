@@ -17,6 +17,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
@@ -80,6 +82,7 @@ class VideoDetailActivity : FragmentActivity() {
     private lateinit var commentFab: TextView
     private var danmakuEnabled = true
     private var selectedDetailTab = 0
+    private var detailPageAnimating = false
     private var currentPositionMs = 0L
     private lateinit var status: TextView
     private lateinit var titleView: TextView
@@ -190,6 +193,32 @@ class VideoDetailActivity : FragmentActivity() {
             setOnClickListener { closeDetailPage() }
         }
         top.addView(back, LinearLayout.LayoutParams(dp(42), dp(42)))
+        val home = TextView(this).apply {
+            text = "⌂"
+            textSize = 23f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            contentDescription = "返回主页"
+            setOnClickListener {
+                startActivity(
+                    Intent(this@VideoDetailActivity, MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    }
+                )
+                finish()
+            }
+        }
+        top.addView(home, LinearLayout.LayoutParams(dp(42), dp(42)))
+        top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        val more = TextView(this).apply {
+            text = "⋮"
+            textSize = 25f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            contentDescription = "更多设置"
+            setOnClickListener { showPlaybackSettings() }
+        }
+        top.addView(more, LinearLayout.LayoutParams(dp(42), dp(42)))
         toolbarView = top
 
         playerView = FlutterPlaybackView(this).apply {
@@ -211,29 +240,28 @@ class VideoDetailActivity : FragmentActivity() {
                         lastLoggedPaused = paused
                     }
                     loadDanmakuForPosition(positionMs)
-                    status.text = when {
-                        buffering -> "正在缓冲…"
-                        durationMs > 0L && status.text.startsWith("正在缓冲") -> ""
-                        else -> status.text
-                    }
+                    setPlayerStatus(
+                        when {
+                            buffering -> "正在缓冲…"
+                            durationMs > 0L && status.text.startsWith("正在缓冲") -> ""
+                            else -> status.text.toString()
+                        }
+                    )
                 }
 
                 override fun onPlaybackError(message: String) {
                     if (!canUpdateUi()) return
                     AppDiagnostics.log("PLAYBACK_ERROR", message)
                     if (!tryNextPlaybackCandidate()) {
-                        status.text = "播放失败：$message"
+                        setPlayerStatus("播放失败：$message")
                     }
                 }
 
                 override fun onPlaybackDiagnostic(message: String) {
                     if (!canUpdateUi()) return
+                    // Diagnostics belong in the diagnostics log, not over the video.
+                    // The original player overlay stays clean while the app bar collapses.
                     AppDiagnostics.log("PLAYER_DIAGNOSTIC", message)
-                    if (message.startsWith("单视频轨已经成功打开")) {
-                        status.text = "播放器诊断：$message"
-                    } else if (status.text.startsWith("正在缓冲") || status.text.startsWith("MPV 配置")) {
-                        status.text = "播放器诊断：$message"
-                    }
                 }
 
                 override fun onPrevious() = switchPart(-1)
@@ -326,7 +354,13 @@ class VideoDetailActivity : FragmentActivity() {
         // The nested-scrolling child must be a direct CoordinatorLayout sibling
         // of AppBarLayout. Wrapping it in a plain FrameLayout prevents the app bar
         // from receiving nested-scroll deltas and collapsing like original PiliPlus.
-        detailScrollView = NestedScrollView(this).apply {
+        detailScrollView = SwipeableNestedScrollView(this).apply {
+            onHorizontalSwipe = { delta ->
+                if (!detailPageAnimating) {
+                    val next = (selectedDetailTab + delta).coerceIn(0, 1)
+                    if (next != selectedDetailTab) setDetailTab(next, animate = true)
+                }
+            }
             clipToPadding = false
             isFillViewport = true
             overScrollMode = View.OVER_SCROLL_NEVER
@@ -395,6 +429,7 @@ class VideoDetailActivity : FragmentActivity() {
             setTextColor(Color.WHITE)
             setBackgroundColor(0x66000000)
             setPadding(dp(12), dp(5), dp(12), dp(5))
+            visibility = View.GONE
         }
         playerContainer.addView(
             status,
@@ -412,10 +447,10 @@ class VideoDetailActivity : FragmentActivity() {
         val bvid = intent.getStringExtra("bvid").orEmpty()
         selectedCid = intent.getLongExtra("cid", 0L)
         if (bvid.isBlank()) {
-            status.text = "缺少视频 BV 号"
+            setPlayerStatus("缺少视频 BV 号")
             return
         }
-        status.text = "正在加载视频详情…"
+        setPlayerStatus("正在加载视频详情…")
         val accountId = sessions.activeAccountId()
         val detailRequestedAt = SystemClock.elapsedRealtime()
         AppDiagnostics.log("DETAIL", "load detail submitted bvid=$bvid")
@@ -436,7 +471,7 @@ class VideoDetailActivity : FragmentActivity() {
                     loadStream()
                     loadDetailExtras(video)
                     loadRelatedVideos(video)
-                }.onFailure { status.text = "视频详情加载失败：${it.message}" }
+                }.onFailure { setPlayerStatus("视频详情加载失败：${it.message}") }
             }
         }
     }
@@ -813,55 +848,94 @@ class VideoDetailActivity : FragmentActivity() {
     private fun renderRelatedVideos(video: VideoDetail) {
         if (relatedVideos.isEmpty()) return
         content.addView(sectionTitle("相关视频").apply {
-            setPadding(0, dp(12), 0, dp(8))
+            setPadding(0, dp(12), 0, dp(6))
         })
-        val screenWidthDp = resources.displayMetrics.widthPixels / resources.displayMetrics.density
-        val cardWidthDp = ((screenWidthDp - 24f - 10f) / 2f).toInt()
-        relatedVideos.take(12).chunked(2).forEach { pair ->
-            val gridRow = LinearLayout(this).apply {
+        // Match PiliPlus VideoCardH: one vertical list, 160x100 cover on the left,
+        // and title / uploader / stats on the right.
+        relatedVideos.take(12).forEach { item ->
+            val openVideo = {
+                startActivity(Intent(this@VideoDetailActivity, VideoDetailActivity::class.java).apply {
+                    putExtra("bvid", item.bvid)
+                    putExtra("aid", item.aid)
+                    putExtra("cid", item.cid)
+                    putExtra("cover", item.cover)
+                })
+            }
+            val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.TOP
+                isClickable = true
+                isFocusable = true
+                setOnClickListener { openVideo() }
+                setPadding(0, dp(5), 0, dp(5))
             }
-            pair.forEachIndexed { index, item ->
-                val card = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    isClickable = true
-                    isFocusable = true
-                    setOnClickListener {
-                        startActivity(Intent(this@VideoDetailActivity, VideoDetailActivity::class.java).apply {
-                            putExtra("bvid", item.bvid)
-                            putExtra("aid", item.aid)
-                            putExtra("cid", item.cid)
-                            putExtra("cover", item.cover)
-                        })
-                    }
+            val coverFrame = FrameLayout(this)
+            val cover = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(4).toFloat()
+                    setColor(cardColor())
                 }
-                val cover = ImageView(this).apply {
-                    scaleType = ImageView.ScaleType.CENTER_CROP
-                    setBackgroundColor(cardColor())
-                }
-                card.addView(cover, LinearLayout.LayoutParams(-1, dp((cardWidthDp * 9f / 16f).toInt())))
-                NativeImageLoader.get(this).load(item.cover, cover, dp(cardWidthDp))
-                card.addView(label(item.title, 12f, false).apply {
-                    maxLines = 2
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                    setPadding(0, dp(4), 0, 0)
-                })
-                card.addView(label(
-                    "${item.ownerName} · ${compact(item.viewCount)}播放",
-                    10f,
-                    false,
-                    secondaryColor(),
-                ).apply {
-                    maxLines = 1
-                    ellipsize = android.text.TextUtils.TruncateAt.END
-                })
-                gridRow.addView(card, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (index == 0) rightMargin = dp(10)
-                })
+                clipToOutline = true
             }
-            if (pair.size == 1) gridRow.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-            content.addView(gridRow, margin(bottom = 12))
+            coverFrame.addView(cover, FrameLayout.LayoutParams(-1, -1))
+            NativeImageLoader.get(this).load(item.cover, cover, dp(160))
+            val duration = item.durationSeconds.coerceAtLeast(0)
+            val durationLabel = if (duration >= 3600) {
+                String.format(Locale.US, "%d:%02d:%02d", duration / 3600, (duration % 3600) / 60, duration % 60)
+            } else {
+                String.format(Locale.US, "%d:%02d", duration / 60, duration % 60)
+            }
+            TextView(this).apply {
+                text = durationLabel
+                textSize = 10f
+                setTextColor(Color.WHITE)
+                setPadding(dp(4), dp(2), dp(4), dp(2))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(3).toFloat()
+                    setColor(0xaa000000.toInt())
+                }
+                coverFrame.addView(
+                    this,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.BOTTOM or Gravity.END,
+                    ).apply {
+                        rightMargin = dp(5)
+                        bottomMargin = dp(5)
+                    },
+                )
+            }
+            row.addView(coverFrame, LinearLayout.LayoutParams(dp(160), dp(100)))
+
+            val details = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), 0, 0, 0)
+            }
+            details.addView(label(item.title, 13f, false).apply {
+                maxLines = 2
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }, LinearLayout.LayoutParams(-1, 0, 1f))
+            details.addView(label(
+                item.ownerName.ifBlank { "UP主" },
+                11f,
+                false,
+                secondaryColor(),
+            ).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            details.addView(label(
+                "${compact(item.viewCount)}播放",
+                10f,
+                false,
+                secondaryColor(),
+            ).apply {
+                maxLines = 1
+            }, margin(top = 3))
+            row.addView(details, LinearLayout.LayoutParams(0, dp(100), 1f))
+            content.addView(row, margin(bottom = 2))
         }
     }
 
@@ -1245,29 +1319,73 @@ class VideoDetailActivity : FragmentActivity() {
         danmakuToggleButton.contentDescription = if (danmakuEnabled) "关闭弹幕" else "开启弹幕"
     }
 
-    private fun setDetailTab(index: Int) {
-        selectedDetailTab = index.coerceIn(0, 1)
-        if (!::introPage.isInitialized) return
-        introPage.visibility = if (selectedDetailTab == 0) View.VISIBLE else View.GONE
-        commentsPage.visibility = if (selectedDetailTab == 1) View.VISIBLE else View.GONE
-        commentFab.visibility = if (selectedDetailTab == 1) View.VISIBLE else View.GONE
+    private fun setDetailTab(index: Int, animate: Boolean = false) {
+        val nextTab = index.coerceIn(0, 1)
+        if (!::introPage.isInitialized) {
+            selectedDetailTab = nextTab
+            return
+        }
+        val previousTab = selectedDetailTab
+        if (detailPageAnimating) {
+            introPage.animate().cancel()
+            commentsPage.animate().cancel()
+            introPage.translationX = 0f
+            commentsPage.translationX = 0f
+            detailPageAnimating = false
+        }
+        selectedDetailTab = nextTab
+        val oldPage = if (previousTab == 0) introPage else commentsPage
+        val newPage = if (nextTab == 0) introPage else commentsPage
+        if (animate && nextTab != previousTab && detailTabContainer.width > 0 &&
+            detailTabContainer.isAttachedToWindow
+        ) {
+            val direction = if (nextTab > previousTab) 1f else -1f
+            val distance = detailTabContainer.width.toFloat()
+            oldPage.visibility = View.VISIBLE
+            newPage.visibility = View.VISIBLE
+            newPage.translationX = direction * distance
+            detailPageAnimating = true
+            oldPage.animate()
+                .translationX(-direction * distance)
+                .setDuration(190L)
+                .start()
+            newPage.animate()
+                .translationX(0f)
+                .setDuration(190L)
+                .withEndAction {
+                    oldPage.visibility = View.GONE
+                    oldPage.translationX = 0f
+                    detailPageAnimating = false
+                    detailTabContainer.requestLayout()
+                }
+                .start()
+        } else {
+            introPage.visibility = if (nextTab == 0) View.VISIBLE else View.GONE
+            commentsPage.visibility = if (nextTab == 1) View.VISIBLE else View.GONE
+            introPage.translationX = 0f
+            commentsPage.translationX = 0f
+        }
+        commentFab.visibility = if (nextTab == 1) View.VISIBLE else View.GONE
         updateDanmakuToggleButton()
-        introTabButton.setTextColor(if (selectedDetailTab == 0) textColor() else secondaryColor())
-        commentsTabButton.setTextColor(if (selectedDetailTab == 1) textColor() else secondaryColor())
-        introTabButton.setTypeface(null, if (selectedDetailTab == 0) Typeface.BOLD else Typeface.NORMAL)
-        commentsTabButton.setTypeface(null, if (selectedDetailTab == 1) Typeface.BOLD else Typeface.NORMAL)
-        introTabIndicator.setBackgroundColor(if (selectedDetailTab == 0) 0xff00a1d6.toInt() else Color.TRANSPARENT)
-        commentsTabIndicator.setBackgroundColor(if (selectedDetailTab == 1) 0xff00a1d6.toInt() else Color.TRANSPARENT)
-        // Original tab taps return the selected panel and the collapsible player to the top.
+        introTabButton.setTextColor(if (nextTab == 0) textColor() else secondaryColor())
+        commentsTabButton.setTextColor(if (nextTab == 1) textColor() else secondaryColor())
+        introTabButton.setTypeface(null, if (nextTab == 0) Typeface.BOLD else Typeface.NORMAL)
+        commentsTabButton.setTypeface(null, if (nextTab == 1) Typeface.BOLD else Typeface.NORMAL)
+        introTabIndicator.setBackgroundColor(if (nextTab == 0) 0xff00a1d6.toInt() else Color.TRANSPARENT)
+        commentsTabIndicator.setBackgroundColor(if (nextTab == 1) 0xff00a1d6.toInt() else Color.TRANSPARENT)
         if (detail != null) {
             appBarLayout.setExpanded(true, true)
             detailScrollView.smoothScrollTo(0, 0)
         }
-        if (selectedDetailTab == 1 && comments.isEmpty() && !commentsLoading &&
-            commentsError == null
-        ) {
+        if (nextTab == 1 && comments.isEmpty() && !commentsLoading && commentsError == null) {
             detail?.let { loadComments(it, append = false) }
         }
+    }
+
+    private fun setPlayerStatus(message: String) {
+        if (!::status.isInitialized) return
+        status.text = message
+        status.visibility = if (message.isBlank()) View.GONE else View.VISIBLE
     }
 
     private fun updateCommentsTabTitle() {
@@ -1578,7 +1696,7 @@ class VideoDetailActivity : FragmentActivity() {
         loadingStream = true
         loadingStreamCid = cid
         val generation = ++requestGeneration
-        status.text = "正在获取播放地址…"
+        setPlayerStatus("正在获取播放地址…")
         val accountId = AccountSessionStore(this).activeAccountId()
         val quality = selectedQuality
         val partDuration = video.pages.firstOrNull { it.cid == cid }?.durationSeconds
@@ -1617,9 +1735,9 @@ class VideoDetailActivity : FragmentActivity() {
                 result.onSuccess {
                     stream = it
                     activeStreamCid = cid
-                    status.text = "已获取播放流信息"
+                    setPlayerStatus("已获取播放流信息")
                     renderStream(it)
-                }.onFailure { status.text = "播放信息获取失败：${it.message}" }
+                }.onFailure { setPlayerStatus("播放信息获取失败：${it.message}") }
             }
         }
     }
@@ -1742,13 +1860,13 @@ class VideoDetailActivity : FragmentActivity() {
 
         if (playbackCandidates.isNotEmpty()) {
             runCatching { playCandidate(0) }
-                .onFailure { status.text = "MPV 初始化播放失败：${it.message ?: it.javaClass.simpleName}" }
+                .onFailure { setPlayerStatus("MPV 初始化播放失败：${it.message ?: it.javaClass.simpleName}") }
             return
         }
         if (value.legacyStreams.isNotEmpty()) {
             prepareLegacyPlayback(value)
         } else {
-            status.text = "没有可用的视频轨道"
+            setPlayerStatus("没有可用的视频轨道")
         }
     }
 
@@ -1756,7 +1874,7 @@ class VideoDetailActivity : FragmentActivity() {
     private fun playCandidate(index: Int) {
         val pair = playbackCandidates.getOrNull(index) ?: return
         playbackCandidateIndex = index
-        status.text = "正在缓冲：${qualityName(activePlaybackQuality)}（线路 ${index + 1}/${playbackCandidates.size}）"
+        setPlayerStatus("正在缓冲：${qualityName(activePlaybackQuality)}（线路 ${index + 1}/${playbackCandidates.size}）")
         AppDiagnostics.log(
             "PLAYBACK_START",
             "DASH candidate=${index + 1}/${playbackCandidates.size} videoCodec=${pair.first.codecs} videoId=${pair.first.id} audioId=${pair.second?.id} videoUrlLength=${pair.first.url.length} audioUrlLength=${pair.second?.url?.length ?: 0}"
@@ -1785,7 +1903,7 @@ class VideoDetailActivity : FragmentActivity() {
         }.take(8)
         legacyPlaybackIndex = 0
         if (legacyPlaybackCandidates.isEmpty()) {
-            status.text = "没有可用的 DURL 播放地址"
+            setPlayerStatus("没有可用的 DURL 播放地址")
             return
         }
         playLegacyCandidate(0)
@@ -1794,7 +1912,7 @@ class VideoDetailActivity : FragmentActivity() {
     private fun playLegacyCandidate(index: Int) {
         val segments = legacyPlaybackCandidates.getOrNull(index) ?: return
         legacyPlaybackIndex = index
-        status.text = "正在缓冲：兼容播放（线路 ${index + 1}/${legacyPlaybackCandidates.size}）"
+        setPlayerStatus("正在缓冲：兼容播放（线路 ${index + 1}/${legacyPlaybackCandidates.size}）")
         AppDiagnostics.log(
             "PLAYBACK_START",
             "DURL candidate=${index + 1}/${legacyPlaybackCandidates.size} segments=${segments.size} totalDurationMs=${segments.sumOf { it.durationMs }}"
@@ -2013,7 +2131,9 @@ class VideoDetailActivity : FragmentActivity() {
         detailTabsView.visibility = View.VISIBLE
         detailScrollView.visibility = View.VISIBLE
         commentFab.visibility = if (selectedDetailTab == 1) View.VISIBLE else View.GONE
-        if (::status.isInitialized) status.visibility = View.VISIBLE
+        if (::status.isInitialized) {
+            status.visibility = if (status.text.isBlank()) View.GONE else View.VISIBLE
+        }
         playerContainer.minimumHeight = minPlayerHeight
         playerContainer.layoutParams = AppBarLayout.LayoutParams(-1, normalPlayerHeight).apply {
             scrollFlags = AppBarLayout.LayoutParams.SCROLL_FLAG_SCROLL or
@@ -2166,5 +2286,62 @@ class VideoDetailActivity : FragmentActivity() {
             runCatching { http.close() }
         }, "detail-http-cleanup").start()
         super.onDestroy()
+    }
+}
+
+/**
+ * A vertical nested scroll container that only intercepts clearly horizontal
+ * gestures. Vertical drags continue to the normal NestedScrollView/AppBarLayout.
+ */
+private class SwipeableNestedScrollView(context: Context) : NestedScrollView(context) {
+    var onHorizontalSwipe: ((Int) -> Unit)? = null
+
+    private val swipeThreshold = maxOf(
+        56f * resources.displayMetrics.density,
+        ViewConfiguration.get(context).scaledTouchSlop * 3f,
+    )
+    private var downX = 0f
+    private var downY = 0f
+    private var horizontalGesture = false
+
+    override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.x
+                downY = event.y
+                horizontalGesture = false
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = event.x - downX
+                val dy = event.y - downY
+                if (!horizontalGesture && kotlin.math.abs(dx) > swipeThreshold &&
+                    kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.25f
+                ) {
+                    horizontalGesture = true
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
+            }
+        }
+        return if (horizontalGesture) true else super.onInterceptTouchEvent(event)
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!horizontalGesture) return super.onTouchEvent(event)
+        when (event.actionMasked) {
+            MotionEvent.ACTION_UP -> {
+                val dx = event.x - downX
+                if (kotlin.math.abs(dx) >= swipeThreshold) {
+                    onHorizontalSwipe?.invoke(if (dx < 0f) 1 else -1)
+                }
+                horizontalGesture = false
+                parent?.requestDisallowInterceptTouchEvent(false)
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                horizontalGesture = false
+                parent?.requestDisallowInterceptTouchEvent(false)
+            }
+        }
+        return true
     }
 }
