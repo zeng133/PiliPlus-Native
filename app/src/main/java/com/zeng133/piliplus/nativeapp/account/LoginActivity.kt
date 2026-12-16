@@ -638,7 +638,8 @@ class LoginActivity : Activity() {
             hint = "Cookie"; minLines = 1; maxLines = 10
             gravity = Gravity.TOP or Gravity.START
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-            filters = arrayOf(InputFilter { source, _, _, _, _, _ -> if (source.any { it.isWhitespace() }) "" else null })
+            // Cookie import accepts copied HTTP headers and multiple Set-Cookie
+            // lines. Do not strip whitespace/newlines while pasting.
         }
         root.addView(cookieInput, lp(-1, dp(160)))
         root.addView(Button(this).apply {
