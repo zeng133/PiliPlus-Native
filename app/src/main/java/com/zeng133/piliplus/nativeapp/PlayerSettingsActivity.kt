@@ -387,6 +387,19 @@ class SettingsActivity : Activity() {
         page.addView(row, LinearLayout.LayoutParams(-1, -2))
     }
 
+    private fun iconForSetting(title: String): String = when {
+        "画质" in title || "音质" in title -> "▣"
+        "硬解" in title || "解码" in title -> "⚡"
+        "双击" in title -> "⇆"
+        "亮度" in title -> "☼"
+        "全屏" in title -> "⛶"
+        "时长" in title || "快进" in title -> "◷"
+        "音轨" in title || "音频" in title -> "♫"
+        "字幕" in title -> "▤"
+        "弹幕" in title -> "▧"
+        else -> "⚙"
+    }
+
     private fun addSection(title: String) {
         page.addView(TextView(this).apply {
             text = title
@@ -417,7 +430,16 @@ class SettingsActivity : Activity() {
             minimumHeight = dp(68)
             setPadding(dp(4), dp(10), dp(2), dp(10))
         }
-        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        row.addView(TextView(this).apply {
+            text = iconForSetting(title)
+            textSize = 20f
+            gravity = Gravity.CENTER
+            setTextColor(accent)
+        }, LinearLayout.LayoutParams(dp(36), dp(42)))
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         texts.addView(TextView(this).apply {
             text = title
             textSize = 15f
@@ -458,7 +480,16 @@ class SettingsActivity : Activity() {
             isClickable = true
             isFocusable = true
         }
-        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        row.addView(TextView(this).apply {
+            text = iconForSetting(title)
+            textSize = 20f
+            gravity = Gravity.CENTER
+            setTextColor(accent)
+        }, LinearLayout.LayoutParams(dp(36), dp(42)))
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         val titleView = TextView(this).apply {
             text = title
             textSize = 15f
