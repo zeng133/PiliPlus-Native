@@ -213,7 +213,7 @@ class SettingsActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minHeight = dp(72)
+            minimumHeight = dp(72)
             isClickable = true
             isFocusable = true
             setPadding(dp(4), dp(10), dp(4), dp(10))
@@ -269,7 +269,7 @@ class SettingsActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minHeight = dp(68)
+            minimumHeight = dp(68)
             setPadding(dp(4), dp(10), dp(2), dp(10))
         }
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -308,7 +308,7 @@ class SettingsActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minHeight = dp(68)
+            minimumHeight = dp(68)
             setPadding(dp(4), dp(11), dp(4), dp(11))
             isClickable = true
             isFocusable = true
