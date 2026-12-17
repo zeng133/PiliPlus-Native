@@ -62,6 +62,7 @@ class MainActivity : Activity() {
     private var homeTabs: List<TextView> = emptyList()
     private var homeTabTargets: List<Int> = emptyList()
     private var homeSubTab = 0
+    private var appliedHomeFilterSignature = ""
     private val hotVideos = ArrayList<VideoItem>()
     private var hotLoaded = false
     private var hotLoading = false
@@ -216,6 +217,7 @@ class MainActivity : Activity() {
         contentContainer.removeAllViews()
         when (selectedTab) {
             0 -> {
+                refreshHomeFilterState()
                 homeSubTab = homeSettings.defaultHomeTab.coerceIn(0, if (homeSettings.showHotTab) 1 else 0)
                 if (homeRoot != null && homeTabs.size != (if (homeSettings.showHotTab) 2 else 1)) {
                     homeRoot?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
@@ -238,6 +240,43 @@ class MainActivity : Activity() {
                 }, FrameLayout.LayoutParams(-1, -1))
             }
             2 -> renderAccountCenter()
+        }
+    }
+
+    private fun refreshHomeFilterState() {
+        val signature = homeSettings.filterSignature()
+        if (signature == appliedHomeFilterSignature) return
+        appliedHomeFilterSignature = signature
+        hasLoaded = false
+        lastLoadedAccountId = null
+        nextFreshIndex = 0
+        hotLoaded = false
+        hotNextPage = 1
+        hotHasMore = true
+        videos.clear()
+        hotVideos.clear()
+        feedView?.submit(emptyList(), append = false)
+        hotFeedView?.submit(emptyList(), append = false)
+    }
+
+    private fun filterHomeVideos(values: List<VideoItem>): List<VideoItem> {
+        val minimumViews = homeSettings.minimumPlayCount.toLong()
+        val minimumDuration = homeSettings.minimumDurationSeconds
+        val minimumLikeRatio = homeSettings.minimumLikeRatioPercent
+        val blocked = homeSettings.blockedTitleKeywords
+            .split('\n', ',', '，', ';', '；')
+            .map { it.trim().lowercase(java.util.Locale.ROOT) }
+            .filter { it.isNotEmpty() }
+        return values.filter { item ->
+            if (minimumViews > 0L && item.viewCount < minimumViews) return@filter false
+            if (minimumDuration > 0 && item.durationSeconds < minimumDuration) return@filter false
+            if (minimumLikeRatio > 0) {
+                val ratio = if (item.viewCount > 0L) item.likeCount * 100.0 / item.viewCount else 0.0
+                if (ratio < minimumLikeRatio) return@filter false
+            }
+            val title = item.title.lowercase(java.util.Locale.ROOT)
+            if (blocked.any { title.contains(it) }) return@filter false
+            true
         }
     }
 
@@ -274,6 +313,7 @@ class MainActivity : Activity() {
     }
 
     private fun selectHomeSubTab(index: Int) {
+        refreshHomeFilterState()
         homeSubTab = index.coerceIn(0, if (homeSettings.showHotTab) 1 else 0)
         homeSettings.defaultHomeTab = homeSubTab
         updateHomeTabStyles()
@@ -345,7 +385,7 @@ class MainActivity : Activity() {
                 hotFeedView?.setLoading(false)
                 result.onSuccess { values ->
                     if (refresh) hotVideos.clear()
-                    hotVideos.addAll(values)
+                    hotVideos.addAll(filterHomeVideos(values))
                     hotNextPage = page + 1
                     hotHasMore = values.size >= 20
                     hotLoaded = true
@@ -690,7 +730,7 @@ class MainActivity : Activity() {
                         videos.clear()
                         nextFreshIndex = 0
                     }
-                    videos.addAll(page)
+                    videos.addAll(filterHomeVideos(page))
                     nextFreshIndex = requestedIndex + 1
                     hasLoaded = true
                     lastLoadedAccountId = requestedAccountId

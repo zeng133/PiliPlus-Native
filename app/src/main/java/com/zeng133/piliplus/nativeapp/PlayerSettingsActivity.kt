@@ -277,8 +277,43 @@ class SettingsActivity : Activity() {
                 homeSettings.showHotTab,
             ) { homeSettings.showHotTab = it }
 
+            addSection("内容过滤")
+            addChoice(
+                "最低点赞率",
+                "过滤点赞数占播放量比例低于此值的视频",
+                homePercentText(homeSettings.minimumLikeRatioPercent),
+                arrayOf("关闭", "1%", "2%", "3%", "4%"),
+                intArrayOf(0, 1, 2, 3, 4),
+                homeSettings.minimumLikeRatioPercent,
+            ) { homeSettings.minimumLikeRatioPercent = it }
+
+            addChoice(
+                "最低播放量",
+                "推荐与热门列表均应用此条件",
+                homePlayCountLabel(homeSettings.minimumPlayCount),
+                arrayOf("不限制", "5万", "10万", "50万", "100万"),
+                intArrayOf(0, 50_000, 100_000, 500_000, 1_000_000),
+                homeSettings.minimumPlayCount,
+            ) { homeSettings.minimumPlayCount = it }
+
+            addChoice(
+                "最低视频时长",
+                "低于设定时长的视频不显示",
+                if (homeSettings.minimumDurationSeconds == 0) "不限制"
+                else homeSettings.minimumDurationSeconds.toString() + " 秒",
+                arrayOf("不限制", "30秒", "60秒", "90秒", "120秒"),
+                intArrayOf(0, 30, 60, 90, 120),
+                homeSettings.minimumDurationSeconds,
+            ) { homeSettings.minimumDurationSeconds = it }
+
+            addTextPreference(
+                "标题关键词过滤",
+                "多个关键词可用换行或逗号分隔；命中任意关键词的视频会被隐藏",
+                homeSettings.blockedTitleKeywords,
+            ) { homeSettings.blockedTitleKeywords = it }
+
             addSection("说明")
-            addNote("当前原生首页已接入推荐与热门两个栏目；直播、分区、番剧和影视仍在迁移中。")
+            addNote("过滤条件同时作用于当前原生首页的推荐和热门列表；其它首页栏目仍在迁移中。")
         }
     }
 
@@ -317,7 +352,77 @@ class SettingsActivity : Activity() {
         }
     }
 
-    private fun homePercentText(value: Int): String = value.toString() + "%"
+    private fun homePercentText(value: Int): String =
+        if (value == 0) "关闭" else value.toString() + "%"
+
+    private fun homePlayCountLabel(value: Int): String = when (value) {
+        0 -> "不限制"
+        50_000 -> "5万"
+        100_000 -> "10万"
+        500_000 -> "50万"
+        else -> "100万"
+    }
+
+    private fun addTextPreference(
+        title: String,
+        subtitle: String,
+        current: String,
+        onSave: (String) -> Unit,
+    ) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(68)
+            setPadding(dp(4), dp(11), dp(4), dp(11))
+            isClickable = true
+            isFocusable = true
+            background = selectableItemBackground()
+        }
+        row.addView(TextView(this).apply {
+            text = iconForSetting(title)
+            textSize = 20f
+            gravity = Gravity.CENTER
+            setTextColor(accent)
+        }, LinearLayout.LayoutParams(dp(36), dp(42)))
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(TextView(this).apply {
+            text = title
+            textSize = 15f
+            setTextColor(primary)
+        })
+        texts.addView(TextView(this).apply {
+            text = if (current.isBlank()) subtitle else current
+            textSize = 12f
+            maxLines = 2
+            setTextColor(secondary)
+            setPadding(0, dp(3), dp(8), 0)
+        })
+        row.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+        row.setOnClickListener {
+            val input = EditText(this).apply {
+                hint = "每行一个关键词"
+                minLines = 3
+                maxLines = 6
+                setText(current)
+                setSelection(text?.length ?: 0)
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                    android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            }
+            AlertDialog.Builder(this)
+                .setTitle(title)
+                .setView(input)
+                .setNegativeButton("取消", null)
+                .setNeutralButton("清空") { _, _ -> onSave("") ; texts.getChildAt(1).let { (it as TextView).text = subtitle } }
+                .setPositiveButton("保存") { _, _ ->
+                    val next = input.text?.toString().orEmpty().trim()
+                    onSave(next)
+                    (texts.getChildAt(1) as TextView).text = if (next.isBlank()) subtitle else next
+                }
+                .show()
+        }
+        page.addView(row, LinearLayout.LayoutParams(-1, -2))
+        page.addView(separator())
+    }
 
     private fun showVideoSettings() {
         showSubpage("音视频设置") {

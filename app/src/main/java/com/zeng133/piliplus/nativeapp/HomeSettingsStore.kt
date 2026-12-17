@@ -18,9 +18,36 @@ class HomeSettingsStore(context: Context) {
             prefs.edit().putBoolean(KEY_SHOW_HOT_TAB, value).apply()
         }
 
+    var minimumLikeRatioPercent: Int
+        get() = prefs.getInt(KEY_MIN_LIKE_RATIO, 0).coerceIn(0, 4)
+        set(value) { prefs.edit().putInt(KEY_MIN_LIKE_RATIO, value.coerceIn(0, 4)).apply() }
+
+    var minimumPlayCount: Int
+        get() = prefs.getInt(KEY_MIN_PLAY_COUNT, 0).coerceIn(0, 1_000_000)
+        set(value) { prefs.edit().putInt(KEY_MIN_PLAY_COUNT, value.coerceIn(0, 1_000_000)).apply() }
+
+    var minimumDurationSeconds: Int
+        get() = prefs.getInt(KEY_MIN_DURATION_SECONDS, 0).coerceIn(0, 120)
+        set(value) { prefs.edit().putInt(KEY_MIN_DURATION_SECONDS, value.coerceIn(0, 120)).apply() }
+
+    var blockedTitleKeywords: String
+        get() = prefs.getString(KEY_BLOCKED_TITLE_KEYWORDS, "").orEmpty()
+        set(value) { prefs.edit().putString(KEY_BLOCKED_TITLE_KEYWORDS, value.take(2000)).apply() }
+
+    fun filterSignature(): String = listOf(
+        minimumLikeRatioPercent,
+        minimumPlayCount,
+        minimumDurationSeconds,
+        blockedTitleKeywords,
+    ).joinToString("|")
+
     companion object {
         private const val PREFS_NAME = "native_home_settings"
         private const val KEY_DEFAULT_HOME_TAB = "default_home_tab"
         private const val KEY_SHOW_HOT_TAB = "show_hot_tab"
+        private const val KEY_MIN_LIKE_RATIO = "minimum_like_ratio_percent"
+        private const val KEY_MIN_PLAY_COUNT = "minimum_play_count"
+        private const val KEY_MIN_DURATION_SECONDS = "minimum_duration_seconds"
+        private const val KEY_BLOCKED_TITLE_KEYWORDS = "blocked_title_keywords"
     }
 }
