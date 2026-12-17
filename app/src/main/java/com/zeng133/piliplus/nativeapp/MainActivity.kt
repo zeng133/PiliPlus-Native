@@ -193,6 +193,7 @@ class MainActivity : Activity() {
         contentContainer.removeAllViews()
         when (selectedTab) {
             0 -> {
+                homeSubTab = homeSettings.defaultHomeTab.coerceIn(0, if (homeSettings.showHotTab) 1 else 0)
                 val home = getOrCreateHomeContent()
                 (home.parent as? android.view.ViewGroup)?.removeView(home)
                 contentContainer.addView(home, FrameLayout.LayoutParams(-1, -1))
@@ -244,6 +245,7 @@ class MainActivity : Activity() {
 
     private fun selectHomeSubTab(index: Int) {
         homeSubTab = index.coerceIn(0, if (homeSettings.showHotTab) 1 else 0)
+        homeSettings.defaultHomeTab = homeSubTab
         updateHomeTabStyles()
         showHomeSubTab(homeSubTab)
     }
