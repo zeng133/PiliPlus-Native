@@ -44,6 +44,8 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   bool _buffering = false;
   bool _controlsVisible = true;
   bool _seeking = false;
+  bool _danmakuEnabled = true;
+  double _playbackRate = 1.0;
   bool _enableQuickDouble = true;
   int _quickSeekSeconds = 10;
   bool _enableSlideVolumeBrightness = true;
@@ -905,6 +907,262 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     super.dispose();
   }
 
+  Widget _playerIconButton({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onPressed,
+  }) {
+    return IconButton(
+      tooltip: tooltip,
+      visualDensity: VisualDensity.compact,
+      padding: const EdgeInsets.all(4),
+      constraints: const BoxConstraints.tightFor(width: 38, height: 40),
+      color: Colors.white,
+      iconSize: 22,
+      icon: Icon(icon),
+      onPressed: onPressed,
+    );
+  }
+
+  Widget _buildHeaderControls() {
+    return Positioned(
+      top: 0,
+      left: 0,
+      right: 0,
+      child: IgnorePointer(
+        ignoring: !_controlsVisible,
+        child: AnimatedOpacity(
+          opacity: _controlsVisible ? 1 : 0,
+          duration: const Duration(milliseconds: 160),
+          child: Container(
+            height: 52,
+            padding: const EdgeInsets.symmetric(horizontal: 5),
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0xcc000000), Color(0x00000000)],
+              ),
+            ),
+            child: Row(
+              children: [
+                _playerIconButton(
+                  icon: Icons.arrow_back,
+                  tooltip: '返回',
+                  onPressed: () => _channel.invokeMethod<void>('navigateBack'),
+                ),
+                _playerIconButton(
+                  icon: Icons.home_filled,
+                  tooltip: '返回主页',
+                  onPressed: () => _channel.invokeMethod<void>('navigateHome'),
+                ),
+                const Spacer(),
+                _playerIconButton(
+                  icon: Icons.headphones_outlined,
+                  tooltip: '听音频 / 音轨',
+                  onPressed: () => _channel.invokeMethod<void>('openAudioTracks'),
+                ),
+                _playerIconButton(
+                  icon: Icons.cast,
+                  tooltip: '投屏',
+                  onPressed: () => _channel.invokeMethod<void>('cast'),
+                ),
+                _playerIconButton(
+                  icon: _danmakuEnabled ? Icons.subtitles : Icons.subtitles_off,
+                  tooltip: _danmakuEnabled ? '关闭弹幕' : '开启弹幕',
+                  onPressed: () {
+                    setState(() => _danmakuEnabled = !_danmakuEnabled);
+                    _channel.invokeMethod<void>('toggleDanmaku');
+                  },
+                ),
+                _playerIconButton(
+                  icon: Icons.picture_in_picture_alt_outlined,
+                  tooltip: '画中画',
+                  onPressed: () => _channel.invokeMethod<void>('pictureInPicture'),
+                ),
+                _playerIconButton(
+                  icon: Icons.more_vert,
+                  tooltip: '更多设置',
+                  onPressed: () => _channel.invokeMethod<void>('settings'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBottomControls() {
+    final duration = _durationMs > 0 ? _durationMs : 1;
+    final position = _positionMs.clamp(0, duration).toDouble();
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 0,
+      child: IgnorePointer(
+        ignoring: !_controlsVisible,
+        child: AnimatedOpacity(
+          opacity: _controlsVisible ? 1 : 0,
+          duration: const Duration(milliseconds: 160),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(8, 14, 8, 5),
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [Color(0x00000000), Color(0xd9000000)],
+              ),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: 2.6,
+                    activeTrackColor: const Color(0xff8dd5b7),
+                    inactiveTrackColor: const Color(0x66ffffff),
+                    secondaryActiveTrackColor: const Color(0x998dd5b7),
+                    thumbColor: const Color(0xff8dd5b7),
+                    overlayColor: const Color(0x338dd5b7),
+                    thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+                    overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
+                    trackShape: const RoundedRectSliderTrackShape(),
+                  ),
+                  child: SizedBox(
+                    height: 20,
+                    child: Slider(
+                      min: 0,
+                      max: duration.toDouble(),
+                      value: position,
+                      onChangeStart: (_) => _seeking = true,
+                      onChanged: _durationMs <= 0
+                          ? null
+                          : (value) => setState(() => _positionMs = value.round()),
+                      onChangeEnd: (value) {
+                        _seeking = false;
+                        _positionMs = value.round();
+                        _player?.seek(Duration(milliseconds: value.round()));
+                        if (_playing) _hideControlsSoon();
+                      },
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    _playerIconButton(
+                      icon: _playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                      tooltip: _playing ? '暂停' : '播放',
+                      onPressed: () {
+                        final player = _player;
+                        if (player == null) return;
+                        if (_playing) {
+                          player.pause();
+                        } else {
+                          player.play();
+                        }
+                        _showControls();
+                      },
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 3),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _formatTime(_positionMs),
+                            style: const TextStyle(color: Colors.white, fontSize: 12, height: 1.1),
+                          ),
+                          Text(
+                            _formatTime(_durationMs),
+                            style: const TextStyle(color: Colors.white70, fontSize: 10, height: 1.1),
+                          ),
+                        ],
+                      ),
+                    ),
+                    _playerIconButton(
+                      icon: Icons.skip_previous_rounded,
+                      tooltip: '上一集',
+                      onPressed: () => _channel.invokeMethod<void>('previous'),
+                    ),
+                    _playerIconButton(
+                      icon: Icons.skip_next_rounded,
+                      tooltip: '下一集',
+                      onPressed: () => _channel.invokeMethod<void>('next'),
+                    ),
+                    const Spacer(),
+                    _playerIconButton(
+                      icon: Icons.format_list_bulleted_rounded,
+                      tooltip: '选集',
+                      onPressed: () => _channel.invokeMethod<void>('episodes'),
+                    ),
+                    PopupMenuButton<double>(
+                      tooltip: '播放速度',
+                      initialValue: _playbackRate,
+                      color: const Color(0xee242424),
+                      onSelected: (value) {
+                        setState(() => _playbackRate = value);
+                        _player?.setRate(value);
+                        if (_playing) _hideControlsSoon();
+                      },
+                      itemBuilder: (context) => [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]
+                          .map((rate) => PopupMenuItem<double>(
+                                value: rate,
+                                child: Text(
+                                  '${rate.toStringAsFixed(rate == rate.roundToDouble() ? 1 : 2)}X',
+                                  style: const TextStyle(color: Colors.white),
+                                ),
+                              ))
+                          .toList(),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 8),
+                        child: Text(
+                          '${_playbackRate.toStringAsFixed(1)}X',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                    _playerIconButton(
+                      icon: Icons.fullscreen_rounded,
+                      tooltip: '全屏',
+                      onPressed: () => _channel.invokeMethod<void>('fullscreen'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHiddenProgress() {
+    if (_durationMs <= 0) return const SizedBox.shrink();
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 0,
+      child: IgnorePointer(
+        child: Container(
+          height: 2,
+          alignment: Alignment.centerLeft,
+          color: const Color(0x44ffffff),
+          child: FractionallySizedBox(
+            alignment: Alignment.centerLeft,
+            widthFactor: (_positionMs / _durationMs).clamp(0.0, 1.0),
+            child: const ColoredBox(color: Color(0xff8dd5b7)),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final controller = _videoController;
@@ -1041,77 +1299,9 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
                   style: const TextStyle(color: Colors.white70, fontSize: 11),
                 ),
               ),
-            if (_controlsVisible)
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-                  decoration: const BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [Colors.transparent, Color(0xcc000000)],
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.skip_previous, color: Colors.white),
-                        onPressed: () => _channel.invokeMethod<void>('previous'),
-                      ),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        icon: Icon(_playing ? Icons.pause : Icons.play_arrow, color: Colors.white),
-                        onPressed: () {
-                          final player = _player;
-                          if (player == null) return;
-                          if (_playing) {
-                            player.pause();
-                          } else {
-                            player.play();
-                          }
-                        },
-                      ),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.skip_next, color: Colors.white),
-                        onPressed: () => _channel.invokeMethod<void>('next'),
-                      ),
-                      Expanded(
-                        child: Slider(
-                          min: 0,
-                          max: (_durationMs > 0 ? _durationMs : 1).toDouble(),
-                          value: _positionMs.clamp(0, _durationMs > 0 ? _durationMs : 1).toDouble(),
-                          onChangeStart: (_) => _seeking = true,
-                          onChanged: (value) => setState(() => _positionMs = value.round()),
-                          onChangeEnd: (value) {
-                            _seeking = false;
-                            _player?.seek(Duration(milliseconds: value.round()));
-                            if (_playing) _hideControlsSoon();
-                          },
-                        ),
-                      ),
-                      Text(
-                        '${_formatTime(_positionMs)} / ${_formatTime(_durationMs)}',
-                        style: const TextStyle(color: Colors.white, fontSize: 10),
-                      ),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.settings, color: Colors.white, size: 20),
-                        onPressed: () => _channel.invokeMethod<void>('settings'),
-                      ),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.fullscreen, color: Colors.white),
-                        onPressed: () => _channel.invokeMethod<void>('fullscreen'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+            _buildHeaderControls(),
+            _buildBottomControls(),
+            if (!_controlsVisible) _buildHiddenProgress(),
             if (!_ready)
               const Center(child: CircularProgressIndicator(strokeWidth: 2.4)),
           ],
