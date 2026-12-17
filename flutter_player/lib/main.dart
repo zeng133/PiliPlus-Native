@@ -999,7 +999,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
                   },
                 ),
                 _playerIconButton(
-                  icon: Icons.picture_in_picture_alt_outlined,
+                  icon: Icons.picture_in_picture_outlined,
                   tooltip: '画中画',
                   onPressed: () => _channel.invokeMethod<void>('pictureInPicture'),
                 ),
