@@ -317,7 +317,8 @@ class FlutterPlaybackView @JvmOverloads constructor(
                 val buffering = args["buffering"] as? Boolean ?: false
                 val position = (args["positionMs"] as? Number)?.toLong() ?: 0L
                 val duration = (args["durationMs"] as? Number)?.toLong() ?: 0L
-                danmakuOverlay.setPosition(position)
+                val rate = (args["playbackRate"] as? Number)?.toFloat() ?: 1.0f
+                danmakuOverlay.setPlaybackState(position, !paused && !buffering, rate)
                 listener?.onPlaybackState(paused, buffering, position, duration)
                 result.success(null)
             }
