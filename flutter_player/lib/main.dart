@@ -377,6 +377,12 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
           setState(() => _videoTitle = call.arguments?.toString() ?? '');
         }
         break;
+      case 'hostSetDanmakuEnabled':
+        final enabled = call.arguments as bool? ?? true;
+        if (mounted && enabled != _danmakuEnabled) {
+          setState(() => _danmakuEnabled = enabled);
+        }
+        break;
       case 'hostPlay':
         await _enqueueOpen(Map<String, dynamic>.from(call.arguments as Map));
         break;
@@ -1023,8 +1029,9 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
                   icon: _danmakuEnabled ? Icons.subtitles : Icons.subtitles_off,
                   tooltip: _danmakuEnabled ? '关闭弹幕' : '开启弹幕',
                   onPressed: () {
-                    setState(() => _danmakuEnabled = !_danmakuEnabled);
-                    _channel.invokeMethod<void>('toggleDanmaku');
+                    final enabled = !_danmakuEnabled;
+                    setState(() => _danmakuEnabled = enabled);
+                    _channel.invokeMethod<void>('toggleDanmaku', enabled);
                   },
                 ),
                 _playerIconButton(
@@ -1150,20 +1157,22 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
                       onPressed: () => _channel.invokeMethod<void>('episodes'),
                     ),
                     PopupMenuButton<double>(
-                      tooltip: '播放速度',
+                      tooltip: '倍速',
+                      requestFocus: false,
                       initialValue: _playbackRate,
-                      color: const Color(0xee242424),
-                      onSelected: (value) {
-                        setState(() => _playbackRate = value);
-                        _player?.setRate(value);
-                        if (_playing) _hideControlsSoon();
-                      },
+                      color: const Color(0xcc000000),
                       itemBuilder: (context) => [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]
                           .map((rate) => PopupMenuItem<double>(
+                                height: 35,
+                                padding: const EdgeInsets.only(left: 30),
                                 value: rate,
+                                onTap: () {
+                                  setState(() => _playbackRate = rate);
+                                  _player?.setRate(rate);
+                                },
                                 child: Text(
                                   '${rate.toStringAsFixed(rate == rate.roundToDouble() ? 1 : 2)}X',
-                                  style: const TextStyle(color: Colors.white),
+                                  style: const TextStyle(color: Colors.white, fontSize: 13),
                                 ),
                               ))
                           .toList(),
@@ -1237,6 +1246,15 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
               )
             else
               const ColoredBox(color: Colors.black),
+            IgnorePointer(
+              child: AndroidView(
+                viewType: 'piliplus_native/danmaku',
+                layoutDirection: TextDirection.ltr,
+                hitTestBehavior: PlatformViewHitTestBehavior.transparent,
+                creationParams: const <String, Object?>{},
+                creationParamsCodec: const StandardMessageCodec(),
+              ),
+            ),
             GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: _toggleControls,
