@@ -77,8 +77,7 @@ class VideoDetailActivity : FragmentActivity() {
     private lateinit var commentsContent: LinearLayout
     private lateinit var introTabButton: TextView
     private lateinit var commentsTabButton: TextView
-    private lateinit var introTabIndicator: View
-    private lateinit var commentsTabIndicator: View
+    private lateinit var detailTabIndicator: View
     private lateinit var danmakuToggleButton: TextView
     private lateinit var commentFab: TextView
     private var danmakuEnabled = true
@@ -294,13 +293,18 @@ class VideoDetailActivity : FragmentActivity() {
             },
         )
 
+        // Tabs share a single indicator overlay, separate from their layout.
+        // ViewPager2 can drive it continuously without resizing tab children.
+        val tabsHost = FrameLayout(this).apply {
+            clipChildren = false
+            clipToPadding = false
+            setBackgroundColor(bgColor())
+        }
         val tabs = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), 0, dp(12), 0)
             setBackgroundColor(bgColor())
-            clipChildren = false
-            clipToPadding = false
         }
         detailTabsView = tabs
         introTabButton = label("简介", 13f, true, textColor()).apply {
@@ -308,13 +312,9 @@ class VideoDetailActivity : FragmentActivity() {
             setPadding(dp(8), 0, dp(8), 0)
             setOnClickListener { setDetailTab(0) }
         }
-        introTabIndicator = View(this).apply { setBackgroundColor(0xff00a1d6.toInt()) }
         val introTab = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            clipChildren = false
-            clipToPadding = false
-            addView(introTabButton, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(introTabIndicator, LinearLayout.LayoutParams(dp(64), dp(2)))
+            addView(introTabButton, LinearLayout.LayoutParams(-1, -1))
         }
         tabs.addView(introTab, LinearLayout.LayoutParams(dp(64), dp(45)))
         commentsTabButton = label("评论", 13f, false, secondaryColor()).apply {
@@ -322,11 +322,9 @@ class VideoDetailActivity : FragmentActivity() {
             setPadding(dp(8), 0, dp(8), 0)
             setOnClickListener { setDetailTab(1) }
         }
-        commentsTabIndicator = View(this).apply { visibility = View.GONE }
         val commentsTab = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            addView(commentsTabButton, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(commentsTabIndicator, LinearLayout.LayoutParams(-1, dp(2)))
+            addView(commentsTabButton, LinearLayout.LayoutParams(-1, -1))
         }
         tabs.addView(commentsTab, LinearLayout.LayoutParams(dp(72), dp(45)))
         tabs.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
@@ -353,7 +351,19 @@ class VideoDetailActivity : FragmentActivity() {
             }
         }
         tabs.addView(danmakuToggleButton, LinearLayout.LayoutParams(dp(38), dp(45)))
-        appBarLayout.addView(tabs, AppBarLayout.LayoutParams(-1, dp(45)))
+        tabsHost.addView(tabs, FrameLayout.LayoutParams(-1, -1))
+        detailTabIndicator = View(this).apply {
+            setBackgroundColor(0xff00a1d6.toInt())
+            isClickable = false
+            isFocusable = false
+        }
+        tabsHost.addView(
+            detailTabIndicator,
+            FrameLayout.LayoutParams(dp(64), dp(2), Gravity.BOTTOM or Gravity.START).apply {
+                leftMargin = dp(12)
+            },
+        )
+        appBarLayout.addView(tabsHost, AppBarLayout.LayoutParams(-1, dp(45)))
         root.addView(appBarLayout, CoordinatorLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         // Mirror the original PiliPlus TabBarView with Android's native
@@ -1353,20 +1363,9 @@ class VideoDetailActivity : FragmentActivity() {
             selectedDetailTab = nextTab
             return
         }
-        if (detailPager.currentItem == nextTab) {
-            // Tapping the active tab returns that page to its top, like the
-            // original PiliPlus tab action; switching pages preserves each
-            // page's independent scroll position.
-            appBarLayout.setExpanded(true, true)
-            currentDetailPageScrollView().smoothScrollTo(0, 0)
-            applyDetailTabState(nextTab)
-        } else {
+        if (detailPager.currentItem != nextTab) {
             detailPager.setCurrentItem(nextTab, true)
         }
-    }
-
-    private fun currentDetailPageScrollView(): NestedScrollView {
-        return if (selectedDetailTab == 0) introScrollView else commentsScrollView
     }
 
     private fun applyDetailTabState(index: Int) {
@@ -1386,19 +1385,18 @@ class VideoDetailActivity : FragmentActivity() {
     }
 
     private fun updateDetailPagerIndicator(rawProgress: Float) {
-        if (!::introTabIndicator.isInitialized) return
+        if (!::detailTabIndicator.isInitialized) return
         val progress = rawProgress.coerceIn(0f, 1f)
-        val params = introTabIndicator.layoutParams as? LinearLayout.LayoutParams
+        val params = detailTabIndicator.layoutParams as? FrameLayout.LayoutParams
         val targetWidth = dp((64f + 8f * progress).toInt()).coerceAtLeast(dp(1))
         if (params != null && params.width != targetWidth) {
             params.width = targetWidth
-            introTabIndicator.layoutParams = params
+            detailTabIndicator.layoutParams = params
         }
-        // The indicator is one shared view: it follows ViewPager2's exact
-        // scroll fraction rather than waiting for onPageSelected to snap.
-        introTabIndicator.translationX = dp((64f * progress).toInt()).toFloat()
-        introTabIndicator.setBackgroundColor(0xff00a1d6.toInt())
-        commentsTabIndicator.visibility = View.GONE
+        // Shared overlay indicator moves between tab labels; tab child layouts
+        // remain fixed while the pager animates.
+        detailTabIndicator.translationX = dp((64f * progress).toInt()).toFloat()
+        detailTabIndicator.setBackgroundColor(0xff00a1d6.toInt())
 
         introTabButton.setTextColor(blendColor(textColor(), secondaryColor(), progress))
         commentsTabButton.setTextColor(blendColor(secondaryColor(), textColor(), progress))
