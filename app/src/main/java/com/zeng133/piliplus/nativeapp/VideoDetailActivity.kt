@@ -82,9 +82,12 @@ class VideoDetailActivity : FragmentActivity() {
     private lateinit var introTabButton: TextView
     private lateinit var commentsTabButton: TextView
     private lateinit var detailTabIndicator: View
-    private lateinit var danmakuToggleButton: TextView
+    private lateinit var danmakuToggleButton: FrameLayout
+    private lateinit var danmakuToggleLabel: TextView
+    private lateinit var danmakuDisabledMark: TextView
     private lateinit var commentFab: TextView
     private var danmakuEnabled = true
+    private var playerIsPlaying = false
     private var selectedDetailTab = 0
     private var currentPositionMs = 0L
     private lateinit var status: TextView
@@ -190,6 +193,10 @@ class VideoDetailActivity : FragmentActivity() {
                 ) {
                     if (!canUpdateUi()) return
                     currentPositionMs = positionMs
+                    val activelyPlaying = !paused
+                    if (playerIsPlaying != activelyPlaying) {
+                        updatePlayerPlaybackPinning(activelyPlaying)
+                    }
                     if (lastLoggedBuffering != buffering || lastLoggedPaused != paused) {
                         AppDiagnostics.log(
                             "PLAYBACK_STATE",
@@ -239,10 +246,8 @@ class VideoDetailActivity : FragmentActivity() {
                 }
                 override fun onAudioTracks() = showMpvTrackDialog("audio")
                 override fun onCast() = toast("投屏功能尚未迁移")
-                override fun onToggleDanmaku() {
-                    danmakuEnabled = !danmakuEnabled
-                    playerView.setDanmakuEnabled(danmakuEnabled)
-                    updateDanmakuToggleButton()
+                override fun onToggleDanmaku(enabled: Boolean) {
+                    setDanmakuEnabled(enabled)
                 }
                 override fun onPictureInPicture() = enterPictureInPicture()
                 override fun onEpisodes() {
@@ -304,7 +309,7 @@ class VideoDetailActivity : FragmentActivity() {
             orientation = LinearLayout.VERTICAL
             addView(commentsTabButton, LinearLayout.LayoutParams(-1, -1))
         }
-        tabs.addView(commentsTab, LinearLayout.LayoutParams(dp(72), dp(45)))
+        tabs.addView(commentsTab, LinearLayout.LayoutParams(dp(64), dp(45)))
         tabs.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         val shootDanmaku = TextView(this).apply {
             text = "发弹幕"
@@ -318,15 +323,35 @@ class VideoDetailActivity : FragmentActivity() {
             ViewGroup.LayoutParams.WRAP_CONTENT,
             dp(45),
         ))
-        danmakuToggleButton = label("弹", 19f, false, 0xff00a1d6.toInt()).apply {
-            gravity = Gravity.CENTER
-            setPadding(dp(8), 0, dp(5), 0)
-            contentDescription = "关闭弹幕"
-            setOnClickListener {
-                danmakuEnabled = !danmakuEnabled
-                playerView.setDanmakuEnabled(danmakuEnabled)
-                updateDanmakuToggleButton()
+        danmakuToggleButton = FrameLayout(this).apply {
+            isClickable = true
+            isFocusable = true
+            background = selectableItemBackgroundBorderless()
+            danmakuToggleLabel = TextView(this@VideoDetailActivity).apply {
+                text = "弹"
+                textSize = 19f
+                gravity = Gravity.CENTER
+                setTextColor(0xff00a1d6.toInt())
             }
+            addView(
+                danmakuToggleLabel,
+                FrameLayout.LayoutParams(-1, -1).apply { bottomMargin = dp(5) },
+            )
+            danmakuDisabledMark = TextView(this@VideoDetailActivity).apply {
+                text = "×"
+                textSize = 11f
+                gravity = Gravity.CENTER
+                visibility = View.GONE
+                setTextColor(secondaryColor())
+            }
+            addView(
+                danmakuDisabledMark,
+                FrameLayout.LayoutParams(dp(14), dp(14), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                    bottomMargin = dp(1)
+                },
+            )
+            contentDescription = "关闭弹幕"
+            setOnClickListener { setDanmakuEnabled(!danmakuEnabled) }
         }
         tabs.addView(danmakuToggleButton, LinearLayout.LayoutParams(dp(38), dp(45)))
         tabsHost.addView(tabs, FrameLayout.LayoutParams(-1, -1))
@@ -498,6 +523,49 @@ class VideoDetailActivity : FragmentActivity() {
         }
     }
 
+    /**
+     * PiliPlus keeps the video header pinned at its full height while playback
+     * is active. When paused, the header may collapse to the 56dp toolbar extent.
+     */
+    private fun updatePlayerPlaybackPinning(isPlaying: Boolean) {
+        val wasPlaying = playerIsPlaying
+        playerIsPlaying = isPlaying
+        if (!::playerContainer.isInitialized || fullscreen) return
+
+        val params = playerContainer.layoutParams as? AppBarLayout.LayoutParams ?: return
+        val wantedFlags = if (isPlaying) {
+            0
+        } else {
+            AppBarLayout.LayoutParams.SCROLL_FLAG_SCROLL or
+                AppBarLayout.LayoutParams.SCROLL_FLAG_EXIT_UNTIL_COLLAPSED
+        }
+        if (params.scrollFlags != wantedFlags) {
+            params.scrollFlags = wantedFlags
+            playerContainer.layoutParams = params
+        }
+
+        // Original VideoDetailView jumps its outer nested scroll position to zero
+        // when playback begins, so the pinned player is restored before staying put.
+        if (isPlaying && !wasPlaying) {
+            appBarLayout.setExpanded(true, false)
+            val activePage = if (selectedDetailTab == 1) commentsScrollView else introScrollView
+            activePage.post { activePage.scrollTo(0, 0) }
+        }
+    }
+
+    private fun setDanmakuEnabled(enabled: Boolean) {
+        danmakuEnabled = enabled
+        if (::playerView.isInitialized) playerView.setDanmakuEnabled(enabled)
+        updateDanmakuToggleButton()
+    }
+
+    private fun selectableItemBackgroundBorderless(): android.graphics.drawable.Drawable? {
+        val attributes = obtainStyledAttributes(
+            intArrayOf(android.R.attr.selectableItemBackgroundBorderless),
+        )
+        return attributes.getDrawable(0).also { attributes.recycle() }
+    }
+
     private fun configurePlayerHeader(video: VideoDetail) {
         val page = video.pages.firstOrNull { it.cid == selectedCid } ?: video.pages.firstOrNull()
         if (page != null && page.width > 0 && page.height > 0) {
@@ -525,8 +593,10 @@ class VideoDetailActivity : FragmentActivity() {
             val params = playerContainer.layoutParams as? AppBarLayout.LayoutParams
             if (params != null && params.height != targetHeight) {
                 params.height = targetHeight
-                params.scrollFlags = AppBarLayout.LayoutParams.SCROLL_FLAG_SCROLL or
-                    AppBarLayout.LayoutParams.SCROLL_FLAG_EXIT_UNTIL_COLLAPSED
+                params.scrollFlags = if (playerIsPlaying) 0 else (
+                    AppBarLayout.LayoutParams.SCROLL_FLAG_SCROLL or
+                        AppBarLayout.LayoutParams.SCROLL_FLAG_EXIT_UNTIL_COLLAPSED
+                    )
                 playerContainer.layoutParams = params
                 if (changed) appBarLayout.setExpanded(true, false)
                 playerContainer.requestLayout()
@@ -1343,8 +1413,11 @@ class VideoDetailActivity : FragmentActivity() {
 
     private fun updateDanmakuToggleButton() {
         if (!::danmakuToggleButton.isInitialized) return
-        danmakuToggleButton.text = if (danmakuEnabled) "弹" else "弹×"
-        danmakuToggleButton.setTextColor(if (danmakuEnabled) 0xff00a1d6.toInt() else secondaryColor())
+        danmakuToggleLabel.setTextColor(
+            if (danmakuEnabled) 0xff00a1d6.toInt() else secondaryColor(),
+        )
+        danmakuDisabledMark.visibility = if (danmakuEnabled) View.GONE else View.VISIBLE
+        danmakuDisabledMark.setTextColor(secondaryColor())
         danmakuToggleButton.contentDescription = if (danmakuEnabled) "关闭弹幕" else "开启弹幕"
     }
 
@@ -2189,8 +2262,10 @@ class VideoDetailActivity : FragmentActivity() {
         }
         playerContainer.minimumHeight = minPlayerHeight
         playerContainer.layoutParams = AppBarLayout.LayoutParams(-1, normalPlayerHeight).apply {
-            scrollFlags = AppBarLayout.LayoutParams.SCROLL_FLAG_SCROLL or
-                AppBarLayout.LayoutParams.SCROLL_FLAG_EXIT_UNTIL_COLLAPSED
+            scrollFlags = if (playerIsPlaying) 0 else (
+                AppBarLayout.LayoutParams.SCROLL_FLAG_SCROLL or
+                    AppBarLayout.LayoutParams.SCROLL_FLAG_EXIT_UNTIL_COLLAPSED
+                )
         }
         appBarLayout.layoutParams = CoordinatorLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT)
         appBarLayout.setExpanded(true, false)
