@@ -398,8 +398,9 @@ class VideoDetailActivity : FragmentActivity() {
             )
             registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
                 override fun onPageScrolled(position: Int, positionOffset: Float, positionOffsetPixels: Int) {
-                    val progress = if (position <= 0) positionOffset else 1f
-                    updateDetailPagerIndicator(progress)
+                    // The pager scroll fraction is the only source of indicator
+                    // position. onPageSelected may fire before settling finishes.
+                    updateDetailPagerIndicator((position + positionOffset).coerceIn(0f, 1f))
                 }
 
                 override fun onPageSelected(position: Int) {
@@ -1356,11 +1357,8 @@ class VideoDetailActivity : FragmentActivity() {
         if (!::commentFab.isInitialized) return
         commentFab.visibility = if (nextTab == 1) View.VISIBLE else View.GONE
         updateDanmakuToggleButton()
-        introTabButton.setTextColor(if (nextTab == 0) textColor() else secondaryColor())
-        commentsTabButton.setTextColor(if (nextTab == 1) textColor() else secondaryColor())
         introTabButton.setTypeface(null, if (nextTab == 0) Typeface.BOLD else Typeface.NORMAL)
         commentsTabButton.setTypeface(null, if (nextTab == 1) Typeface.BOLD else Typeface.NORMAL)
-        updateDetailPagerIndicator(nextTab.toFloat())
         if (nextTab == 1 && comments.isEmpty() && !commentsLoading && commentsError == null) {
             detail?.let { loadComments(it, append = false) }
         }
