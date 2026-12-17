@@ -53,16 +53,12 @@ class SettingsActivity : Activity() {
             setPadding(dp(8), 0, dp(16), 0)
             setBackgroundColor(backgroundColor)
         }
-        toolbar.addView(TextView(this).apply {
-            text = "‹"
-            textSize = 34f
-            gravity = Gravity.CENTER
-            setTextColor(primary)
-            contentDescription = "返回"
-            setOnClickListener {
+        toolbar.addView(
+            NativeBackButton(this) {
                 if (showingSubpage) showHome() else finish()
-            }
-        }, LinearLayout.LayoutParams(dp(48), dp(56)))
+            },
+            LinearLayout.LayoutParams(dp(48), dp(56)),
+        )
         toolbarTitle = TextView(this).apply {
             text = "设置"
             textSize = 19f

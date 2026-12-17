@@ -25,13 +25,10 @@ class OpenSourceLicensesActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), 0, dp(16), 0)
         }
-        toolbar.addView(TextView(this).apply {
-            text = "‹"
-            textSize = 34f
-            gravity = Gravity.CENTER
-            setTextColor(resources.getColor(R.color.text_primary))
-            setOnClickListener { finish() }
-        }, LinearLayout.LayoutParams(dp(42), dp(52)))
+        toolbar.addView(
+            NativeBackButton(this) { finish() },
+            LinearLayout.LayoutParams(dp(42), dp(52)),
+        )
         toolbar.addView(TextView(this).apply {
             text = "开源许可证"
             textSize = 18f

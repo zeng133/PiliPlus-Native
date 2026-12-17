@@ -72,13 +72,10 @@ class FavoriteFolderActivity : Activity() {
             setPadding(dp(14), 0, dp(14), 0)
             setBackgroundColor(resolveColor(android.R.attr.colorBackground, Color.WHITE))
         }
-        val back = TextView(this).apply {
-            text = "‹"
-            textSize = 34f
-            gravity = Gravity.CENTER
-            setTextColor(resolveColor(android.R.attr.textColorPrimary, Color.BLACK))
+        val back = NativeBackButton(this) {
+            finish()
+        }.apply {
             layoutParams = LinearLayout.LayoutParams(dp(42), dp(52))
-            setOnClickListener { finish() }
         }
         val heading = TextView(this).apply {
             text = title

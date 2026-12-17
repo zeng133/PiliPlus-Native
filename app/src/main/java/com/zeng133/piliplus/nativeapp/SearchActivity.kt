@@ -152,14 +152,7 @@ class SearchActivity : Activity() {
             setPadding(dp(8), dp(5), dp(10), dp(5))
             setBackgroundColor(bgColor())
         }
-        val back = TextView(this).apply {
-            text = "‹"
-            textSize = 34f
-            gravity = Gravity.CENTER
-            setTextColor(primaryText())
-            setOnClickListener { closeSearchPage() }
-            contentDescription = "返回"
-        }
+        val back = NativeBackButton(this) { closeSearchPage() }
         toolbar.addView(back, LinearLayout.LayoutParams(dp(38), dp(44)))
         keywordInput = EditText(this).apply {
             setSingleLine(true)
