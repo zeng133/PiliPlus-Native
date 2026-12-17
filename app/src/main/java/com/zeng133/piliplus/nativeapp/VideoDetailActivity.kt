@@ -485,6 +485,7 @@ class VideoDetailActivity : FragmentActivity() {
                 if (!canUpdateUi()) return@post
                 result.onSuccess { video ->
                     detail = video
+                    playerView.setTitle(video.title)
                     if (selectedCid == 0L) selectedCid = video.pages.firstOrNull()?.cid ?: 0L
                     renderDetail(video)
                     loadStream()
