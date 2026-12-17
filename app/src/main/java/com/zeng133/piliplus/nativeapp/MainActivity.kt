@@ -455,10 +455,10 @@ class MainActivity : Activity() {
         })
 
         val playerSettingsButton = Button(this).apply {
-            text = "播放器设置"
+            text = "设置"
             isAllCaps = false
             setOnClickListener {
-                startActivity(Intent(this@MainActivity, PlayerSettingsActivity::class.java))
+                startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
             }
         }
         content.addView(
