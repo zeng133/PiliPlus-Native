@@ -1162,6 +1162,15 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
                       requestFocus: false,
                       initialValue: _playbackRate,
                       color: const Color(0xcc000000),
+                      // Keep the menu alive while the user is choosing a rate.
+                      // The player normally hides its controls after four seconds.
+                      onOpened: () => _hideControlsTimer?.cancel(),
+                      onSelected: (_) {
+                        if (_playing) _hideControlsSoon();
+                      },
+                      onCanceled: () {
+                        if (_playing) _hideControlsSoon();
+                      },
                       itemBuilder: (context) => [0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 3.0]
                           .map((rate) => PopupMenuItem<double>(
                                 height: 35,
