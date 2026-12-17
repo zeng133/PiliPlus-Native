@@ -186,7 +186,7 @@ class SettingsActivity : Activity() {
     private fun showSettingsSearch() {
         val input = EditText(this).apply {
             hint = "输入设置名称，例如：默认画质"
-            singleLine = true
+            setSingleLine(true)
         }
         AlertDialog.Builder(this)
             .setTitle("搜索设置")
