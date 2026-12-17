@@ -46,6 +46,18 @@ class PlayerSettingsStore(context: Context) {
         get() = preferences.getBoolean(KEY_HARDWARE_DECODING, true)
         set(value) = preferences.edit().putBoolean(KEY_HARDWARE_DECODING, value).apply()
 
+    var danmakuFontScalePercent: Int
+        get() = preferences.getInt(KEY_DANMAKU_FONT_SCALE, 100).coerceIn(80, 140)
+        set(value) = preferences.edit().putInt(KEY_DANMAKU_FONT_SCALE, value.coerceIn(80, 140)).apply()
+
+    var danmakuOpacityPercent: Int
+        get() = preferences.getInt(KEY_DANMAKU_OPACITY, 80).coerceIn(40, 100)
+        set(value) = preferences.edit().putInt(KEY_DANMAKU_OPACITY, value.coerceIn(40, 100)).apply()
+
+    var danmakuMaxLanes: Int
+        get() = preferences.getInt(KEY_DANMAKU_MAX_LANES, 7).coerceIn(3, 10)
+        set(value) = preferences.edit().putInt(KEY_DANMAKU_MAX_LANES, value.coerceIn(3, 10)).apply()
+
     fun asFlutterMap(): Map<String, Any> = mapOf(
         "defaultVideoQuality" to defaultVideoQuality,
         "enableQuickDouble" to enableQuickDouble,
@@ -55,6 +67,9 @@ class PlayerSettingsStore(context: Context) {
         "seekDurationSeconds" to seekDurationSeconds,
         "reverseFullscreenGesture" to reverseFullscreenGesture,
         "hardwareDecoding" to hardwareDecoding,
+        "danmakuFontScalePercent" to danmakuFontScalePercent,
+        "danmakuOpacityPercent" to danmakuOpacityPercent,
+        "danmakuMaxLanes" to danmakuMaxLanes,
     )
 
     companion object {
@@ -68,5 +83,8 @@ class PlayerSettingsStore(context: Context) {
         private const val KEY_SEEK_DURATION_SECONDS = "seek_duration_seconds"
         private const val KEY_REVERSE_FULLSCREEN_GESTURE = "reverse_fullscreen_gesture"
         private const val KEY_HARDWARE_DECODING = "hardware_decoding"
+        private const val KEY_DANMAKU_FONT_SCALE = "danmaku_font_scale_percent"
+        private const val KEY_DANMAKU_OPACITY = "danmaku_opacity_percent"
+        private const val KEY_DANMAKU_MAX_LANES = "danmaku_max_lanes"
     }
 }

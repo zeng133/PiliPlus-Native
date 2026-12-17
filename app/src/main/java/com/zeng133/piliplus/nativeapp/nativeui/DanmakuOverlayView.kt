@@ -50,6 +50,9 @@ class DanmakuOverlayView @JvmOverloads constructor(
     private var playbackRate = 1f
     private var playing = false
     private var enabled = true
+    @Volatile private var fontScale = 1f
+    @Volatile private var opacity = 0.8f
+    @Volatile private var configuredMaxLanes = 7
     private var frameScheduled = false
 
     private val frameCallback = object : Choreographer.FrameCallback {
@@ -140,6 +143,13 @@ class DanmakuOverlayView @JvmOverloads constructor(
         invalidate()
     }
 
+    fun setRenderConfig(fontScale: Float, opacity: Float, maxLanes: Int) {
+        this.fontScale = fontScale.coerceIn(0.8f, 1.4f)
+        this.opacity = opacity.coerceIn(0.4f, 1f)
+        configuredMaxLanes = maxLanes.coerceIn(3, 10)
+        invalidate()
+    }
+
     fun isDanmakuEnabled() = enabled
 
     private fun currentPositionMs(now: Long = SystemClock.uptimeMillis()): Long {
@@ -183,15 +193,16 @@ class DanmakuOverlayView @JvmOverloads constructor(
         if (!enabled || entries.isEmpty() || width <= 0 || height <= 0) return
 
         val timeline = currentPositionMs()
-        val baseSize = dp(15f)
+        val baseSize = dp(15f) * fontScale
         val lineHeight = baseSize * 1.45f
-        val laneCount = max(1, min(MAX_LANES, (height / lineHeight).toInt()))
+        val laneCount = max(1, min(configuredMaxLanes, (height / lineHeight).toInt()))
         val topOffset = dp(8f)
+        val maxVisible = min(MAX_VISIBLE, laneCount * 6)
         var drawn = 0
         val firstVisible = lowerBound((timeline - MAX_SCROLL_DURATION_MS).coerceAtLeast(0L))
 
         for (index in firstVisible until entries.size) {
-            if (drawn >= MAX_VISIBLE) break
+            if (drawn >= maxVisible) break
             val entry = entries[index]
             if (entry.startMs > timeline) break
             val elapsed = timeline - entry.startMs
@@ -199,8 +210,9 @@ class DanmakuOverlayView @JvmOverloads constructor(
             val duration = if (isStatic) STATIC_DURATION_MS else SCROLL_DURATION_MS
             if (elapsed < 0L || elapsed >= duration) continue
 
-            fillPaint.textSize = entry.fontSize
+            fillPaint.textSize = entry.fontSize * fontScale
             fillPaint.color = 0xff000000.toInt() or entry.color
+            fillPaint.alpha = (255f * opacity).toInt().coerceIn(0, 255)
 
             val lane = (entry.laneSeed % laneCount).toInt()
             val y = when (entry.mode) {
@@ -210,9 +222,9 @@ class DanmakuOverlayView @JvmOverloads constructor(
             }
             val progress = elapsed.toFloat() / duration.toFloat()
             val x = when (entry.mode) {
-                4, 5 -> (width - entry.width) / 2f
-                6 -> -entry.width + (width + entry.width) * progress
-                else -> width - (width + entry.width) * progress
+                4, 5 -> (width - entry.width * fontScale) / 2f
+                6 -> -entry.width * fontScale + (width + entry.width * fontScale) * progress
+                else -> width - (width + entry.width * fontScale) * progress
             }
 
             canvas.drawText(entry.text, x, y, fillPaint)

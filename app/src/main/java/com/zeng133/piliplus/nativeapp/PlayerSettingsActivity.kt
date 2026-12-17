@@ -113,8 +113,8 @@ class SettingsActivity : Activity() {
         addCategory("播放器设置", "双击/长按、全屏、后台播放、弹幕、字幕、底部进度条等", "☞") {
             showPlayerSettings()
         }
-        addCategory("弹幕设置", "点击弹幕、弹幕行高、彩色弹幕、合并弹幕", "▤") {
-            showPendingCategory("弹幕设置")
+        addCategory("弹幕设置", "弹幕字号、透明度、显示行数", "▤") {
+            showDanmakuSettings()
         }
         addCategory("评论设置", "过滤、屏蔽、记录、默认展示等", "▧") {
             showPendingCategory("评论设置")
@@ -218,6 +218,7 @@ class SettingsActivity : Activity() {
             "音视频设置" -> showVideoSettings()
             "播放器设置" -> showPlayerSettings()
             "推荐流设置" -> showRecommendationSettings()
+            "弹幕设置" -> showDanmakuSettings()
             else -> showPendingCategory(title)
         }
     }
@@ -280,6 +281,43 @@ class SettingsActivity : Activity() {
             addNote("当前原生首页已接入推荐与热门两个栏目；直播、分区、番剧和影视仍在迁移中。")
         }
     }
+
+    private fun showDanmakuSettings() {
+        showSubpage("弹幕设置") {
+            addSection("显示效果")
+            addChoice(
+                "弹幕字号",
+                "调整屏幕上弹幕文字的整体大小",
+                homePercentText(settings.danmakuFontScalePercent),
+                arrayOf("80%", "100%", "120%", "140%"),
+                intArrayOf(80, 100, 120, 140),
+                settings.danmakuFontScalePercent,
+            ) { settings.danmakuFontScalePercent = it }
+
+            addChoice(
+                "弹幕透明度",
+                "降低透明度可以减少对视频画面的遮挡",
+                homePercentText(settings.danmakuOpacityPercent),
+                arrayOf("40%", "60%", "80%", "100%"),
+                intArrayOf(40, 60, 80, 100),
+                settings.danmakuOpacityPercent,
+            ) { settings.danmakuOpacityPercent = it }
+
+            addChoice(
+                "最大显示行数",
+                "行数越多同屏弹幕越密集；修改后下次打开视频生效",
+                settings.danmakuMaxLanes.toString() + " 行",
+                arrayOf("3 行", "5 行", "7 行", "9 行", "10 行"),
+                intArrayOf(3, 5, 7, 9, 10),
+                settings.danmakuMaxLanes,
+            ) { settings.danmakuMaxLanes = it }
+
+            addSection("说明")
+            addNote("弹幕仍由原生 Canvas 绘制，播放时间与 MPV 同步；以上参数在创建下一个播放器实例时应用。")
+        }
+    }
+
+    private fun homePercentText(value: Int): String = value.toString() + "%"
 
     private fun showVideoSettings() {
         showSubpage("音视频设置") {

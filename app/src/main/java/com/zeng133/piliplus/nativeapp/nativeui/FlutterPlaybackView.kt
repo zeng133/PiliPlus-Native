@@ -117,6 +117,12 @@ class FlutterPlaybackView @JvmOverloads constructor(
     init {
         setBackgroundColor(Color.BLACK)
         clipChildren = true
+        val playerSettings = PlayerSettingsStore(context)
+        danmakuOverlay.setRenderConfig(
+            fontScale = playerSettings.danmakuFontScalePercent / 100f,
+            opacity = playerSettings.danmakuOpacityPercent / 100f,
+            maxLanes = playerSettings.danmakuMaxLanes,
+        )
         addView(fragmentContainer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
