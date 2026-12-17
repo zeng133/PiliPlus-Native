@@ -85,12 +85,7 @@ class MinePageView(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(2), 0, dp(2), dp(8))
         }
-        row.addView(TextView(context).apply {
-            text = "我的"
-            textSize = 20f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(primary())
-        }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        row.addView(View(context), LinearLayout.LayoutParams(0, dp(44), 1f))
         addHeaderAction(row, "⌕", "搜索", onSearch)
         addHeaderAction(row, "⇄", "切换账号", onSwitchAccount)
         addHeaderAction(row, "▤", "导入 Cookie", onImportCookie)

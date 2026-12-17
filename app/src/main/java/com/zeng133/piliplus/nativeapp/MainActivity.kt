@@ -689,7 +689,7 @@ class MainActivity : Activity() {
     private fun renderAccountCenter() {
         showingFavoritesList = false
         toolbarTitle.text = "我的"
-        toolbarSearch.visibility = View.VISIBLE
+        toolbarSearch.visibility = View.GONE
         val mine = getOrCreateMineView()
         (mine.parent as? android.view.ViewGroup)?.removeView(mine)
         contentContainer.removeAllViews()
