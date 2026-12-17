@@ -68,7 +68,7 @@ class MinePageView(
         }
         content.orientation = LinearLayout.VERTICAL
         content.setPadding(dp(16), dp(6), dp(16), dp(28))
-        scroll.addView(content, ScrollView.LayoutParams(-1, -2))
+        scroll.addView(content, FrameLayout.LayoutParams(-1, -2))
         refresh.addView(scroll, ViewGroup.LayoutParams(-1, -1))
         addView(refresh, FrameLayout.LayoutParams(-1, -1))
         buildHeaderActions()
