@@ -7,6 +7,8 @@ import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.appbar.AppBarLayout
 import android.app.AlertDialog
+import android.app.PictureInPictureParams
+import android.content.res.Configuration
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -15,12 +17,14 @@ import android.graphics.Color
 import android.net.Uri
 import android.graphics.Typeface
 import android.os.Bundle
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.util.Rational
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -64,10 +68,9 @@ class VideoDetailActivity : FragmentActivity() {
     private lateinit var sessions: AccountSessionStore
     private lateinit var http: BiliHttpClient
     private lateinit var playerView: FlutterPlaybackView
-    private lateinit var toolbarView: View
     private lateinit var appBarLayout: AppBarLayout
     private lateinit var playerContainer: FrameLayout
-    private lateinit var detailTabsView: LinearLayout
+    private lateinit var detailTabsHostView: View
     private lateinit var detailPager: ViewPager2
     private lateinit var introScrollView: NestedScrollView
     private lateinit var commentsScrollView: NestedScrollView
@@ -176,51 +179,6 @@ class VideoDetailActivity : FragmentActivity() {
             elevation = 0f
             setLiftOnScroll(true)
         }
-        val top = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), 0, dp(10), 0)
-            setBackgroundColor(Color.TRANSPARENT)
-        }
-        val back = TextView(this).apply {
-            text = "←"
-            textSize = 27f
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = android.graphics.drawable.GradientDrawable().apply {
-                shape = android.graphics.drawable.GradientDrawable.OVAL
-                setColor(0x55000000)
-            }
-            setOnClickListener { closeDetailPage() }
-        }
-        top.addView(back, LinearLayout.LayoutParams(dp(42), dp(42)))
-        val home = TextView(this).apply {
-            text = "⌂"
-            textSize = 23f
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            contentDescription = "返回主页"
-            setOnClickListener {
-                startActivity(
-                    Intent(this@VideoDetailActivity, MainActivity::class.java).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    }
-                )
-                finish()
-            }
-        }
-        top.addView(home, LinearLayout.LayoutParams(dp(42), dp(42)))
-        top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        val more = TextView(this).apply {
-            text = "⋮"
-            textSize = 25f
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            contentDescription = "更多设置"
-            setOnClickListener { showPlaybackSettings() }
-        }
-        top.addView(more, LinearLayout.LayoutParams(dp(42), dp(42)))
-        toolbarView = top
-
         playerView = FlutterPlaybackView(this).apply {
             listener = object : FlutterPlaybackView.Listener {
                 override fun onPlaybackState(
@@ -269,6 +227,26 @@ class VideoDetailActivity : FragmentActivity() {
                 override fun onSettings() = showPlaybackSettings()
                 override fun onFullscreen() = toggleFullscreen()
                 override fun onFullscreenRequest(enter: Boolean) = setFullscreen(enter)
+                override fun onBack() = closeDetailPage()
+                override fun onHome() {
+                    startActivity(
+                        Intent(this@VideoDetailActivity, MainActivity::class.java).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        }
+                    )
+                    finish()
+                }
+                override fun onAudioTracks() = showMpvTrackDialog("audio")
+                override fun onCast() = toast("投屏功能尚未迁移")
+                override fun onToggleDanmaku() {
+                    danmakuEnabled = !danmakuEnabled
+                    playerView.setDanmakuEnabled(danmakuEnabled)
+                    updateDanmakuToggleButton()
+                }
+                override fun onPictureInPicture() = enterPictureInPicture()
+                override fun onEpisodes() {
+                    detail?.let { showAllParts(it) } ?: toast("视频信息尚未加载")
+                }
             }
         }
         val density = resources.displayMetrics.density
@@ -284,7 +262,6 @@ class VideoDetailActivity : FragmentActivity() {
             setBackgroundColor(Color.BLACK)
         }
         playerContainer.addView(playerView, FrameLayout.LayoutParams(-1, -1))
-        playerContainer.addView(top, FrameLayout.LayoutParams(-1, dp(48), Gravity.TOP))
         appBarLayout.addView(
             playerContainer,
             AppBarLayout.LayoutParams(-1, normalPlayerHeight).apply {
@@ -306,7 +283,7 @@ class VideoDetailActivity : FragmentActivity() {
             setPadding(dp(12), 0, dp(12), 0)
             setBackgroundColor(bgColor())
         }
-        detailTabsView = tabs
+        detailTabsHostView = tabsHost
         introTabButton = label("简介", 13f, true, textColor()).apply {
             gravity = Gravity.CENTER
             setPadding(dp(8), 0, dp(8), 0)
@@ -2124,6 +2101,48 @@ class VideoDetailActivity : FragmentActivity() {
 
     private fun canUpdateUi(): Boolean = !destroyed.get() && !isFinishing && !isDestroyed
 
+    private fun enterPictureInPicture() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            toast("当前 Android 版本不支持画中画")
+            return
+        }
+        if (fullscreen) exitFullscreen()
+        runCatching {
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational(16, 9))
+                .build()
+            enterPictureInPictureMode(params)
+        }.onFailure {
+            toast("无法进入画中画：${it.message ?: "系统不支持"}")
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        if (!::detailTabsHostView.isInitialized) return
+        detailTabsHostView.visibility = if (isInPictureInPictureMode) View.GONE else View.VISIBLE
+        detailPager.visibility = if (isInPictureInPictureMode) View.GONE else View.VISIBLE
+        if (::commentFab.isInitialized) {
+            commentFab.visibility = if (!isInPictureInPictureMode && selectedDetailTab == 1) {
+                View.VISIBLE
+            } else {
+                View.GONE
+            }
+        }
+        if (isInPictureInPictureMode) {
+            window.decorView.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                )
+        } else if (!fullscreen) {
+            window.decorView.systemUiVisibility = savedSystemUiVisibility
+        }
+    }
+
     private fun toggleFullscreen() = setFullscreen(!fullscreen)
 
     private fun setFullscreen(enter: Boolean) {
@@ -2135,8 +2154,7 @@ class VideoDetailActivity : FragmentActivity() {
         val decor = window.decorView
         fullscreen = true
         savedSystemUiVisibility = decor.systemUiVisibility
-        toolbarView.visibility = View.GONE
-        detailTabsView.visibility = View.GONE
+        detailTabsHostView.visibility = View.GONE
         detailPager.visibility = View.GONE
         commentFab.visibility = View.GONE
         if (::status.isInitialized) status.visibility = View.GONE
@@ -2160,8 +2178,7 @@ class VideoDetailActivity : FragmentActivity() {
     private fun exitFullscreen() {
         if (!fullscreen) return
         fullscreen = false
-        toolbarView.visibility = View.VISIBLE
-        detailTabsView.visibility = View.VISIBLE
+        detailTabsHostView.visibility = View.VISIBLE
         detailPager.visibility = View.VISIBLE
         commentFab.visibility = if (selectedDetailTab == 1) View.VISIBLE else View.GONE
         if (::status.isInitialized) {
