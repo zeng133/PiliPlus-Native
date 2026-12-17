@@ -460,6 +460,10 @@ class FlutterPlaybackView @JvmOverloads constructor(
         enqueueHostCommand(method, arguments)
     }
 
+    fun setTitle(title: String) {
+        sendToFlutter("hostSetTitle", title)
+    }
+
     fun playNetwork(videoUrl: String, audioUrl: String?, kindOverride: String? = null) {
         if (released.get()) return
         sendToFlutter("hostPlay", mapOf(
