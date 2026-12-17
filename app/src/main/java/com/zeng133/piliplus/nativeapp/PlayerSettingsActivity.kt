@@ -23,6 +23,7 @@ import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
  */
 class SettingsActivity : Activity() {
     private lateinit var settings: PlayerSettingsStore
+    private lateinit var homeSettings: HomeSettingsStore
     private lateinit var sessions: AccountSessionStore
     private lateinit var root: LinearLayout
     private lateinit var page: LinearLayout
@@ -41,6 +42,7 @@ class SettingsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = PlayerSettingsStore(this)
+        homeSettings = HomeSettingsStore(this)
         sessions = AccountSessionStore(this)
 
         root = LinearLayout(this).apply {
@@ -102,8 +104,8 @@ class SettingsActivity : Activity() {
         addCategory("隐私设置", "账号、黑名单", "▣") {
             showPendingCategory("隐私设置")
         }
-        addCategory("推荐流设置", "推荐来源（web/app）、刷新保留内容、过滤器", "⌖") {
-            showPendingCategory("推荐流设置")
+        addCategory("推荐流设置", "首页默认栏目、热门入口", "⌖") {
+            showRecommendationSettings()
         }
         addCategory("音视频设置", "画质、音质、解码、缓冲、音频输出等", "▷") {
             showVideoSettings()
@@ -215,6 +217,7 @@ class SettingsActivity : Activity() {
         when (title) {
             "音视频设置" -> showVideoSettings()
             "播放器设置" -> showPlayerSettings()
+            "推荐流设置" -> showRecommendationSettings()
             else -> showPendingCategory(title)
         }
     }
@@ -253,6 +256,29 @@ class SettingsActivity : Activity() {
                 Toast.makeText(this, "已退出当前账号", Toast.LENGTH_SHORT).show()
             }
             .show()
+    }
+
+    private fun showRecommendationSettings() {
+        showSubpage("推荐流设置") {
+            addSection("首页栏目")
+            addChoice(
+                "默认打开栏目",
+                "重新进入首页时优先显示的内容",
+                if (homeSettings.defaultHomeTab == 0) "推荐" else "热门",
+                arrayOf("推荐", "热门"),
+                intArrayOf(0, 1),
+                homeSettings.defaultHomeTab,
+            ) { homeSettings.defaultHomeTab = it }
+
+            addSwitch(
+                "显示热门栏目",
+                "关闭后首页只保留推荐内容",
+                homeSettings.showHotTab,
+            ) { homeSettings.showHotTab = it }
+
+            addSection("说明")
+            addNote("当前原生首页已接入推荐与热门两个栏目；直播、分区、番剧和影视仍在迁移中。")
+        }
     }
 
     private fun showVideoSettings() {

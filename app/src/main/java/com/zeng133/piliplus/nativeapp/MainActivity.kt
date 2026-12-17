@@ -45,6 +45,7 @@ class MainActivity : Activity() {
     private lateinit var bottomNavigation: LinearLayout
     private lateinit var contentContainer: FrameLayout
     private lateinit var sessions: AccountSessionStore
+    private lateinit var homeSettings: HomeSettingsStore
     private lateinit var http: BiliHttpClient
     private lateinit var accountRepository: AccountRepository
     private lateinit var recommendationRepository: RecommendationRepository
@@ -58,6 +59,7 @@ class MainActivity : Activity() {
     private var homeRoot: LinearLayout? = null
     private var homeFeedContainer: FrameLayout? = null
     private var homeTabs: List<TextView> = emptyList()
+    private var homeTabTargets: List<Int> = emptyList()
     private var homeSubTab = 0
     private val hotVideos = ArrayList<VideoItem>()
     private var hotLoaded = false
@@ -100,6 +102,8 @@ class MainActivity : Activity() {
         contentContainer = findViewById(R.id.content_container)
 
         sessions = AccountSessionStore(this)
+        homeSettings = HomeSettingsStore(this)
+        homeSubTab = homeSettings.defaultHomeTab.coerceIn(0, if (homeSettings.showHotTab) 1 else 0)
         http = BiliHttpClient(sessions)
         accountRepository = AccountRepository(sessions, http)
         recommendationRepository = RecommendationRepository(http)
@@ -117,6 +121,15 @@ class MainActivity : Activity() {
 
         when (selectedTab) {
             0 -> {
+                if (!homeSettings.showHotTab && homeSubTab == 1) homeSubTab = 0
+                if (homeRoot != null && homeTabs.size != (if (homeSettings.showHotTab) 2 else 1)) {
+                    val oldRoot = homeRoot
+                    oldRoot?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+                    homeFeedContainer?.removeAllViews()
+                    homeRoot = null
+                    homeFeedContainer = null
+                    homeTabs = emptyList()
+                }
                 val home = getOrCreateHomeContent()
                 if (home.parent !== contentContainer) {
                     (home.parent as? android.view.ViewGroup)?.removeView(home)
@@ -205,7 +218,9 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), 0, dp(12), 0)
         }
-        homeTabs = listOf("推荐", "热门").mapIndexed { index, title ->
+        homeTabTargets = if (homeSettings.showHotTab) listOf(0, 1) else listOf(0)
+        homeTabs = homeTabTargets.map { target ->
+            val title = if (target == 0) "推荐" else "热门"
             TextView(this).apply {
                 text = title
                 gravity = Gravity.CENTER
@@ -215,7 +230,7 @@ class MainActivity : Activity() {
                 val attrs = obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
                 background = attrs.getDrawable(0)
                 attrs.recycle()
-                setOnClickListener { selectHomeSubTab(index) }
+                setOnClickListener { selectHomeSubTab(target) }
                 tabRow.addView(this, LinearLayout.LayoutParams(dp(64), dp(42)))
             }
         }
@@ -228,7 +243,7 @@ class MainActivity : Activity() {
     }
 
     private fun selectHomeSubTab(index: Int) {
-        homeSubTab = index.coerceIn(0, 1)
+        homeSubTab = index.coerceIn(0, if (homeSettings.showHotTab) 1 else 0)
         updateHomeTabStyles()
         showHomeSubTab(homeSubTab)
     }
@@ -243,8 +258,11 @@ class MainActivity : Activity() {
 
     private fun showHomeSubTab(index: Int) {
         val host = homeFeedContainer ?: return
+        val selected = index.coerceIn(0, if (homeSettings.showHotTab) 1 else 0)
+        homeSubTab = selected
+        updateHomeTabStyles()
         host.removeAllViews()
-        if (index == 0) {
+        if (selected == 0) {
             val feed = getOrCreateFeed()
             (feed.parent as? android.view.ViewGroup)?.removeView(feed)
             host.addView(feed, FrameLayout.LayoutParams(-1, -1))
