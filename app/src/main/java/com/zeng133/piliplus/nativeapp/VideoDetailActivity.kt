@@ -584,7 +584,7 @@ class VideoDetailActivity : FragmentActivity() {
         val follow = TextView(this).apply {
             gravity = Gravity.CENTER
             textSize = 13f
-            minHeight = dp(32)
+            minimumHeight = dp(32)
             setPadding(dp(12), 0, dp(12), 0)
             setOnClickListener { toggleFollow(video) }
         }
@@ -1521,7 +1521,7 @@ class VideoDetailActivity : FragmentActivity() {
         val input = EditText(this).apply {
             hint = "发一条友善的评论…"
             textSize = 15f
-            minHeight = dp(46)
+            minimumHeight = dp(46)
             maxLines = 4
             setTextColor(textColor())
             setHintTextColor(secondaryColor())
