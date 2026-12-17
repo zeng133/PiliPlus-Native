@@ -13,6 +13,8 @@ class AccountSessionStore(context: Context) {
         val csrf: String?,
         val buvid: String?,
         val loggedIn: Boolean,
+        val refresh: String? = null,
+        val accountTypes: List<Int> = emptyList(),
     )
 
     private val prefs = context.applicationContext.getSharedPreferences("native_account_sessions", Context.MODE_PRIVATE)
@@ -49,6 +51,10 @@ class AccountSessionStore(context: Context) {
                 csrf = json.optString("csrf").takeIf(String::isNotBlank),
                 buvid = json.optString("buvid").takeIf(String::isNotBlank),
                 loggedIn = json.optBoolean("loggedIn", !cookies["SESSDATA"].isNullOrBlank()),
+                refresh = json.optString("refresh").takeIf { it.isNotBlank() && it != "null" },
+                accountTypes = json.optJSONArray("type")?.let { types ->
+                    (0 until types.length()).map { types.optInt(it) }
+                }.orEmpty(),
             )
         }.getOrElse { anonymous() }
     }
@@ -70,6 +76,8 @@ class AccountSessionStore(context: Context) {
                 .put("csrf", session.csrf ?: "")
                 .put("buvid", session.buvid ?: "")
                 .put("loggedIn", session.loggedIn)
+                .put("refresh", session.refresh ?: JSONObject.NULL)
+                .put("type", JSONArray(session.accountTypes))
             val ids = accountIds().toMutableSet()
             if (session.id != ANONYMOUS_ID) ids.add(session.id)
             prefs.edit()

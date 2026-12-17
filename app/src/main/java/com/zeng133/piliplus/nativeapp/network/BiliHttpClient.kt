@@ -168,13 +168,16 @@ class BiliHttpClient(private val sessions: AccountSessionStore) : Closeable {
         )
     }
 
+    /** Drop a cached CookieJar so newly imported credentials are loaded from storage. */
+    fun invalidateAccount(accountId: String) {
+        val old = slots.remove(accountId) ?: return
+        old.client.dispatcher.cancelAll()
+        old.client.connectionPool.evictAll()
+        old.client.dispatcher.executorService.shutdown()
+    }
+
     override fun close() {
-        slots.values.forEach { slot ->
-            slot.client.dispatcher.cancelAll()
-            slot.client.connectionPool.evictAll()
-            slot.client.dispatcher.executorService.shutdown()
-        }
-        slots.clear()
+        slots.keys.toList().forEach(::invalidateAccount)
     }
 
     companion object {

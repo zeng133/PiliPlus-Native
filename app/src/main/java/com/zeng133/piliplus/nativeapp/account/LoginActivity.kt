@@ -636,13 +636,13 @@ class LoginActivity : Activity() {
             setTextColor(0xff1685d5.toInt())
         }, lp(-1, dp(40)))
         root.addView(TextView(this).apply {
-            text = "支持 Cookie 请求头、SESSDATA 等键值对，以及多行 Set-Cookie 响应头；建议粘贴完整 Cookie。"
+            text = "支持原版 PiliPlus「关于 → 导入/导出登录信息」生成的完整 JSON（最外层 UID 对象和大括号都要保留）。也兼容 Cookie 请求头及 Set-Cookie。"
             textSize = 12f
             setTextColor(0xff888888.toInt())
             setPadding(0, dp(4), 0, dp(8))
-        }, lp(-1, dp(42)))
+        }, lp(-1, dp(56)))
         cookieInput = EditText(this).apply {
-            hint = "SESSDATA=...; bili_jct=...; DedeUserID=..."
+            hint = """{"12345678":{"cookies":{"SESSDATA":"...","DedeUserID":"12345678","bili_jct":"..."},"accessKey":null,"refresh":null,"buvid":"...","type":[0]}}"""
             minLines = 1
             maxLines = 10
             gravity = Gravity.TOP or Gravity.START
@@ -657,18 +657,40 @@ class LoginActivity : Activity() {
                 val raw = cookieInput.text.toString()
                 if (raw.isBlank()) { toast("请输入 Cookie"); return@setOnClickListener }
                 isEnabled = false
-                cookieStatus.text = "正在验证 Cookie（先检查 /x/member/web/account）…"
+                val isPiliPlusExport = accountRepository.isPiliPlusAccountExport(raw)
+                cookieStatus.text = if (isPiliPlusExport) {
+                    "正在解析原版账号导出 JSON…"
+                } else {
+                    "正在验证 Cookie（/x/member/web/account）…"
+                }
                 worker.execute {
-                    val result = runCatching { accountRepository.importCookie(raw) }
+                    val result = runCatching {
+                        if (isPiliPlusExport) {
+                            accountRepository.importPiliPlusAccountExport(raw)
+                        } else {
+                            val profile = accountRepository.importCookie(raw)
+                            AccountImportResult(
+                                accountIds = listOf(profile.mid),
+                                activeAccountId = profile.mid,
+                                fromPiliPlusExport = false,
+                            )
+                        }
+                    }
                     main.post {
                         if (!active) return@post
                         isEnabled = true
-                        result.onSuccess {
-                            toast("登录成功：" + it.name + "（" + it.mid + "）")
+                        result.onSuccess { imported ->
+                            if (imported.fromPiliPlusExport) {
+                                toast(
+                                    "原版 PiliPlus 账号已导入 ${imported.accountIds.size} 个；当前 UID ${imported.activeAccountId}"
+                                )
+                            } else {
+                                toast("登录成功：UID " + imported.activeAccountId)
+                            }
                             setResult(RESULT_OK)
                             finish()
                         }.onFailure {
-                            cookieStatus.text = "Cookie 登录失败：" + (it.message ?: "未知错误")
+                            cookieStatus.text = "导入失败：" + (it.message ?: "未知错误")
                         }
                     }
                 }

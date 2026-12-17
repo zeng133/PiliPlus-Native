@@ -22,11 +22,130 @@ data class AccountSummary(
     val follower: Long,
 )
 
+data class AccountImportResult(
+    val accountIds: List<String>,
+    val activeAccountId: String,
+    val fromPiliPlusExport: Boolean,
+)
+
 class AccountRepository(
     private val sessions: AccountSessionStore,
     private val http: BiliHttpClient,
 ) {
-    /** Imports a PiliPlus-compatible Cookie header and verifies it with /x/web-interface/nav. */
+    /**
+     * Original PiliPlus About -> "导入/导出登录信息" serializes
+     * Accounts.account.toMap(): { "<mid>": LoginAccount.toJson(), ... }.
+     * This is intentionally imported as account records (offline), not parsed
+     * as a Cookie header and not re-serialized into a new cookie string.
+     */
+    fun isPiliPlusAccountExport(raw: String): Boolean {
+        val root = runCatching { JSONObject(raw.trim()) }.getOrNull() ?: return false
+        if (root.optJSONObject("cookies") != null) return true
+        val keys = root.keys()
+        while (keys.hasNext()) {
+            val value = root.optJSONObject(keys.next()) ?: continue
+            if (value.optJSONObject("cookies") != null) return true
+        }
+        return false
+    }
+
+    /**
+     * Imports the exact JSON shape emitted by Accounts.account.toMap().
+     * Each outer key is a UID; each value contains cookies/accessKey/refresh/buvid/type.
+     * All accounts are imported, and the record marked AccountType.main (0)
+     * becomes the active account. If no main marker exists, the first record wins.
+     */
+    fun importPiliPlusAccountExport(raw: String): AccountImportResult {
+        val root = JSONObject(raw.trim())
+        val entries = ArrayList<Pair<String, AccountSessionStore.Session>>()
+
+        if (root.optJSONObject("cookies") != null) {
+            val cookies = readCookieObject(root.optJSONObject("cookies")!!)
+            val mid = cookies["DedeUserID"]?.takeIf(String::isNotBlank)
+                ?: throw IllegalArgumentException("原版账号 JSON 的 cookies 中缺少 DedeUserID")
+            entries += mid to sessionFromExport(mid, root, cookies)
+        } else {
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val exportedId = keys.next()
+                val accountJson = root.optJSONObject(exportedId)
+                    ?: throw IllegalArgumentException("账号 $exportedId 的数据不是 JSON 对象")
+                val cookieJson = accountJson.optJSONObject("cookies")
+                    ?: throw IllegalArgumentException("账号 $exportedId 缺少 cookies 对象")
+                val cookies = readCookieObject(cookieJson)
+                val cookieMid = cookies["DedeUserID"]?.takeIf(String::isNotBlank)
+                    ?: throw IllegalArgumentException("账号 $exportedId 的 cookies 中缺少 DedeUserID")
+                if (exportedId != cookieMid) {
+                    throw IllegalArgumentException("外层 UID $exportedId 与 DedeUserID $cookieMid 不一致")
+                }
+                entries += exportedId to sessionFromExport(exportedId, accountJson, cookies)
+            }
+        }
+
+        if (entries.isEmpty()) throw IllegalArgumentException("没有找到原版 PiliPlus 账号记录")
+        val missingSession = entries.firstOrNull { it.second.cookies["SESSDATA"].isNullOrBlank() }
+        if (missingSession != null) {
+            throw IllegalArgumentException("账号 ${missingSession.first} 缺少 SESSDATA，无法作为登录账号导入")
+        }
+
+        // Parse and validate the full file before mutating persistent account data.
+        entries.forEach { (_, session) ->
+            sessions.save(session)
+            http.invalidateAccount(session.id)
+        }
+
+        val active = entries.firstOrNull { 0 in it.second.accountTypes }?.first ?: entries.first().first
+        sessions.setActiveAccount(active)
+        return AccountImportResult(
+            accountIds = entries.map { it.first },
+            activeAccountId = active,
+            fromPiliPlusExport = true,
+        )
+    }
+
+    private fun sessionFromExport(
+        id: String,
+        accountJson: JSONObject,
+        cookies: Map<String, String>,
+    ): AccountSessionStore.Session {
+        val accessKey = optionalJsonString(accountJson, "accessKey")
+        val refresh = optionalJsonString(accountJson, "refresh")
+        val buvid = optionalJsonString(accountJson, "buvid") ?: cookies["buvid3"]
+        val types = accountJson.optJSONArray("type")?.let { json ->
+            (0 until json.length()).map { json.optInt(it) }.distinct()
+        }.orEmpty()
+        return AccountSessionStore.Session(
+            id = id,
+            cookies = cookies,
+            accessKey = accessKey,
+            csrf = cookies["bili_jct"],
+            buvid = buvid,
+            loggedIn = true,
+            refresh = refresh,
+            accountTypes = types,
+        )
+    }
+
+    private fun optionalJsonString(json: JSONObject, key: String): String? {
+        if (!json.has(key) || json.isNull(key)) return null
+        return json.optString(key).takeIf { it.isNotBlank() && it != "null" }
+    }
+
+    private fun readCookieObject(json: JSONObject): Map<String, String> = buildMap {
+        val keys = json.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val rawValue = json.opt(key) ?: continue
+            if (rawValue == JSONObject.NULL) continue
+            val value = when (rawValue) {
+                is String -> rawValue
+                else -> rawValue.toString()
+            }.trim()
+            if (value.isNotEmpty()) put(key, value)
+        }
+    }
+
+    /** Imports a Cookie request header and verifies it with /x/member/web/account. */
     @Throws(IOException::class)
     fun importCookie(rawCookie: String): AccountProfile {
         val cookies = parseCookie(rawCookie)
@@ -160,14 +279,7 @@ class AccountRepository(
         if (text.startsWith("{")) {
             val json = JSONObject(text)
             val values = json.optJSONObject("cookies") ?: json
-            return buildMap {
-                val keys = values.keys()
-                while (keys.hasNext()) {
-                    val key = keys.next()
-                    val value = values.optString(key).trim()
-                    if (value.isNotEmpty()) put(key.trim(), value)
-                }
-            }
+            return readCookieObject(values)
         }
 
         // Accept the plain Cookie header used by PiliPlus, as well as copied
