@@ -285,7 +285,7 @@ class VideoDetailActivity : FragmentActivity() {
             setBackgroundColor(bgColor())
         }
         detailTabsHostView = tabsHost
-        introTabButton = label("简介", 13f, true, textColor()).apply {
+        introTabButton = label("简介", 13f, false, textColor()).apply {
             gravity = Gravity.CENTER
             setPadding(dp(8), 0, dp(8), 0)
             setOnClickListener { setDetailTab(0) }
@@ -1365,8 +1365,6 @@ class VideoDetailActivity : FragmentActivity() {
         if (!::commentFab.isInitialized) return
         commentFab.visibility = if (nextTab == 1) View.VISIBLE else View.GONE
         updateDanmakuToggleButton()
-        introTabButton.setTypeface(null, if (nextTab == 0) Typeface.BOLD else Typeface.NORMAL)
-        commentsTabButton.setTypeface(null, if (nextTab == 1) Typeface.BOLD else Typeface.NORMAL)
         if (nextTab == 1 && comments.isEmpty() && !commentsLoading && commentsError == null) {
             detail?.let { loadComments(it, append = false) }
         }
@@ -1377,7 +1375,7 @@ class VideoDetailActivity : FragmentActivity() {
         val progress = rawProgress.coerceIn(0f, 1f)
         // Keep a fixed width: only translation changes during dragging,
         // so the tab row never remeasures on each ViewPager2 scroll frame.
-        detailTabIndicator.translationX = dp((64f * progress).toInt()).toFloat()
+        detailTabIndicator.translationX = 64f * resources.displayMetrics.density * progress
         detailTabIndicator.setBackgroundColor(0xff00a1d6.toInt())
 
         introTabButton.setTextColor(blendColor(textColor(), secondaryColor(), progress))
