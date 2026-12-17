@@ -28,7 +28,10 @@ import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.StandardMessageCodec
 import io.flutter.plugin.common.StandardMethodCodec
+import io.flutter.plugin.platform.PlatformView
+import io.flutter.plugin.platform.PlatformViewFactory
 import java.util.ArrayDeque
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -52,7 +55,7 @@ class FlutterPlaybackView @JvmOverloads constructor(
         fun onHome() {}
         fun onAudioTracks() {}
         fun onCast() {}
-        fun onToggleDanmaku() {}
+        fun onToggleDanmaku(enabled: Boolean) {}
         fun onPictureInPicture() {}
         fun onEpisodes() {}
     }
@@ -115,9 +118,6 @@ class FlutterPlaybackView @JvmOverloads constructor(
         setBackgroundColor(Color.BLACK)
         clipChildren = true
         addView(fragmentContainer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        danmakuOverlay.isClickable = false
-        danmakuOverlay.isFocusable = false
-        addView(danmakuOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
     /**
@@ -171,6 +171,21 @@ class FlutterPlaybackView @JvmOverloads constructor(
             Log.i("PiliPlusPlayer", "FlutterEngine create begin")
             AppDiagnostics.log("FLUTTER_ENGINE", "create begin")
             val flutterEngine = FlutterEngine(context.applicationContext)
+            flutterEngine.platformViewsController.registry.registerViewFactory(
+                DANMAKU_VIEW_TYPE,
+                object : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
+                    override fun create(
+                        context: Context,
+                        viewId: Int,
+                        args: Any?,
+                    ): PlatformView {
+                        return object : PlatformView {
+                            override fun getView(): View = danmakuOverlay
+                            override fun dispose() = Unit
+                        }
+                    }
+                },
+            )
             // Flutter's generated registrant is not consistently picked up by
             // the cached-engine add-to-app path. Explicitly guarantee that the
             // two media_kit Android plugins are installed before Dart starts.
@@ -228,7 +243,6 @@ class FlutterPlaybackView @JvmOverloads constructor(
                     flutterEngine.dartExecutor.executeDartEntrypoint(
                         DartExecutor.DartEntrypoint.createDefault()
                     )
-                    danmakuOverlay.bringToFront()
                 }
             }
             fragmentLifecycleCallback = callback
@@ -353,7 +367,11 @@ class FlutterPlaybackView @JvmOverloads constructor(
             "navigateHome" -> { listener?.onHome(); result.success(null) }
             "openAudioTracks" -> { listener?.onAudioTracks(); result.success(null) }
             "cast" -> { listener?.onCast(); result.success(null) }
-            "toggleDanmaku" -> { listener?.onToggleDanmaku(); result.success(null) }
+            "toggleDanmaku" -> {
+                val enabled = call.arguments as? Boolean ?: !danmakuOverlay.isDanmakuEnabled()
+                listener?.onToggleDanmaku(enabled)
+                result.success(null)
+            }
             "pictureInPicture" -> { listener?.onPictureInPicture(); result.success(null) }
             "episodes" -> { listener?.onEpisodes(); result.success(null) }
             else -> result.notImplemented()
@@ -513,7 +531,9 @@ class FlutterPlaybackView @JvmOverloads constructor(
     }
 
     fun setDanmakuEnabled(enabled: Boolean) {
-        if (!released.get()) main.post { if (!released.get()) danmakuOverlay.setDanmakuEnabled(enabled) }
+        if (released.get()) return
+        main.post { if (!released.get()) danmakuOverlay.setDanmakuEnabled(enabled) }
+        sendToFlutter("hostSetDanmakuEnabled", enabled)
     }
 
     fun seekTo(positionMs: Long) {
@@ -560,5 +580,6 @@ class FlutterPlaybackView @JvmOverloads constructor(
     companion object {
         private const val CHANNEL_NAME = "piliplus_native/player"
         private const val COMMAND_CHANNEL = "piliplus_native/player_commands"
+        private const val DANMAKU_VIEW_TYPE = "piliplus_native/danmaku"
     }
 }
