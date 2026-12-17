@@ -196,6 +196,13 @@ class MainActivity : Activity() {
         when (selectedTab) {
             0 -> {
                 homeSubTab = homeSettings.defaultHomeTab.coerceIn(0, if (homeSettings.showHotTab) 1 else 0)
+                if (homeRoot != null && homeTabs.size != (if (homeSettings.showHotTab) 2 else 1)) {
+                    homeRoot?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }
+                    homeFeedContainer?.removeAllViews()
+                    homeRoot = null
+                    homeFeedContainer = null
+                    homeTabs = emptyList()
+                }
                 val home = getOrCreateHomeContent()
                 (home.parent as? android.view.ViewGroup)?.removeView(home)
                 contentContainer.addView(home, FrameLayout.LayoutParams(-1, -1))

@@ -635,8 +635,16 @@ class LoginActivity : Activity() {
             text = "使用 App 端 API 实现的功能将不可用"; gravity = Gravity.CENTER
             setTextColor(0xff1685d5.toInt())
         }, lp(-1, dp(40)))
+        root.addView(TextView(this).apply {
+            text = "支持 Cookie 请求头、SESSDATA 等键值对，以及多行 Set-Cookie 响应头；建议粘贴完整 Cookie。"
+            textSize = 12f
+            setTextColor(0xff888888.toInt())
+            setPadding(0, dp(4), 0, dp(8))
+        }, lp(-1, dp(42)))
         cookieInput = EditText(this).apply {
-            hint = "Cookie"; minLines = 1; maxLines = 10
+            hint = "SESSDATA=...; bili_jct=...; DedeUserID=..."
+            minLines = 1
+            maxLines = 10
             gravity = Gravity.TOP or Gravity.START
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             // Cookie import accepts copied HTTP headers and multiple Set-Cookie
