@@ -13,17 +13,18 @@ import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import android.widget.Switch
 import com.zeng133.piliplus.nativeapp.account.AccountRepository
 import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
+import com.zeng133.piliplus.nativeapp.account.AccountSummary
 import com.zeng133.piliplus.nativeapp.account.LoginActivity
 import com.zeng133.piliplus.nativeapp.data.RecommendationRepository
+import com.zeng133.piliplus.nativeapp.data.HotRepository
 import com.zeng133.piliplus.nativeapp.data.FavoriteRepository
 import com.zeng133.piliplus.nativeapp.model.FavoriteFolder
 import com.zeng133.piliplus.nativeapp.nativeui.FavoriteFoldersView
+import com.zeng133.piliplus.nativeapp.nativeui.MinePageView
 import com.zeng133.piliplus.nativeapp.model.VideoItem
 import com.zeng133.piliplus.nativeapp.nativeui.RecommendationFeedView
 import com.zeng133.piliplus.nativeapp.network.BiliHttpClient
@@ -32,25 +33,43 @@ import java.util.concurrent.Executors
 class MainActivity : Activity() {
     private data class Tab(val title: String, val subtitle: String)
 
+    // Original PiliPlus navigation: 首页、动态、我的. Favorites belong inside My.
     private val tabs = listOf(
         Tab("首页", "推荐视频"),
         Tab("动态", "动态功能正在迁移"),
-        Tab("收藏", "视频收藏夹"),
         Tab("我的", "账户与个人中心")
     )
 
     private lateinit var toolbarTitle: TextView
+    private lateinit var toolbarSearch: TextView
     private lateinit var bottomNavigation: LinearLayout
     private lateinit var contentContainer: FrameLayout
     private lateinit var sessions: AccountSessionStore
     private lateinit var http: BiliHttpClient
     private lateinit var accountRepository: AccountRepository
     private lateinit var recommendationRepository: RecommendationRepository
+    private lateinit var hotRepository: HotRepository
     private lateinit var favoriteRepository: FavoriteRepository
     private val io = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     private var feedView: RecommendationFeedView? = null
+    private var hotFeedView: RecommendationFeedView? = null
+    private var homeRoot: LinearLayout? = null
+    private var homeFeedContainer: FrameLayout? = null
+    private var homeTabs: List<TextView> = emptyList()
+    private var homeSubTab = 0
+    private val hotVideos = ArrayList<VideoItem>()
+    private var hotLoaded = false
+    private var hotLoading = false
+    private var hotHasMore = true
+    private var hotNextPage = 1
+    private var minePageView: MinePageView? = null
+    private var mineSummary: AccountSummary? = null
+    private var mineLoading = false
+    private var mineLoadedAccountId: String? = null
+    private var mineRequestGeneration = 0
+    private var showingFavoritesList = false
     private var favoriteFoldersView: FavoriteFoldersView? = null
     private val favoriteFolders = ArrayList<FavoriteFolder>()
     private var favoriteFoldersLoading = false
@@ -66,7 +85,6 @@ class MainActivity : Activity() {
     private var lastLoadedAccountId: String? = null
     private val videos = ArrayList<VideoItem>()
     private var pendingEnableDiagnosticLogs = false
-    private var diagnosticsSwitch: Switch? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,7 +92,8 @@ class MainActivity : Activity() {
         setContentView(R.layout.activity_main)
 
         toolbarTitle = findViewById(R.id.toolbar_title)
-        findViewById<TextView>(R.id.toolbar_search).setOnClickListener {
+        toolbarSearch = findViewById(R.id.toolbar_search)
+        toolbarSearch.setOnClickListener {
             startActivity(Intent(this, SearchActivity::class.java))
         }
         bottomNavigation = findViewById(R.id.bottom_navigation)
@@ -84,6 +103,7 @@ class MainActivity : Activity() {
         http = BiliHttpClient(sessions)
         accountRepository = AccountRepository(sessions, http)
         recommendationRepository = RecommendationRepository(http)
+        hotRepository = HotRepository(http)
         favoriteRepository = FavoriteRepository(http)
 
         selectedTab = savedInstanceState?.getInt("selected_tab") ?: 0
@@ -93,31 +113,33 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        // SearchActivity sits above MainActivity. Reattach the retained feed
-        // defensively when returning from another Activity; never recreate it.
-        if (::contentContainer.isInitialized && selectedTab == 2 && ::sessions.isInitialized) {
-            val activeId = sessions.activeAccountId()
-            if (activeId.isNullOrBlank()) {
-                favoriteFoldersView?.showLoginRequired()
-            } else if (!favoriteFoldersLoaded || favoriteAccountId != activeId) {
-                loadFavoriteFolders(refresh = true)
+        if (!::contentContainer.isInitialized) return
+
+        when (selectedTab) {
+            0 -> {
+                val home = getOrCreateHomeContent()
+                if (home.parent !== contentContainer) {
+                    (home.parent as? android.view.ViewGroup)?.removeView(home)
+                    contentContainer.removeAllViews()
+                    contentContainer.addView(home, FrameLayout.LayoutParams(-1, -1))
+                }
+                if (homeSubTab == 0 && !hasLoaded && !isLoading) loadRecommendations(refresh = true)
+                if (homeSubTab == 1 && !hotLoaded && !hotLoading) loadHot(refresh = true)
             }
-        }
-        if (::contentContainer.isInitialized && selectedTab == 0) {
-            val feed = feedView
-            if (feed != null && feed.parent !== contentContainer) {
-                (feed.parent as? android.view.ViewGroup)?.removeView(feed)
-                contentContainer.removeAllViews()
-                contentContainer.addView(
-                    feed,
-                    FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                        FrameLayout.LayoutParams.MATCH_PARENT,
-                    ),
-                )
-            }
-            if (!hasLoaded && !isLoading && !isFinishing && !isDestroyed) {
-                loadRecommendations(refresh = true)
+            2 -> {
+                if (showingFavoritesList) {
+                    val activeId = sessions.activeAccountId()
+                    if (activeId.isNullOrBlank()) favoriteFoldersView?.showLoginRequired()
+                    else if (!favoriteFoldersLoaded || favoriteAccountId != activeId) loadFavoriteFolders(refresh = true)
+                } else {
+                    val mine = getOrCreateMineView()
+                    if (mine.parent !== contentContainer) {
+                        (mine.parent as? android.view.ViewGroup)?.removeView(mine)
+                        contentContainer.removeAllViews()
+                        contentContainer.addView(mine, FrameLayout.LayoutParams(-1, -1))
+                    }
+                    refreshMineIfNeeded()
+                }
             }
         }
     }
@@ -141,11 +163,12 @@ class MainActivity : Activity() {
 
     private fun selectTab(index: Int) {
         selectedTab = index.coerceIn(tabs.indices)
-        val tab = tabs[selectedTab]
+        showingFavoritesList = false
+        toolbarSearch.visibility = View.VISIBLE
         toolbarTitle.text = when (selectedTab) {
-            0 -> "推荐"
-            2 -> "收藏"
-            else -> tab.title
+            0 -> "首页"
+            1 -> "动态"
+            else -> "我的"
         }
         for (i in 0 until bottomNavigation.childCount) {
             val item = bottomNavigation.getChildAt(i) as TextView
@@ -157,45 +180,286 @@ class MainActivity : Activity() {
         contentContainer.removeAllViews()
         when (selectedTab) {
             0 -> {
-                val feed = getOrCreateFeed()
-                (feed.parent as? android.view.ViewGroup)?.removeView(feed)
-                contentContainer.addView(feed, FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                ))
-                val activeId = sessions.activeAccountId()
-                if ((!hasLoaded || activeId != lastLoadedAccountId) && !isLoading) {
-                    loadRecommendations(refresh = true)
-                }
+                val home = getOrCreateHomeContent()
+                (home.parent as? android.view.ViewGroup)?.removeView(home)
+                contentContainer.addView(home, FrameLayout.LayoutParams(-1, -1))
+                showHomeSubTab(homeSubTab)
             }
-            2 -> {
-                val favorites = getOrCreateFavoriteFoldersView()
-                (favorites.parent as? android.view.ViewGroup)?.removeView(favorites)
-                contentContainer.addView(favorites, FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                ))
-                val activeId = sessions.activeAccountId()
-                if (activeId.isNullOrBlank()) {
-                    favorites.showLoginRequired()
-                } else if ((!favoriteFoldersLoaded || favoriteAccountId != activeId) && !favoriteFoldersLoading) {
-                    loadFavoriteFolders(refresh = true)
-                }
-            }
-            3 -> renderAccountCenter()
-            else -> {
-                val placeholder = TextView(this).apply {
-                    text = tab.subtitle
+            1 -> {
+                contentContainer.addView(TextView(this).apply {
+                    text = "动态功能正在迁移"
                     gravity = Gravity.CENTER
-                    textSize = 15f
+                    textSize = 14f
                     setTextColor(getColorCompat(R.color.text_secondary))
-                }
-                contentContainer.addView(placeholder, FrameLayout.LayoutParams(
-                    FrameLayout.LayoutParams.MATCH_PARENT,
-                    FrameLayout.LayoutParams.MATCH_PARENT
-                ))
+                }, FrameLayout.LayoutParams(-1, -1))
+            }
+            2 -> renderAccountCenter()
+        }
+    }
+
+    private fun getOrCreateHomeContent(): LinearLayout {
+        homeRoot?.let { return it }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val tabRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, dp(12), 0)
+        }
+        homeTabs = listOf("推荐", "热门").mapIndexed { index, title ->
+            TextView(this).apply {
+                text = title
+                gravity = Gravity.CENTER
+                textSize = 14f
+                isClickable = true
+                isFocusable = true
+                val attrs = obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
+                background = attrs.getDrawable(0)
+                attrs.recycle()
+                setOnClickListener { selectHomeSubTab(index) }
+                tabRow.addView(this, LinearLayout.LayoutParams(dp(64), dp(42)))
             }
         }
+        root.addView(tabRow, LinearLayout.LayoutParams(-1, dp(42)))
+        homeFeedContainer = FrameLayout(this)
+        root.addView(homeFeedContainer, LinearLayout.LayoutParams(-1, 0, 1f))
+        homeRoot = root
+        updateHomeTabStyles()
+        return root
+    }
+
+    private fun selectHomeSubTab(index: Int) {
+        homeSubTab = index.coerceIn(0, 1)
+        updateHomeTabStyles()
+        showHomeSubTab(homeSubTab)
+    }
+
+    private fun updateHomeTabStyles() {
+        homeTabs.forEachIndexed { index, view ->
+            val selected = index == homeSubTab
+            view.setTextColor(getColorCompat(if (selected) R.color.primary else R.color.text_secondary))
+            view.typeface = if (selected) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+        }
+    }
+
+    private fun showHomeSubTab(index: Int) {
+        val host = homeFeedContainer ?: return
+        host.removeAllViews()
+        if (index == 0) {
+            val feed = getOrCreateFeed()
+            (feed.parent as? android.view.ViewGroup)?.removeView(feed)
+            host.addView(feed, FrameLayout.LayoutParams(-1, -1))
+            val activeId = sessions.activeAccountId()
+            if ((!hasLoaded || activeId != lastLoadedAccountId) && !isLoading) loadRecommendations(refresh = true)
+        } else {
+            val feed = getOrCreateHotFeed()
+            (feed.parent as? android.view.ViewGroup)?.removeView(feed)
+            host.addView(feed, FrameLayout.LayoutParams(-1, -1))
+            if (!hotLoaded && !hotLoading) loadHot(refresh = true)
+        }
+    }
+
+    private fun getOrCreateHotFeed(): RecommendationFeedView {
+        hotFeedView?.let { return it }
+        return RecommendationFeedView(
+            context = this,
+            onRefresh = { loadHot(refresh = true) },
+            onLoadMore = { loadHot(refresh = false) },
+            onVideoClick = { video ->
+                startActivity(Intent(this, VideoDetailActivity::class.java).apply {
+                    putExtra("bvid", video.bvid)
+                    putExtra("aid", video.aid)
+                    putExtra("cid", video.cid)
+                    putExtra("cover", video.cover)
+                })
+            },
+        ).also { hotFeedView = it }
+    }
+
+    private fun loadHot(refresh: Boolean) {
+        if (hotLoading) {
+            if (refresh) hotFeedView?.setRefreshing(false)
+            return
+        }
+        if (!refresh && !hotHasMore) return
+        hotLoading = true
+        val page = if (refresh) 1 else hotNextPage
+        val accountId = sessions.activeAccountId()
+        hotFeedView?.setLoading(true)
+        if (refresh) hotFeedView?.setRefreshing(true)
+        io.execute {
+            val result = runCatching { hotRepository.load(page, 20, accountId) }
+            mainHandler.post {
+                if (isFinishing || isDestroyed) return@post
+                hotLoading = false
+                hotFeedView?.setRefreshing(false)
+                hotFeedView?.setLoading(false)
+                result.onSuccess { values ->
+                    if (refresh) hotVideos.clear()
+                    hotVideos.addAll(values)
+                    hotNextPage = page + 1
+                    hotHasMore = values.size >= 20
+                    hotLoaded = true
+                    hotFeedView?.submit(hotVideos.toList(), append = !refresh)
+                }.onFailure {
+                    hotFeedView?.showError("热门视频加载失败：" + (it.message ?: "网络异常"), hotVideos.isNotEmpty())
+                }
+            }
+        }
+    }
+
+    private fun getOrCreateMineView(): MinePageView {
+        minePageView?.let { return it }
+        return MinePageView(
+            context = this,
+            onRefresh = { refreshMine() },
+            onLogin = { startActivity(Intent(this, LoginActivity::class.java)) },
+            onOpenUser = { uid ->
+                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://space.bilibili.com/" + uid)))
+            },
+            onSearch = { startActivity(Intent(this, SearchActivity::class.java)) },
+            onSwitchAccount = { showAccountSwitcher() },
+            onImportCookie = { showCookieImportDialog() },
+            onSettings = { startActivity(Intent(this, SettingsActivity::class.java)) },
+            onShowAllFavorites = { showAllFavorites() },
+            onOpenFavorite = { folder -> openFavoriteFolder(folder) },
+            onHistory = { Toast.makeText(this, "观看记录正在迁移", Toast.LENGTH_SHORT).show() },
+            onSubscriptions = { Toast.makeText(this, "我的订阅正在迁移", Toast.LENGTH_SHORT).show() },
+            onWatchLater = { Toast.makeText(this, "稍后再看正在迁移", Toast.LENGTH_SHORT).show() },
+            onDiagnosticsChanged = { enabled ->
+                if (enabled && !AppDiagnostics.canWriteDownloads(this)) {
+                    pendingEnableDiagnosticLogs = true
+                    minePageView?.setDiagnosticsEnabled(false)
+                    requestPermissions(
+                        arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                        REQUEST_DIAGNOSTIC_STORAGE,
+                    )
+                } else {
+                    AppDiagnostics.setEnabled(this, enabled)
+                    Toast.makeText(
+                        this,
+                        if (enabled) "诊断日志已启用：Download/piliplus_logs" else "诊断日志已关闭",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            },
+        ).also { minePageView = it }
+    }
+
+    private fun openFavoriteFolder(folder: FavoriteFolder) {
+        val accountId = sessions.activeAccountId()
+        if (accountId.isNullOrBlank()) {
+            Toast.makeText(this, "请先登录账号", Toast.LENGTH_SHORT).show()
+            return
+        }
+        startActivity(Intent(this, FavoriteFolderActivity::class.java).apply {
+            putExtra(FavoriteFolderActivity.EXTRA_MEDIA_ID, folder.id)
+            putExtra(FavoriteFolderActivity.EXTRA_ACCOUNT_ID, accountId)
+            putExtra(FavoriteFolderActivity.EXTRA_TITLE, folder.title)
+        })
+    }
+
+    private fun refreshMineIfNeeded() {
+        val accountId = sessions.activeAccountId()
+        if (accountId.isNullOrBlank()) {
+            mineSummary = null
+            mineLoadedAccountId = null
+            minePageView?.setProfile(null, loggedIn = false)
+            minePageView?.showFavoritesLoginRequired()
+            return
+        }
+        if (mineLoadedAccountId != accountId || mineSummary == null) loadMineSummary(accountId)
+        if (!favoriteFoldersLoaded || favoriteAccountId != accountId) loadFavoriteFolders(refresh = true)
+    }
+
+    private fun refreshMine() {
+        val accountId = sessions.activeAccountId()
+        if (accountId.isNullOrBlank()) {
+            minePageView?.setRefreshing(false)
+            minePageView?.setProfile(null, loggedIn = false)
+            minePageView?.showFavoritesLoginRequired()
+            return
+        }
+        loadMineSummary(accountId)
+        loadFavoriteFolders(refresh = true)
+    }
+
+    private fun loadMineSummary(accountId: String) {
+        if (mineLoading) return
+        mineLoading = true
+        val generation = ++mineRequestGeneration
+        minePageView?.setProfile(mineSummary, loggedIn = true, loading = true)
+        io.execute {
+            val result = runCatching { accountRepository.currentSummary(accountId) }
+            mainHandler.post {
+                if (isFinishing || isDestroyed || generation != mineRequestGeneration ||
+                    sessions.activeAccountId() != accountId) return@post
+                mineLoading = false
+                minePageView?.setRefreshing(false)
+                result.onSuccess { summary ->
+                    mineSummary = summary
+                    mineLoadedAccountId = accountId
+                    minePageView?.setProfile(summary, loggedIn = true)
+                }.onFailure {
+                    minePageView?.setProfile(mineSummary, loggedIn = true)
+                    minePageView?.showError("账号信息加载失败：" + (it.message ?: "网络异常"))
+                    AppDiagnostics.log("MINE", "profile load failed uid=" + accountId, it)
+                }
+            }
+        }
+    }
+
+    private fun showAccountSwitcher() {
+        val ids = sessions.accountIds()
+        val active = sessions.activeAccountId()
+        if (ids.isEmpty()) {
+            startActivity(Intent(this, LoginActivity::class.java))
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("切换账号")
+            .setSingleChoiceItems(
+                ids.map { if (it == active) "UID " + it + "（当前）" else "UID " + it }.toTypedArray(),
+                ids.indexOf(active).coerceAtLeast(0),
+            ) { dialog, which ->
+                accountRepository.switchAccount(ids[which])
+                dialog.dismiss()
+                resetFeedForAccountChange()
+                renderAccountCenter()
+                Toast.makeText(this, "已切换账号", Toast.LENGTH_SHORT).show()
+            }
+            .setPositiveButton("添加账号") { _, _ -> startActivity(Intent(this, LoginActivity::class.java)) }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun showAllFavorites() {
+        val accountId = sessions.activeAccountId()
+        if (accountId.isNullOrBlank()) {
+            startActivity(Intent(this, LoginActivity::class.java))
+            return
+        }
+        showingFavoritesList = true
+        toolbarTitle.text = "我的收藏"
+        toolbarSearch.visibility = View.GONE
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), 0, dp(12), 0)
+        }
+        bar.addView(NativeBackButton(this) { renderAccountCenter() }, LinearLayout.LayoutParams(dp(48), dp(52)))
+        bar.addView(TextView(this).apply {
+            text = "收藏夹"
+            textSize = 17f
+            setTextColor(getColorCompat(R.color.text_primary))
+        })
+        root.addView(bar)
+        val folders = getOrCreateFavoriteFoldersView()
+        (folders.parent as? android.view.ViewGroup)?.removeView(folders)
+        root.addView(folders, LinearLayout.LayoutParams(-1, 0, 1f))
+        contentContainer.removeAllViews()
+        contentContainer.addView(root, FrameLayout.LayoutParams(-1, -1))
+        if (!favoriteFoldersLoaded || favoriteAccountId != accountId) loadFavoriteFolders(refresh = true)
     }
 
     private fun getOrCreateFeed(): RecommendationFeedView {
@@ -247,6 +511,7 @@ class MainActivity : Activity() {
         val accountId = sessions.activeAccountId()
         if (accountId.isNullOrBlank()) {
             favoriteFoldersView?.showLoginRequired()
+            minePageView?.showFavoritesLoginRequired()
             return
         }
         if (!refresh && !favoriteFoldersHasMore) return
@@ -281,6 +546,7 @@ class MainActivity : Activity() {
                     favoriteFoldersLoaded = true
                     favoriteAccountId = accountId
                     favoriteFoldersView?.submit(page.folders, append = !refresh && requestedPage > 1)
+                    minePageView?.submitFavorites(favoriteFolders.toList())
                     AppDiagnostics.log(
                         "FAVORITES",
                         "folders loaded account=$accountId page=$requestedPage count=${page.folders.size} total=${page.totalCount} hasMore=${page.hasMore}"
@@ -346,184 +612,25 @@ class MainActivity : Activity() {
     }
 
     private fun renderAccountCenter() {
+        showingFavoritesList = false
+        toolbarTitle.text = "我的"
+        toolbarSearch.visibility = View.VISIBLE
+        val mine = getOrCreateMineView()
+        (mine.parent as? android.view.ViewGroup)?.removeView(mine)
         contentContainer.removeAllViews()
-        val scroll = ScrollView(this)
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(20), dp(20), dp(24))
+        contentContainer.addView(mine, FrameLayout.LayoutParams(-1, -1))
+        mine.setDiagnosticsEnabled(AppDiagnostics.isEnabled())
+        val accountId = sessions.activeAccountId()
+        if (accountId.isNullOrBlank()) {
+            mineSummary = null
+            mineLoadedAccountId = null
+            mine.setProfile(null, loggedIn = false)
+            mine.showFavoritesLoginRequired()
+        } else {
+            mine.setProfile(mineSummary, loggedIn = true, loading = mineSummary == null)
+            mine.submitFavorites(favoriteFolders.toList())
+            refreshMineIfNeeded()
         }
-        scroll.addView(content)
-        contentContainer.addView(scroll, FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
-            FrameLayout.LayoutParams.MATCH_PARENT
-        ))
-
-        val activeId = sessions.activeAccountId()
-        content.addView(TextView(this).apply {
-            text = if (activeId == null) "未登录" else "当前账号 UID：$activeId"
-            textSize = 18f
-            setTextColor(getColorCompat(R.color.text_primary))
-        })
-        content.addView(TextView(this).apply {
-            text = "账号登录与切换已迁移到原生界面。Cookie 仅保存在本机应用数据中。"
-            textSize = 13f
-            setTextColor(getColorCompat(R.color.text_secondary))
-            setPadding(0, dp(8), 0, dp(16))
-        })
-
-        content.addView(Button(this).apply {
-            text = "登录 / 添加账号"
-            setOnClickListener { startActivity(Intent(this@MainActivity, LoginActivity::class.java)) }
-        }, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(48)
-        ))
-
-        val ids = sessions.accountIds()
-        if (ids.isNotEmpty()) {
-            content.addView(TextView(this).apply {
-                text = "已保存的账号"
-                textSize = 16f
-                setTextColor(getColorCompat(R.color.text_primary))
-                setPadding(0, dp(20), 0, dp(8))
-            })
-            ids.forEach { id ->
-                val row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(0, dp(4), 0, dp(4))
-                }
-                row.addView(TextView(this).apply {
-                    text = if (id == activeId) "UID $id（当前）" else "UID $id"
-                    textSize = 14f
-                    setTextColor(getColorCompat(R.color.text_primary))
-                }, LinearLayout.LayoutParams(0, dp(44), 1f))
-                if (id != activeId) {
-                    row.addView(Button(this).apply {
-                        text = "切换"
-                        setOnClickListener {
-                            accountRepository.switchAccount(id)
-                            resetFeedForAccountChange()
-                            Toast.makeText(this@MainActivity, "已切换账号", Toast.LENGTH_SHORT).show()
-                            renderAccountCenter()
-                        }
-                    })
-                }
-                row.addView(Button(this).apply {
-                    text = "移除"
-                    setOnClickListener {
-                        AlertDialog.Builder(this@MainActivity)
-                            .setMessage("确定移除账号 $id？")
-                            .setNegativeButton("取消", null)
-                            .setPositiveButton("移除") { _, _ ->
-                                accountRepository.removeAccount(id)
-                                resetFeedForAccountChange()
-                                renderAccountCenter()
-                            }
-                            .show()
-                    }
-                })
-                content.addView(row)
-            }
-        }
-
-        if (activeId != null) {
-            content.addView(Button(this).apply {
-                text = "退出当前账号"
-                setOnClickListener {
-                    accountRepository.removeAccount(activeId)
-                    resetFeedForAccountChange()
-                    renderAccountCenter()
-                }
-            }, LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(48)
-            ).apply { topMargin = dp(16) })
-        }
-        content.addView(Button(this).apply {
-            text = "开源许可证"
-            setOnClickListener {
-                startActivity(Intent(this@MainActivity, OpenSourceLicensesActivity::class.java))
-            }
-        }, LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT, dp(48)
-        ).apply { topMargin = dp(20) })
-
-        content.addView(TextView(this).apply {
-            text = "设置"
-            textSize = 17f
-            setTextColor(getColorCompat(R.color.text_primary))
-            setPadding(0, dp(24), 0, dp(8))
-        })
-
-        val playerSettingsButton = Button(this).apply {
-            text = "设置"
-            isAllCaps = false
-            setOnClickListener {
-                startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
-            }
-        }
-        content.addView(
-            playerSettingsButton,
-            LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(48),
-            ).apply { bottomMargin = dp(8) },
-        )
-
-        val diagnosticRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), 0, dp(8))
-        }
-        val diagnosticText = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        diagnosticText.addView(TextView(this).apply {
-            text = "启用诊断日志"
-            textSize = 15f
-            setTextColor(getColorCompat(R.color.text_primary))
-        })
-        diagnosticText.addView(TextView(this).apply {
-            text = "排查详情页卡死、播放地址和 MPV 启动问题"
-            textSize = 12f
-            setTextColor(getColorCompat(R.color.text_secondary))
-        })
-        diagnosticRow.addView(diagnosticText, LinearLayout.LayoutParams(0, -2, 1f))
-        val logSwitch = Switch(this).apply {
-            isChecked = AppDiagnostics.isEnabled()
-        }
-        diagnosticsSwitch = logSwitch
-        var changingDiagnosticsSwitch = false
-        val diagnosticsListener = android.widget.CompoundButton.OnCheckedChangeListener { _, checked ->
-            if (!changingDiagnosticsSwitch) {
-                if (checked && !AppDiagnostics.canWriteDownloads(this@MainActivity)) {
-                    pendingEnableDiagnosticLogs = true
-                    changingDiagnosticsSwitch = true
-                    logSwitch.isChecked = false
-                    changingDiagnosticsSwitch = false
-                    requestPermissions(
-                        arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE),
-                        REQUEST_DIAGNOSTIC_STORAGE
-                    )
-                } else {
-                    AppDiagnostics.setEnabled(this@MainActivity, checked)
-                    Toast.makeText(
-                        this@MainActivity,
-                        if (checked) "诊断日志已启用：Download/piliplus_logs" else "诊断日志已关闭",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            }
-        }
-        logSwitch.setOnCheckedChangeListener(diagnosticsListener)
-        diagnosticRow.addView(logSwitch)
-        content.addView(diagnosticRow)
-
-        content.addView(TextView(this).apply {
-            text = "日志目录：Download/piliplus_logs\n日志可能包含视频编号、接口路径、播放线路、设备线程状态和错误堆栈；不会记录 Cookie 或登录令牌。仅在此开关开启时写入。"
-            textSize = 12f
-            setTextColor(getColorCompat(R.color.text_secondary))
-            setPadding(0, dp(2), 0, dp(12))
-        })
     }
 
     private fun showCookieImportDialog() {
@@ -581,6 +688,14 @@ class MainActivity : Activity() {
     private fun resetFeedForAccountChange() {
         videos.clear()
         nextFreshIndex = 0
+        hotVideos.clear()
+        hotLoaded = false
+        hotNextPage = 1
+        mineSummary = null
+        mineLoadedAccountId = null
+        mineRequestGeneration++
+        minePageView?.setProfile(null, loggedIn = false)
+        minePageView?.submitFavorites(emptyList())
         hasLoaded = false
         lastLoadedAccountId = null
         feedView?.submit(emptyList(), append = false)
@@ -595,8 +710,14 @@ class MainActivity : Activity() {
         favoriteFoldersView?.reset()
         if (selectedTab == 2) {
             val activeId = sessions.activeAccountId()
-            if (activeId.isNullOrBlank()) favoriteFoldersView?.showLoginRequired()
-            else loadFavoriteFolders(refresh = true)
+            if (activeId.isNullOrBlank()) {
+                favoriteFoldersView?.showLoginRequired()
+                minePageView?.showFavoritesLoginRequired()
+            } else if (showingFavoritesList) {
+                loadFavoriteFolders(refresh = true)
+            } else {
+                refreshMineIfNeeded()
+            }
         }
     }
 
@@ -611,6 +732,19 @@ class MainActivity : Activity() {
     companion object {
         private const val REQUEST_DIAGNOSTIC_STORAGE = 4107
         private const val FAVORITE_PAGE_SIZE = 20
+    }
+
+    @Deprecated("Deprecated in Android API")
+    override fun onBackPressed() {
+        if (showingFavoritesList) {
+            renderAccountCenter()
+            return
+        }
+        if (selectedTab != 0) {
+            selectTab(0)
+            return
+        }
+        super.onBackPressed()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -629,15 +763,11 @@ class MainActivity : Activity() {
             val shouldEnable = pendingEnableDiagnosticLogs
             pendingEnableDiagnosticLogs = false
             if (granted && shouldEnable) {
-                val toggle = diagnosticsSwitch
-                if (toggle != null) {
-                    toggle.isChecked = true
-                } else {
-                    AppDiagnostics.setEnabled(this, true)
-                    Toast.makeText(this, "诊断日志已启用：Download/piliplus_logs", Toast.LENGTH_LONG).show()
-                }
+                AppDiagnostics.setEnabled(this, true)
+                minePageView?.setDiagnosticsEnabled(true)
+                Toast.makeText(this, "诊断日志已启用：Download/piliplus_logs", Toast.LENGTH_LONG).show()
             } else {
-                diagnosticsSwitch?.isChecked = false
+                minePageView?.setDiagnosticsEnabled(false)
                 Toast.makeText(this, "没有存储权限，无法写入 Download/piliplus_logs", Toast.LENGTH_LONG).show()
             }
         }
