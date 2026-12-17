@@ -3,14 +3,18 @@ package com.zeng133.piliplus.nativeapp
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.res.Configuration
+import android.content.Intent
 import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
+import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
 
 /**
  * Dedicated settings Activity following PiliPlus' category-first settings
@@ -19,6 +23,7 @@ import android.widget.TextView
  */
 class SettingsActivity : Activity() {
     private lateinit var settings: PlayerSettingsStore
+    private lateinit var sessions: AccountSessionStore
     private lateinit var root: LinearLayout
     private lateinit var page: LinearLayout
     private lateinit var toolbarTitle: TextView
@@ -36,6 +41,7 @@ class SettingsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         settings = PlayerSettingsStore(this)
+        sessions = AccountSessionStore(this)
 
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -85,39 +91,163 @@ class SettingsActivity : Activity() {
         toolbarTitle.text = "设置"
         page.removeAllViews()
 
-        addCategory("隐私设置", "账号、黑名单") {
+        // Original PiliPlus settings home begins with a compact search row,
+        // then icon-led ListTiles; account actions sit just before About.
+        addSearchItem()
+        addCategory("隐私设置", "账号、黑名单", "▣") {
             showPendingCategory("隐私设置")
         }
-        addCategory("推荐流设置", "推荐来源、刷新保留内容、过滤器") {
+        addCategory("推荐流设置", "推荐来源（web/app）、刷新保留内容、过滤器", "⌖") {
             showPendingCategory("推荐流设置")
         }
-        addCategory("音视频设置", "默认画质、解码、缓冲和音频输出") {
+        addCategory("音视频设置", "画质、音质、解码、缓冲、音频输出等", "▷") {
             showVideoSettings()
         }
-        addCategory("播放器设置", "双击、长按、手势、全屏和播放控制") {
+        addCategory("播放器设置", "双击/长按、全屏、后台播放、弹幕、字幕、底部进度条等", "☞") {
             showPlayerSettings()
         }
-        addCategory("弹幕设置", "弹幕显示、弹幕样式和屏蔽") {
+        addCategory("弹幕设置", "点击弹幕、弹幕行高、彩色弹幕、合并弹幕", "▤") {
             showPendingCategory("弹幕设置")
         }
-        addCategory("评论设置", "评论过滤、屏蔽和默认展示") {
+        addCategory("评论设置", "过滤、屏蔽、记录、默认展示等", "▧") {
             showPendingCategory("评论设置")
         }
-        addCategory("动态设置", "动态过滤、屏蔽和默认展示") {
+        addCategory("动态设置", "过滤、屏蔽、默认展示等", "✧") {
             showPendingCategory("动态设置")
         }
-        addCategory("外观设置", "主题、颜色、字号和页面布局") {
+        addCategory("外观设置", "横屏适配、侧栏、主题、字号、图片、帧率等", "▦") {
             showPendingCategory("外观设置")
         }
-        addCategory("其它设置", "搜索、收藏、缓存和其他选项") {
+        addCategory("其它设置", "震动、搜索、收藏、缓存、代理、更新检查等", "⊞") {
             showPendingCategory("其它设置")
         }
-        addCategory("WebDAV 设置", "网络存储与备份") {
+        addCategory("WebDAV 设置", "网络存储与备份", "▣") {
             showPendingCategory("WebDAV 设置")
         }
-        addCategory("关于", "版本和开源许可") {
-            startActivity(android.content.Intent(this, OpenSourceLicensesActivity::class.java))
+
+        addCategory(
+            "切换账号",
+            sessions.activeAccountId()?.let { "当前账号 UID：$it" } ?: "登录或切换 Bilibili 账号",
+            "⇄",
+        ) { showAccountSwitcher() }
+        val activeId = sessions.activeAccountId()
+        if (!activeId.isNullOrBlank()) {
+            addCategory("退出登录", "退出当前账号 UID：$activeId", "⇥") {
+                confirmLogout(activeId)
+            }
         }
+        addCategory("关于", "版本信息与开源许可证", "ⓘ") {
+            startActivity(Intent(this, OpenSourceLicensesActivity::class.java))
+        }
+    }
+
+    private fun addSearchItem() {
+        val search = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(42)
+            setPadding(dp(14), 0, dp(14), 0)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(24).toFloat()
+                setColor(if (isDark) 0xff424242.toInt() else 0xffeeeeee.toInt())
+            }
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { showSettingsSearch() }
+        }
+        search.addView(TextView(this).apply {
+            text = "⌕"
+            textSize = 23f
+            setTextColor(secondary)
+            gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(dp(28), dp(42)))
+        search.addView(TextView(this).apply {
+            text = "搜索"
+            textSize = 14f
+            setTextColor(secondary)
+            gravity = Gravity.CENTER_VERTICAL
+        }, LinearLayout.LayoutParams(0, -1, 1f))
+        page.addView(search, LinearLayout.LayoutParams(-1, dp(42)).apply {
+            leftMargin = dp(4)
+            rightMargin = dp(4)
+            bottomMargin = dp(8)
+        })
+    }
+
+    private fun showSettingsSearch() {
+        val input = EditText(this).apply {
+            hint = "输入设置名称，例如：默认画质"
+            singleLine = true
+        }
+        AlertDialog.Builder(this)
+            .setTitle("搜索设置")
+            .setView(input)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("搜索") { _, _ ->
+                val query = input.text?.toString()?.trim().orEmpty()
+                if (query.isBlank()) return@setPositiveButton
+                val category = when {
+                    "隐私" in query || "黑名单" in query -> "隐私设置"
+                    "推荐" in query || "过滤" in query -> "推荐流设置"
+                    "画质" in query || "解码" in query || "音质" in query -> "音视频设置"
+                    "播放器" in query || "双击" in query || "手势" in query || "全屏" in query -> "播放器设置"
+                    "弹幕" in query -> "弹幕设置"
+                    "评论" in query -> "评论设置"
+                    "动态" in query -> "动态设置"
+                    "主题" in query || "字号" in query || "外观" in query -> "外观设置"
+                    else -> null
+                }
+                if (category == null) {
+                    Toast.makeText(this, "没有找到匹配的设置分类", Toast.LENGTH_SHORT).show()
+                } else {
+                    openCategory(category)
+                }
+            }
+            .show()
+    }
+
+    private fun openCategory(title: String) {
+        when (title) {
+            "音视频设置" -> showVideoSettings()
+            "播放器设置" -> showPlayerSettings()
+            else -> showPendingCategory(title)
+        }
+    }
+
+    private fun showAccountSwitcher() {
+        val ids = sessions.accountIds()
+        if (ids.isEmpty()) {
+            startActivity(Intent(this, com.zeng133.piliplus.nativeapp.account.LoginActivity::class.java))
+            return
+        }
+        val active = sessions.activeAccountId()
+        val selected = ids.indexOf(active).coerceAtLeast(0)
+        AlertDialog.Builder(this)
+            .setTitle("切换账号")
+            .setSingleChoiceItems(ids.map { if (it == active) "UID $it（当前）" else "UID $it" }.toTypedArray(), selected) { dialog, which ->
+                sessions.setActiveAccount(ids[which])
+                dialog.dismiss()
+                showHome()
+                Toast.makeText(this, "已切换账号；新请求将使用该账号", Toast.LENGTH_SHORT).show()
+            }
+            .setPositiveButton("添加账号") { _, _ ->
+                startActivity(Intent(this, com.zeng133.piliplus.nativeapp.account.LoginActivity::class.java))
+            }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun confirmLogout(accountId: String) {
+        AlertDialog.Builder(this)
+            .setTitle("退出登录")
+            .setMessage("确定移除当前账号 UID：$accountId？")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("退出") { _, _ ->
+                sessions.remove(accountId)
+                showHome()
+                Toast.makeText(this, "已退出当前账号", Toast.LENGTH_SHORT).show()
+            }
+            .show()
     }
 
     private fun showVideoSettings() {
@@ -209,37 +339,52 @@ class SettingsActivity : Activity() {
         page.content()
     }
 
-    private fun addCategory(title: String, subtitle: String, onClick: () -> Unit) {
+    private fun addCategory(
+        title: String,
+        subtitle: String,
+        icon: String,
+        onClick: () -> Unit,
+    ) {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(72)
+            minimumHeight = dp(68)
             isClickable = true
             isFocusable = true
-            setPadding(dp(4), dp(10), dp(4), dp(10))
+            setBackgroundResource(android.R.drawable.list_selector_background)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
             setOnClickListener { onClick() }
         }
-        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val leading = TextView(this).apply {
+            text = icon
+            textSize = 22f
+            gravity = Gravity.CENTER
+            setTextColor(accent)
+        }
+        row.addView(leading, LinearLayout.LayoutParams(dp(40), dp(48)))
+        val texts = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         texts.addView(TextView(this).apply {
             text = title
             textSize = 16f
+            includeFontPadding = true
             setTextColor(primary)
+            alpha = 1f
         })
-        texts.addView(TextView(this).apply {
-            text = subtitle
-            textSize = 12f
-            setTextColor(secondary)
-            setPadding(0, dp(3), dp(8), 0)
-        })
+        if (subtitle.isNotBlank()) {
+            texts.addView(TextView(this).apply {
+                text = subtitle
+                textSize = 12f
+                includeFontPadding = true
+                setTextColor(secondary)
+                alpha = 1f
+                setPadding(0, dp(3), dp(8), 0)
+            })
+        }
         row.addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
-        row.addView(TextView(this).apply {
-            text = "›"
-            textSize = 25f
-            gravity = Gravity.CENTER
-            setTextColor(secondary)
-        }, LinearLayout.LayoutParams(dp(28), dp(40)))
         page.addView(row, LinearLayout.LayoutParams(-1, -2))
-        page.addView(separator())
     }
 
     private fun addSection(title: String) {
