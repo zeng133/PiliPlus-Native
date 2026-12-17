@@ -11,6 +11,7 @@ import android.view.View
 import com.zeng133.piliplus.nativeapp.model.DanmakuItem
 import kotlin.math.max
 import kotlin.math.min
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Time-synchronised native danmaku overlay.
@@ -49,7 +50,8 @@ class DanmakuOverlayView @JvmOverloads constructor(
         color = 0xdd000000.toInt()
     }
 
-    private var entries: List<RenderEntry> = emptyList()
+    @Volatile private var entries: List<RenderEntry> = emptyList()
+    private val buildGeneration = AtomicInteger(0)
     private var anchorPositionMs = 0L
     private var anchorUptimeMs = 0L
     private var playbackRate = 1f
@@ -74,33 +76,43 @@ class DanmakuOverlayView @JvmOverloads constructor(
     }
 
     fun setDanmaku(items: List<DanmakuItem>) {
-        // Measure each string only once when a segment arrives. onDraw then
-        // performs bounded draw calls and never recomputes text metrics.
-        val baseSize = dp(15f)
-        entries = items.distinctBy { it.id }
-            .sortedBy { it.progressMs }
-            .takeLast(MAX_ENTRIES)
-            .mapNotNull { item ->
-                val text = item.text.take(MAX_TEXT_LENGTH)
-                if (text.isBlank() || item.mode in SPECIAL_MODES) return@mapNotNull null
-                val fontSize = baseSize * (item.fontSize / 25f).coerceIn(0.75f, 1.5f)
-                fillPaint.textSize = fontSize
-                val textWidth = fillPaint.measureText(text)
-                if (textWidth <= 0f) return@mapNotNull null
-                val seed = (item.id xor (item.progressMs.toLong() shl 1)) and Long.MAX_VALUE
-                RenderEntry(
-                    id = item.id,
-                    startMs = item.progressMs.toLong(),
-                    mode = item.mode,
-                    text = text,
-                    width = textWidth,
-                    fontSize = fontSize,
-                    color = item.color and 0x00ffffff,
-                    laneSeed = seed,
-                )
+        // Sorting and measuring a full segment on the UI thread can itself
+        // hitch the player. Prepare a detached immutable render list off-thread.
+        val generation = buildGeneration.incrementAndGet()
+        val snapshot = items.toList()
+        val density = resources.displayMetrics.density
+        Thread({
+            val measurePaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+            val baseSize = 15f * density
+            val prepared = snapshot.distinctBy { it.id }
+                .sortedBy { it.progressMs }
+                .takeLast(MAX_ENTRIES)
+                .mapNotNull { item ->
+                    val text = item.text.take(MAX_TEXT_LENGTH)
+                    if (text.isBlank() || item.mode in SPECIAL_MODES) return@mapNotNull null
+                    val fontSize = baseSize * (item.fontSize / 25f).coerceIn(0.75f, 1.5f)
+                    measurePaint.textSize = fontSize
+                    val textWidth = measurePaint.measureText(text)
+                    if (textWidth <= 0f) return@mapNotNull null
+                    val seed = (item.id xor (item.progressMs.toLong() shl 1)) and Long.MAX_VALUE
+                    RenderEntry(
+                        id = item.id,
+                        startMs = item.progressMs.toLong(),
+                        mode = item.mode,
+                        text = text,
+                        width = textWidth,
+                        fontSize = fontSize,
+                        color = item.color and 0x00ffffff,
+                        laneSeed = seed,
+                    )
+                }
+            post {
+                if (generation != buildGeneration.get()) return@post
+                entries = prepared
+                invalidate()
+                if (shouldAnimate()) scheduleFrame() else stopFrame()
             }
-        invalidate()
-        if (shouldAnimate()) scheduleFrame() else stopFrame()
+        }, "PiliPlus-DanmakuPrepare").start()
     }
 
     /** Re-anchor to MPV time; playback is interpolated between these updates. */
