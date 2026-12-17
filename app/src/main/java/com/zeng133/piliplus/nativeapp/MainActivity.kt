@@ -69,12 +69,14 @@ class MainActivity : Activity() {
     private var minePageView: MinePageView? = null
     private var mineSummary: AccountSummary? = null
     private var mineLoading = false
+    private var mineLoadingAccountId: String? = null
     private var mineLoadedAccountId: String? = null
     private var mineRequestGeneration = 0
     private var showingFavoritesList = false
     private var favoriteFoldersView: FavoriteFoldersView? = null
     private val favoriteFolders = ArrayList<FavoriteFolder>()
     private var favoriteFoldersLoading = false
+    private var favoriteLoadingAccountId: String? = null
     private var favoriteFoldersLoaded = false
     private var favoriteFoldersHasMore = true
     private var favoriteFoldersNextPage = 1
@@ -381,12 +383,47 @@ class MainActivity : Activity() {
     private fun refreshMineIfNeeded() {
         val accountId = sessions.activeAccountId()
         if (accountId.isNullOrBlank()) {
+            mineRequestGeneration++
+            mineLoading = false
+            mineLoadingAccountId = null
             mineSummary = null
             mineLoadedAccountId = null
             minePageView?.setProfile(null, loggedIn = false)
+            favoriteRequestGeneration++
+            favoriteFoldersLoading = false
+            favoriteLoadingAccountId = null
+            favoriteFolders.clear()
+            favoriteFoldersLoaded = false
+            favoriteAccountId = null
             minePageView?.showFavoritesLoginRequired()
             return
         }
+
+        if (mineLoading && mineLoadingAccountId != accountId) {
+            mineRequestGeneration++
+            mineLoading = false
+            mineLoadingAccountId = null
+        }
+        if (mineLoadedAccountId != null && mineLoadedAccountId != accountId) {
+            mineSummary = null
+            mineLoadedAccountId = null
+            minePageView?.setProfile(null, loggedIn = true, loading = true)
+        }
+
+        if (favoriteFoldersLoading && favoriteLoadingAccountId != accountId) {
+            favoriteRequestGeneration++
+            favoriteFoldersLoading = false
+            favoriteLoadingAccountId = null
+        }
+        if (favoriteAccountId != accountId && favoriteLoadingAccountId != accountId) {
+            favoriteFolders.clear()
+            favoriteFoldersLoaded = false
+            favoriteFoldersNextPage = 1
+            favoriteFoldersHasMore = true
+            favoriteAccountId = null
+            minePageView?.submitFavorites(emptyList())
+        }
+
         if (mineLoadedAccountId != accountId || mineSummary == null) loadMineSummary(accountId)
         if (!favoriteFoldersLoaded || favoriteAccountId != accountId) loadFavoriteFolders(refresh = true)
     }
@@ -404,16 +441,19 @@ class MainActivity : Activity() {
     }
 
     private fun loadMineSummary(accountId: String) {
-        if (mineLoading) return
+        if (mineLoading && mineLoadingAccountId == accountId) return
+        mineRequestGeneration++
         mineLoading = true
-        val generation = ++mineRequestGeneration
+        mineLoadingAccountId = accountId
+        val generation = mineRequestGeneration
         minePageView?.setProfile(mineSummary, loggedIn = true, loading = true)
         io.execute {
             val result = runCatching { accountRepository.currentSummary(accountId) }
             mainHandler.post {
-                if (isFinishing || isDestroyed || generation != mineRequestGeneration ||
-                    sessions.activeAccountId() != accountId) return@post
+                if (generation != mineRequestGeneration) return@post
                 mineLoading = false
+                mineLoadingAccountId = null
+                if (isFinishing || isDestroyed || sessions.activeAccountId() != accountId) return@post
                 minePageView?.setRefreshing(false)
                 result.onSuccess { summary ->
                     mineSummary = summary
@@ -524,11 +564,16 @@ class MainActivity : Activity() {
     }
 
     private fun loadFavoriteFolders(refresh: Boolean) {
-        if (favoriteFoldersLoading) {
-            if (refresh) favoriteFoldersView?.setRefreshing(false)
-            return
-        }
         val accountId = sessions.activeAccountId()
+        if (favoriteFoldersLoading) {
+            if (favoriteLoadingAccountId == accountId) {
+                if (refresh) favoriteFoldersView?.setRefreshing(false)
+                return
+            }
+            favoriteRequestGeneration++
+            favoriteFoldersLoading = false
+            favoriteLoadingAccountId = null
+        }
         if (accountId.isNullOrBlank()) {
             favoriteFoldersView?.showLoginRequired()
             minePageView?.showFavoritesLoginRequired()
@@ -537,6 +582,7 @@ class MainActivity : Activity() {
         if (!refresh && !favoriteFoldersHasMore) return
 
         favoriteFoldersLoading = true
+        favoriteLoadingAccountId = accountId
         val requestGeneration = favoriteRequestGeneration
         val requestedPage = if (refresh || favoriteAccountId != accountId) 1 else favoriteFoldersNextPage
         favoriteFoldersView?.setLoading(true)
@@ -551,8 +597,10 @@ class MainActivity : Activity() {
                 )
             }
             mainHandler.post {
-                if (isFinishing || isDestroyed || requestGeneration != favoriteRequestGeneration) return@post
+                if (requestGeneration != favoriteRequestGeneration) return@post
                 favoriteFoldersLoading = false
+                favoriteLoadingAccountId = null
+                if (isFinishing || isDestroyed || sessions.activeAccountId() != accountId) return@post
                 favoriteFoldersView?.setRefreshing(false)
                 favoriteFoldersView?.setLoading(false)
                 result.onSuccess { page ->
@@ -642,14 +690,15 @@ class MainActivity : Activity() {
         mine.setDiagnosticsEnabled(AppDiagnostics.isEnabled())
         val accountId = sessions.activeAccountId()
         if (accountId.isNullOrBlank()) {
-            mineSummary = null
-            mineLoadedAccountId = null
+            refreshMineIfNeeded()
             mine.setProfile(null, loggedIn = false)
             mine.showFavoritesLoginRequired()
         } else {
-            mine.setProfile(mineSummary, loggedIn = true, loading = mineSummary == null)
-            mine.submitFavorites(favoriteFolders.toList())
             refreshMineIfNeeded()
+            mine.setProfile(mineSummary, loggedIn = true, loading = mineSummary == null)
+            mine.submitFavorites(
+                if (favoriteAccountId == accountId) favoriteFolders.toList() else emptyList()
+            )
         }
     }
 
@@ -714,6 +763,7 @@ class MainActivity : Activity() {
         mineSummary = null
         mineLoadedAccountId = null
         mineLoading = false
+        mineLoadingAccountId = null
         mineRequestGeneration++
         minePageView?.setProfile(null, loggedIn = false)
         minePageView?.submitFavorites(emptyList())
@@ -726,6 +776,7 @@ class MainActivity : Activity() {
         favoriteFoldersHasMore = true
         favoriteFoldersLoaded = false
         favoriteFoldersLoading = false
+        favoriteLoadingAccountId = null
         favoriteRequestGeneration++
         favoriteAccountId = null
         favoriteFoldersView?.reset()
