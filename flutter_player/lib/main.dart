@@ -73,8 +73,11 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   Timer? _loadTimeoutTimer;
   Timer? _bufferingTimeoutTimer;
   Timer? _statePublishTimer;
+  Timer? _uiRefreshTimer;
   int _lastHostStatePublishMs = 0;
+  int _lastUiRefreshMs = 0;
   static const int _hostStatePublishIntervalMs = 250;
+  static const int _uiRefreshIntervalMs = 50;
   int _loadGeneration = 0;
   int _lastReportedErrorGeneration = -1;
   Future<void>? _playerInitialization;
@@ -387,6 +390,8 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         _pendingMpvError = null;
         _statePublishTimer?.cancel();
         _statePublishTimer = null;
+        _uiRefreshTimer?.cancel();
+        _uiRefreshTimer = null;
         await _player?.stop();
         _playing = false;
         _buffering = false;
@@ -440,6 +445,8 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         _pendingMpvError = null;
         _statePublishTimer?.cancel();
         _statePublishTimer = null;
+        _uiRefreshTimer?.cancel();
+        _uiRefreshTimer = null;
         final initialization = _playerInitialization;
         if (initialization != null) {
           try {
@@ -674,7 +681,27 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         _sendPlaybackStateToHost();
       });
     }
-    setState(() {});
+    _scheduleUiRefresh(force: force);
+  }
+
+  void _scheduleUiRefresh({bool force = false}) {
+    if (!mounted) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final elapsed = now - _lastUiRefreshMs;
+    if (force || _lastUiRefreshMs == 0 || elapsed >= _uiRefreshIntervalMs) {
+      _uiRefreshTimer?.cancel();
+      _uiRefreshTimer = null;
+      _lastUiRefreshMs = now;
+      setState(() {});
+    } else if (_uiRefreshTimer == null) {
+      final delay = _uiRefreshIntervalMs - elapsed;
+      _uiRefreshTimer = Timer(Duration(milliseconds: delay), () {
+        _uiRefreshTimer = null;
+        if (!mounted) return;
+        _lastUiRefreshMs = DateTime.now().millisecondsSinceEpoch;
+        setState(() {});
+      });
+    }
   }
 
   void _showControls() {
@@ -907,6 +934,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     _commandLoopHeartbeat?.cancel();
     _commandLoopHeartbeat = null;
     _statePublishTimer?.cancel();
+    _uiRefreshTimer?.cancel();
     for (final subscription in _subscriptions) {
       subscription.cancel();
     }
