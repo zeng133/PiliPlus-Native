@@ -42,6 +42,7 @@ class MainActivity : Activity() {
 
     private lateinit var toolbarTitle: TextView
     private lateinit var toolbarSearch: TextView
+    private lateinit var toolbarAvatar: android.widget.ImageView
     private lateinit var bottomNavigation: LinearLayout
     private lateinit var contentContainer: FrameLayout
     private lateinit var sessions: AccountSessionStore
@@ -97,9 +98,11 @@ class MainActivity : Activity() {
 
         toolbarTitle = findViewById(R.id.toolbar_title)
         toolbarSearch = findViewById(R.id.toolbar_search)
-        toolbarSearch.setOnClickListener {
-            startActivity(Intent(this, SearchActivity::class.java))
+        toolbarAvatar = findViewById(R.id.toolbar_avatar)
+        toolbarTitle.setOnClickListener {
+            if (selectedTab == 0) startActivity(Intent(this, SearchActivity::class.java))
         }
+        toolbarAvatar.setOnClickListener { selectTab(2) }
         bottomNavigation = findViewById(R.id.bottom_navigation)
         contentContainer = findViewById(R.id.content_container)
 
@@ -179,11 +182,29 @@ class MainActivity : Activity() {
     private fun selectTab(index: Int) {
         selectedTab = index.coerceIn(tabs.indices)
         showingFavoritesList = false
-        toolbarSearch.visibility = View.VISIBLE
+        toolbarSearch.visibility = View.GONE
+        toolbarAvatar.visibility = if (selectedTab == 0) View.VISIBLE else View.GONE
+        toolbarTitle.isClickable = selectedTab == 0
+        toolbarTitle.background = if (selectedTab == 0) getDrawable(R.drawable.bg_home_search) else null
+        toolbarTitle.textSize = if (selectedTab == 0) 14f else 20f
+        toolbarTitle.setTextColor(
+            getColorCompat(if (selectedTab == 0) R.color.text_secondary else R.color.text_primary)
+        )
+        toolbarTitle.gravity = Gravity.CENTER_VERTICAL
+        toolbarTitle.setPadding(if (selectedTab == 0) dp(14) else dp(18), 0, dp(12), 0)
         toolbarTitle.text = when (selectedTab) {
-            0 -> "首页"
+            0 -> "⌕  搜索视频"
             1 -> "动态"
             else -> "我的"
+        }
+        if (selectedTab == 0) {
+            val face = mineSummary?.profile?.avatar.orEmpty()
+            if (face.isNotBlank()) {
+                com.zeng133.piliplus.nativeapp.nativeui.NativeImageLoader.get(this)
+                    .load(face, toolbarAvatar, dp(38))
+            } else {
+                toolbarAvatar.setImageResource(android.R.drawable.ic_menu_myplaces)
+            }
         }
         for (i in 0 until bottomNavigation.childCount) {
             val item = bottomNavigation.getChildAt(i) as TextView
@@ -508,6 +529,7 @@ class MainActivity : Activity() {
         showingFavoritesList = true
         toolbarTitle.text = "我的收藏"
         toolbarSearch.visibility = View.GONE
+        toolbarAvatar.visibility = View.GONE
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -690,6 +712,7 @@ class MainActivity : Activity() {
         showingFavoritesList = false
         toolbarTitle.text = "我的"
         toolbarSearch.visibility = View.GONE
+        toolbarAvatar.visibility = View.GONE
         val mine = getOrCreateMineView()
         (mine.parent as? android.view.ViewGroup)?.removeView(mine)
         contentContainer.removeAllViews()

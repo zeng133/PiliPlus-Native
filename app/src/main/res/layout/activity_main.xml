@@ -5,32 +5,47 @@
     android:orientation="vertical"
     android:background="?android:attr/colorBackground">
 
-    <FrameLayout
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="56dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:paddingStart="14dp"
+        android:paddingEnd="12dp"
         android:background="?android:attr/colorBackground">
+
         <TextView
             android:id="@+id/toolbar_title"
             android:layout_width="0dp"
-            android:layout_height="match_parent"
+            android:layout_height="42dp"
             android:layout_weight="1"
             android:gravity="center_vertical"
-            android:paddingStart="20dp"
-            android:text="推荐"
-            android:textColor="?android:attr/textColorPrimary"
-            android:textSize="20sp"
-            android:textStyle="bold" />
+            android:paddingStart="14dp"
+            android:paddingEnd="14dp"
+            android:text="⌕  搜索视频"
+            android:textColor="?android:attr/textColorSecondary"
+            android:textSize="14sp"
+            android:background="@drawable/bg_home_search" />
 
         <TextView
             android:id="@+id/toolbar_search"
-            android:layout_width="52dp"
-            android:layout_height="match_parent"
-            android:gravity="center"
-            android:contentDescription="搜索"
-            android:text="⌕"
-            android:textColor="?android:attr/textColorPrimary"
-            android:textSize="30sp" />
-    </FrameLayout>
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:visibility="gone"
+            android:contentDescription="搜索" />
+
+        <ImageView
+            android:id="@+id/toolbar_avatar"
+            android:layout_width="38dp"
+            android:layout_height="38dp"
+            android:layout_marginStart="10dp"
+            android:padding="7dp"
+            android:scaleType="centerInside"
+            android:src="@android:drawable/ic_menu_myplaces"
+            android:tint="?android:attr/textColorPrimary"
+            android:background="?android:attr/selectableItemBackgroundBorderless"
+            android:contentDescription="我的" />
+    </LinearLayout>
 
     <FrameLayout
         android:id="@+id/content_container"
