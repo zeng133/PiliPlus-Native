@@ -48,6 +48,13 @@ class FlutterPlaybackView @JvmOverloads constructor(
         fun onSettings() {}
         fun onFullscreen() {}
         fun onFullscreenRequest(enter: Boolean) {}
+        fun onBack() {}
+        fun onHome() {}
+        fun onAudioTracks() {}
+        fun onCast() {}
+        fun onToggleDanmaku() {}
+        fun onPictureInPicture() {}
+        fun onEpisodes() {}
     }
 
     data class Track(
@@ -341,6 +348,13 @@ class FlutterPlaybackView @JvmOverloads constructor(
                 listener?.onFullscreenRequest(call.arguments as? Boolean ?: false)
                 result.success(null)
             }
+            "navigateBack" -> { listener?.onBack(); result.success(null) }
+            "navigateHome" -> { listener?.onHome(); result.success(null) }
+            "openAudioTracks" -> { listener?.onAudioTracks(); result.success(null) }
+            "cast" -> { listener?.onCast(); result.success(null) }
+            "toggleDanmaku" -> { listener?.onToggleDanmaku(); result.success(null) }
+            "pictureInPicture" -> { listener?.onPictureInPicture(); result.success(null) }
+            "episodes" -> { listener?.onEpisodes(); result.success(null) }
             else -> result.notImplemented()
         }
     }
