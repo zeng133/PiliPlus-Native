@@ -448,7 +448,11 @@ class VideoDetailActivity : FragmentActivity() {
         }
         playerContainer.addView(
             status,
-            FrameLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM),
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER,
+            ),
         )
         setContentView(root)
         applyDetailTabState(0)
