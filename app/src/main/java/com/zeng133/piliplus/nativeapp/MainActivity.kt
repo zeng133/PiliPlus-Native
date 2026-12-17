@@ -693,6 +693,7 @@ class MainActivity : Activity() {
         hotNextPage = 1
         mineSummary = null
         mineLoadedAccountId = null
+        mineLoading = false
         mineRequestGeneration++
         minePageView?.setProfile(null, loggedIn = false)
         minePageView?.submitFavorites(emptyList())

@@ -350,6 +350,7 @@ class MinePageView(
 
     fun submitFavorites(items: List<FavoriteFolder>) {
         favoriteAdapter.submit(items)
+        favoriteEmpty.text = "暂无收藏夹"
         favoriteEmpty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
     }
 

@@ -14,12 +14,12 @@ class NativeBackButton(
     init {
         val value = TypedValue()
         val tint = if (context.theme.resolveAttribute(android.R.attr.textColorPrimary, value, true)) {
-            if (value.resourceId != 0) context.getColor(value.resourceId) else value.data
+            if (value.resourceId != 0) context.getColorStateList(value.resourceId) else ColorStateList.valueOf(value.data)
         } else {
-            Color.BLACK
+            ColorStateList.valueOf(Color.BLACK)
         }
         setImageResource(R.drawable.ic_arrow_back_long)
-        imageTintList = ColorStateList.valueOf(tint)
+        imageTintList = tint
         scaleType = ScaleType.CENTER
         contentDescription = "返回"
         isClickable = true
