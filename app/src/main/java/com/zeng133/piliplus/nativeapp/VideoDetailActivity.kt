@@ -1326,7 +1326,7 @@ class VideoDetailActivity : FragmentActivity() {
                                 )
                                 danmakuSegments[index] = danmakuSegments[index].orEmpty() + local
                                 playerView.setDanmakuItems(
-                                    danmakuSegments.values.flatten().sortedBy { it.progressMs }
+                                    danmakuSegments.values.flatten()
                                 )
                             }
                             toast("弹幕发送成功")
@@ -1767,7 +1767,7 @@ class VideoDetailActivity : FragmentActivity() {
         val expired = danmakuSegments.keys.filter { it < keepFrom || it > currentSegment + 1 }
         expired.forEach { danmakuSegments.remove(it) }
         if (expired.isNotEmpty()) {
-            playerView.setDanmakuItems(danmakuSegments.values.flatten().sortedBy { it.progressMs })
+            playerView.setDanmakuItems(danmakuSegments.values.flatten())
         }
     }
 
@@ -1790,7 +1790,7 @@ class VideoDetailActivity : FragmentActivity() {
                     selectedCid != cid || danmakuCid != cid) return@post
                 result.onSuccess { items ->
                     danmakuSegments[segmentIndex] = items
-                    val merged = danmakuSegments.values.flatten().sortedBy { it.progressMs }
+                    val merged = danmakuSegments.values.flatten()
                     playerView.setDanmakuItems(merged)
                 }
             }
