@@ -348,6 +348,11 @@ class SettingsActivity : Activity() {
         page.content()
     }
 
+    private fun selectableItemBackground(): android.graphics.drawable.Drawable? {
+        val attributes = obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
+        return attributes.getDrawable(0).also { attributes.recycle() }
+    }
+
     private fun addCategory(
         title: String,
         subtitle: String,
@@ -360,7 +365,7 @@ class SettingsActivity : Activity() {
             minimumHeight = dp(68)
             isClickable = true
             isFocusable = true
-            setBackgroundResource(android.R.drawable.list_selector_background)
+            background = selectableItemBackground()
             setPadding(dp(8), dp(8), dp(8), dp(8))
             setOnClickListener { onClick() }
         }
@@ -488,6 +493,7 @@ class SettingsActivity : Activity() {
             setPadding(dp(4), dp(11), dp(4), dp(11))
             isClickable = true
             isFocusable = true
+            background = selectableItemBackground()
         }
         row.addView(TextView(this).apply {
             text = iconForSetting(title)
