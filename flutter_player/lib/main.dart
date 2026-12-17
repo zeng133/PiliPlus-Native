@@ -46,6 +46,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   bool _seeking = false;
   bool _danmakuEnabled = true;
   double _playbackRate = 1.0;
+  String _videoTitle = '';
   bool _enableQuickDouble = true;
   int _quickSeekSeconds = 10;
   bool _enableSlideVolumeBrightness = true;
@@ -368,6 +369,11 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
 
   Future<void> _handleHostCall(MethodCall call) async {
     switch (call.method) {
+      case 'hostSetTitle':
+        if (mounted) {
+          setState(() => _videoTitle = call.arguments?.toString() ?? '');
+        }
+        break;
       case 'hostPlay':
         await _enqueueOpen(Map<String, dynamic>.from(call.arguments as Map));
         break;
@@ -956,7 +962,24 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
                   tooltip: '返回主页',
                   onPressed: () => _channel.invokeMethod<void>('navigateHome'),
                 ),
-                const Spacer(),
+                if (MediaQuery.sizeOf(context).width >= 520)
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: Text(
+                        _videoTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  const Spacer(),
                 _playerIconButton(
                   icon: Icons.headphones_outlined,
                   tooltip: '听音频 / 音轨',
