@@ -3,37 +3,68 @@ package com.zeng133.piliplus.nativeapp.nativeui
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.Rect
 import android.text.TextPaint
 import android.util.AttributeSet
+import android.os.SystemClock
+import android.view.Choreographer
 import android.view.View
 import com.zeng133.piliplus.nativeapp.model.DanmakuItem
 import kotlin.math.max
 import kotlin.math.min
 
-/** Lightweight Canvas danmaku layer. It only redraws when libmpv reports a new position. */
+/**
+ * Time-synchronised native danmaku overlay.
+ *
+ * Flutter sends an authoritative playback-time anchor at a low rate. This
+ * view interpolates that anchor locally with Choreographer, so text moves at
+ * display refresh rate without a high-frequency MethodChannel stream.
+ */
 class DanmakuOverlayView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
 ) : View(context, attrs) {
 
+    private data class RenderEntry(
+        val id: Long,
+        val startMs: Long,
+        val mode: Int,
+        val text: String,
+        val width: Float,
+        val fontSize: Float,
+        val color: Int,
+        val laneSeed: Long,
+    )
+
     private val fillPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
         textAlign = Paint.Align.LEFT
-        setShadowLayer(dp(1.2f), 0f, 0f, 0x99000000.toInt())
+        setShadowLayer(dp(1f), 0f, 0f, 0x99000000.toInt())
     }
     private val strokePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeJoin = Paint.Join.ROUND
         strokeCap = Paint.Cap.ROUND
-        strokeWidth = dp(1.3f)
-        color = 0xdd000000.toInt()
+        strokeWidth = dp(1.2f)
         textAlign = Paint.Align.LEFT
+        color = 0xdd000000.toInt()
     }
-    private val bounds = Rect()
-    private var entries: List<DanmakuItem> = emptyList()
-    private var positionMs: Long = 0L
+
+    private var entries: List<RenderEntry> = emptyList()
+    private var anchorPositionMs = 0L
+    private var anchorUptimeMs = 0L
+    private var playbackRate = 1f
+    private var playing = false
     private var enabled = true
+    private var frameScheduled = false
+
+    private val frameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            frameScheduled = false
+            if (!shouldAnimate()) return
+            postInvalidateOnAnimation()
+            scheduleFrame()
+        }
+    }
 
     init {
         isClickable = false
@@ -43,70 +74,135 @@ class DanmakuOverlayView @JvmOverloads constructor(
     }
 
     fun setDanmaku(items: List<DanmakuItem>) {
-        entries = items.distinctBy { it.id }.sortedBy { it.progressMs }.takeLast(18_000)
+        // Measure each string only once when a segment arrives. onDraw then
+        // performs bounded draw calls and never recomputes text metrics.
+        val baseSize = dp(15f)
+        entries = items.distinctBy { it.id }
+            .sortedBy { it.progressMs }
+            .takeLast(MAX_ENTRIES)
+            .mapNotNull { item ->
+                val text = item.text.take(MAX_TEXT_LENGTH)
+                if (text.isBlank() || item.mode in SPECIAL_MODES) return@mapNotNull null
+                val fontSize = baseSize * (item.fontSize / 25f).coerceIn(0.75f, 1.5f)
+                fillPaint.textSize = fontSize
+                val textWidth = fillPaint.measureText(text)
+                if (textWidth <= 0f) return@mapNotNull null
+                val seed = (item.id xor (item.progressMs.toLong() shl 1)) and Long.MAX_VALUE
+                RenderEntry(
+                    id = item.id,
+                    startMs = item.progressMs.toLong(),
+                    mode = item.mode,
+                    text = text,
+                    width = textWidth,
+                    fontSize = fontSize,
+                    color = item.color and 0x00ffffff,
+                    laneSeed = seed,
+                )
+            }
         invalidate()
+        if (shouldAnimate()) scheduleFrame() else stopFrame()
     }
 
-    fun setPosition(position: Long) {
-        if (kotlin.math.abs(position - positionMs) < 35L) return
-        positionMs = position.coerceAtLeast(0L)
-        invalidate()
+    /** Re-anchor to MPV time; playback is interpolated between these updates. */
+    fun setPlaybackState(positionMs: Long, isPlaying: Boolean, rate: Float) {
+        anchorPositionMs = positionMs.coerceAtLeast(0L)
+        anchorUptimeMs = SystemClock.uptimeMillis()
+        playbackRate = rate.coerceIn(0.25f, 4f)
+        playing = isPlaying
+        if (shouldAnimate()) {
+            scheduleFrame()
+        } else {
+            stopFrame()
+            invalidate()
+        }
     }
 
     fun setDanmakuEnabled(value: Boolean) {
         if (enabled == value) return
         enabled = value
+        if (shouldAnimate()) scheduleFrame() else stopFrame()
         invalidate()
     }
 
     fun isDanmakuEnabled() = enabled
 
+    private fun currentPositionMs(now: Long = SystemClock.uptimeMillis()): Long {
+        if (!playing) return anchorPositionMs
+        val elapsed = (now - anchorUptimeMs).coerceAtLeast(0L)
+        return anchorPositionMs + (elapsed * playbackRate).toLong()
+    }
+
+    private fun shouldAnimate(): Boolean =
+        isAttachedToWindow && enabled && playing && entries.isNotEmpty() && visibility == VISIBLE
+
+    private fun scheduleFrame() {
+        if (frameScheduled || !shouldAnimate()) return
+        frameScheduled = true
+        Choreographer.getInstance().postFrameCallback(frameCallback)
+    }
+
+    private fun stopFrame() {
+        if (!frameScheduled) return
+        frameScheduled = false
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (shouldAnimate()) scheduleFrame()
+    }
+
+    override fun onDetachedFromWindow() {
+        stopFrame()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (shouldAnimate()) scheduleFrame() else stopFrame()
+    }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         if (!enabled || entries.isEmpty() || width <= 0 || height <= 0) return
 
+        val timeline = currentPositionMs()
         val baseSize = dp(15f)
         val lineHeight = baseSize * 1.45f
-        val laneCount = max(1, min(10, (height / lineHeight).toInt()))
+        val laneCount = max(1, min(MAX_LANES, (height / lineHeight).toInt()))
         val topOffset = dp(8f)
         var drawn = 0
-        val firstVisible = lowerBound((positionMs - 8_000L).coerceAtLeast(0L))
+        val firstVisible = lowerBound((timeline - MAX_SCROLL_DURATION_MS).coerceAtLeast(0L))
 
         for (index in firstVisible until entries.size) {
-            if (drawn >= 90) break
-            val item = entries[index]
-            val start = item.progressMs.toLong()
-            if (start > positionMs) break
-            val elapsed = positionMs - start
-            val isStatic = item.mode == 4 || item.mode == 5
-            val duration = if (isStatic) 4_000L else 8_000L
+            if (drawn >= MAX_VISIBLE) break
+            val entry = entries[index]
+            if (entry.startMs > timeline) break
+            val elapsed = timeline - entry.startMs
+            val isStatic = entry.mode == 4 || entry.mode == 5
+            val duration = if (isStatic) STATIC_DURATION_MS else SCROLL_DURATION_MS
             if (elapsed < 0L || elapsed >= duration) continue
-            if (item.mode == 7 || item.mode == 8 || item.mode == 9) continue
 
-            val fontSize = baseSize * (item.fontSize / 25f).coerceIn(0.75f, 1.5f)
-            fillPaint.textSize = fontSize
-            strokePaint.textSize = fontSize
-            val text = item.text.take(100)
-            if (text.isBlank()) continue
-            fillPaint.getTextBounds(text, 0, text.length, bounds)
-            val textWidth = fillPaint.measureText(text)
-            if (textWidth <= 0f) continue
+            fillPaint.textSize = entry.fontSize
+            strokePaint.textSize = entry.fontSize
+            fillPaint.color = 0xff000000.toInt() or entry.color
+            strokePaint.color = 0xdd000000.toInt()
 
-            val lane = ((item.id xor (item.progressMs.toLong() shl 1)).let { if (it < 0) -it else it } % laneCount).toInt()
-            val y = when (item.mode) {
+            val lane = (entry.laneSeed % laneCount).toInt()
+            val y = when (entry.mode) {
                 4 -> height - topOffset - lane * lineHeight
                 5 -> topOffset + (lane + 1) * lineHeight
                 else -> topOffset + (lane + 1) * lineHeight
             }
-            val x = when (item.mode) {
-                4, 5 -> (width - textWidth) / 2f
-                6 -> -textWidth + (width + textWidth) * (elapsed.toFloat() / duration)
-                else -> width - (width + textWidth) * (elapsed.toFloat() / duration)
+            val progress = elapsed.toFloat() / duration.toFloat()
+            val x = when (entry.mode) {
+                4, 5 -> (width - entry.width) / 2f
+                6 -> -entry.width + (width + entry.width) * progress
+                else -> width - (width + entry.width) * progress
             }
 
-            fillPaint.color = 0xff000000.toInt() or (item.color and 0x00ffffff)
-            canvas.drawText(text, x, y, strokePaint)
-            canvas.drawText(text, x, y, fillPaint)
+            canvas.drawText(entry.text, x, y, strokePaint)
+            canvas.drawText(entry.text, x, y, fillPaint)
             drawn++
         }
     }
@@ -116,10 +212,21 @@ class DanmakuOverlayView @JvmOverloads constructor(
         var high = entries.size
         while (low < high) {
             val mid = (low + high) ushr 1
-            if (entries[mid].progressMs.toLong() < progress) low = mid + 1 else high = mid
+            if (entries[mid].startMs < progress) low = mid + 1 else high = mid
         }
         return low
     }
 
     private fun dp(value: Float) = value * resources.displayMetrics.density
+
+    companion object {
+        private const val MAX_ENTRIES = 18_000
+        private const val MAX_TEXT_LENGTH = 100
+        private const val MAX_LANES = 10
+        private const val MAX_VISIBLE = 54
+        private const val MAX_SCROLL_DURATION_MS = 8_000L
+        private const val SCROLL_DURATION_MS = 8_000L
+        private const val STATIC_DURATION_MS = 4_000L
+        private val SPECIAL_MODES = setOf(7, 8, 9)
+    }
 }
