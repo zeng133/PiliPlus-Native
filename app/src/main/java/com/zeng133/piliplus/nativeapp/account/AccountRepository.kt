@@ -11,6 +11,17 @@ data class AccountProfile(
     val avatar: String,
 )
 
+data class AccountSummary(
+    val profile: AccountProfile,
+    val money: Double,
+    val level: Int,
+    val currentExp: Long,
+    val nextExp: Long,
+    val dynamicCount: Long,
+    val following: Long,
+    val follower: Long,
+)
+
 class AccountRepository(
     private val sessions: AccountSessionStore,
     private val http: BiliHttpClient,
@@ -23,7 +34,7 @@ class AccountRepository(
             throw IllegalArgumentException("Cookie 中缺少 SESSDATA")
         }
 
-        val temporaryId = "import_${System.currentTimeMillis()}"
+        val temporaryId = "import_${java.util.UUID.randomUUID()}"
         val temporary = AccountSessionStore.Session(
             id = temporaryId,
             cookies = cookies,
@@ -35,12 +46,24 @@ class AccountRepository(
         sessions.save(temporary)
 
         try {
+            // Match original PiliPlus Cookie login: check /x/member/web/account first.
+            val accountResponse = http.get("/x/member/web/account", temporaryId)
+            val accountBody = accountResponse.use { it.body?.string().orEmpty() }
+            if (!accountResponse.isSuccessful) {
+                throw IOException("Cookie 验证请求失败（HTTP ${accountResponse.code}）")
+            }
+            val accountRoot = JSONObject(accountBody)
+            if (accountRoot.optInt("code", -1) != 0) {
+                throw IOException(accountRoot.optString("message", "Cookie 已失效，请重新登录"))
+            }
+
+            // Then load the exact profile fields used by PiliPlus' Mine page.
             val response = http.get("/x/web-interface/nav", temporaryId)
             val body = response.use { it.body?.string().orEmpty() }
-            if (!response.isSuccessful) throw IOException("账号验证请求失败（HTTP ${response.code}）")
+            if (!response.isSuccessful) throw IOException("账号资料请求失败（HTTP ${response.code}）")
             val root = JSONObject(body)
             if (root.optInt("code", -1) != 0) {
-                throw IOException(root.optString("message", "Cookie 验证失败"))
+                throw IOException(root.optString("message", "账号资料获取失败"))
             }
             val data = root.optJSONObject("data") ?: throw IOException("账号信息为空")
             if (!data.optBoolean("isLogin", false)) throw IOException("Cookie 已失效或未登录")
@@ -76,6 +99,50 @@ class AccountRepository(
             mid = data.optLong("mid").toString(),
             name = data.optString("uname", "Bilibili 用户"),
             avatar = data.optString("face"),
+        )
+    }
+
+    /** Original MineController calls /nav and /nav/stat for the user card. */
+    @Throws(IOException::class)
+    fun currentSummary(accountId: String): AccountSummary {
+        val navResponse = http.get("/x/web-interface/nav", accountId)
+        val navBody = navResponse.use { it.body?.string().orEmpty() }
+        if (!navResponse.isSuccessful) {
+            throw IOException("账号信息请求失败（HTTP ${navResponse.code}）")
+        }
+        val navRoot = JSONObject(navBody)
+        if (navRoot.optInt("code", -1) != 0) {
+            throw IOException(navRoot.optString("message", "账号信息获取失败"))
+        }
+        val nav = navRoot.optJSONObject("data") ?: throw IOException("账号信息为空")
+        if (!nav.optBoolean("isLogin", false)) throw IOException("Cookie 已失效，请重新登录")
+        val mid = nav.optLong("mid").takeIf { it > 0L }?.toString()
+            ?: throw IOException("账号 UID 无效")
+        val levelInfo = nav.optJSONObject("level_info") ?: JSONObject()
+
+        val statResponse = http.get("/x/web-interface/nav/stat", accountId)
+        val statBody = statResponse.use { it.body?.string().orEmpty() }
+        if (!statResponse.isSuccessful) {
+            throw IOException("账号统计请求失败（HTTP ${statResponse.code}）")
+        }
+        val statRoot = JSONObject(statBody)
+        if (statRoot.optInt("code", -1) != 0) {
+            throw IOException(statRoot.optString("message", "账号统计获取失败"))
+        }
+        val stat = statRoot.optJSONObject("data") ?: JSONObject()
+        return AccountSummary(
+            profile = AccountProfile(
+                mid = mid,
+                name = nav.optString("uname", "Bilibili 用户"),
+                avatar = nav.optString("face"),
+            ),
+            money = nav.optDouble("money", 0.0),
+            level = levelInfo.optInt("current_level", 0),
+            currentExp = levelInfo.optLong("current_exp", 0L),
+            nextExp = levelInfo.optLong("next_exp", 0L),
+            dynamicCount = stat.optLong("dynamic_count", 0L),
+            following = stat.optLong("following", 0L),
+            follower = stat.optLong("follower", 0L),
         )
     }
 

@@ -24,6 +24,8 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
+import com.zeng133.piliplus.nativeapp.NativeBackButton
+import com.zeng133.piliplus.nativeapp.network.BiliHttpClient
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.MultiFormatWriter
 import com.google.zxing.EncodeHintType
@@ -35,6 +37,7 @@ import java.util.concurrent.Executors
 class LoginActivity : Activity() {
     private lateinit var sessions: AccountSessionStore
     private lateinit var accountRepository: AccountRepository
+    private lateinit var http: BiliHttpClient
     private val api = LoginApi()
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -295,7 +298,8 @@ class LoginActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         sessions = AccountSessionStore(this)
-        accountRepository = AccountRepository(sessions, com.zeng133.piliplus.nativeapp.network.BiliHttpClient(sessions))
+        http = BiliHttpClient(sessions)
+        accountRepository = AccountRepository(sessions, http)
         render()
         refreshQr()
     }
@@ -303,10 +307,7 @@ class LoginActivity : Activity() {
     private fun render() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val bar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), 0, dp(12), 0) }
-        bar.addView(Button(this).apply {
-            text = "×"; textSize = 24f; isAllCaps = false
-            setOnClickListener { finish() }
-        }, lp(dp(48), dp(52)))
+        bar.addView(NativeBackButton(this) { finish() }, lp(dp(48), dp(52)))
         bar.addView(TextView(this).apply { text = "登录"; textSize = 20f; gravity = Gravity.CENTER_VERTICAL }, LinearLayout.LayoutParams(0, dp(52), 1f))
         root.addView(bar, lp(-1, dp(56)))
 
@@ -642,24 +643,30 @@ class LoginActivity : Activity() {
             // lines. Do not strip whitespace/newlines while pasting.
         }
         root.addView(cookieInput, lp(-1, dp(160)))
-        root.addView(Button(this).apply {
+        val loginButton = Button(this).apply {
             text = "登录"; isAllCaps = false
             setOnClickListener {
                 val raw = cookieInput.text.toString()
                 if (raw.isBlank()) { toast("请输入 Cookie"); return@setOnClickListener }
-                cookieStatus.text = "正在验证 Cookie…"
+                isEnabled = false
+                cookieStatus.text = "正在验证 Cookie（先检查 /x/member/web/account）…"
                 worker.execute {
                     val result = runCatching { accountRepository.importCookie(raw) }
                     main.post {
                         if (!active) return@post
+                        isEnabled = true
                         result.onSuccess {
-                            toast("登录成功：${it.name}（${it.mid}）")
-                            setResult(RESULT_OK); finish()
-                        }.onFailure { cookieStatus.text = "Cookie 登录失败：${it.message}" }
+                            toast("登录成功：" + it.name + "（" + it.mid + "）")
+                            setResult(RESULT_OK)
+                            finish()
+                        }.onFailure {
+                            cookieStatus.text = "Cookie 登录失败：" + (it.message ?: "未知错误")
+                        }
                     }
                 }
             }
-        }, lp(dp(144), dp(48)))
+        }
+        root.addView(loginButton, lp(dp(144), dp(48)))
         cookieStatus = statusView()
         root.addView(cookieStatus, lp(-1, dp(48)))
         return pageScroll(root)
@@ -780,6 +787,7 @@ class LoginActivity : Activity() {
         active = false
         main.removeCallbacksAndMessages(null)
         worker.shutdownNow()
+        http.close()
         super.onDestroy()
     }
 }
