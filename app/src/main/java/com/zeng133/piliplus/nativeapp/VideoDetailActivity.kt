@@ -1369,14 +1369,8 @@ class VideoDetailActivity : FragmentActivity() {
     private fun updateDetailPagerIndicator(rawProgress: Float) {
         if (!::detailTabIndicator.isInitialized) return
         val progress = rawProgress.coerceIn(0f, 1f)
-        val params = detailTabIndicator.layoutParams as? FrameLayout.LayoutParams
-        val targetWidth = dp((64f + 8f * progress).toInt()).coerceAtLeast(dp(1))
-        if (params != null && params.width != targetWidth) {
-            params.width = targetWidth
-            detailTabIndicator.layoutParams = params
-        }
-        // Shared overlay indicator moves between tab labels; tab child layouts
-        // remain fixed while the pager animates.
+        // Keep a fixed width: only translation changes during dragging,
+        // so the tab row never remeasures on each ViewPager2 scroll frame.
         detailTabIndicator.translationX = dp((64f * progress).toInt()).toFloat()
         detailTabIndicator.setBackgroundColor(0xff00a1d6.toInt())
 
