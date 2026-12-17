@@ -86,6 +86,15 @@ class SettingsActivity : Activity() {
         showHome()
     }
 
+    @Deprecated("Deprecated in Android API")
+    override fun onBackPressed() {
+        if (showingSubpage) {
+            showHome()
+        } else {
+            super.onBackPressed()
+        }
+    }
+
     private fun showHome() {
         showingSubpage = false
         toolbarTitle.text = "设置"
