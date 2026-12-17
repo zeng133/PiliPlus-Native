@@ -9,8 +9,10 @@ import android.os.SystemClock
 import android.view.Choreographer
 import android.view.View
 import com.zeng133.piliplus.nativeapp.model.DanmakuItem
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToLong
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -41,15 +43,6 @@ class DanmakuOverlayView @JvmOverloads constructor(
         textAlign = Paint.Align.LEFT
         setShadowLayer(dp(1f), 0f, 0f, 0x99000000.toInt())
     }
-    private val strokePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeJoin = Paint.Join.ROUND
-        strokeCap = Paint.Cap.ROUND
-        strokeWidth = dp(1.2f)
-        textAlign = Paint.Align.LEFT
-        color = 0xdd000000.toInt()
-    }
-
     @Volatile private var entries: List<RenderEntry> = emptyList()
     private val buildGeneration = AtomicInteger(0)
     private var anchorPositionMs = 0L
@@ -117,8 +110,19 @@ class DanmakuOverlayView @JvmOverloads constructor(
 
     /** Re-anchor to MPV time; playback is interpolated between these updates. */
     fun setPlaybackState(positionMs: Long, isPlaying: Boolean, rate: Float) {
-        anchorPositionMs = positionMs.coerceAtLeast(0L)
-        anchorUptimeMs = SystemClock.uptimeMillis()
+        val now = SystemClock.uptimeMillis()
+        val authoritative = positionMs.coerceAtLeast(0L)
+        val predicted = currentPositionMs(now)
+        val error = authoritative - predicted
+        // MPV state is published less frequently than display frames. Correct small
+        // drift gradually to avoid visibly restarting every danmaku track on each
+        // MethodChannel update; seek/discontinuity and pause transitions re-anchor.
+        anchorPositionMs = if (playing && isPlaying && abs(error) <= 900L) {
+            predicted + (error * 0.22f).roundToLong()
+        } else {
+            authoritative
+        }
+        anchorUptimeMs = now
         playbackRate = rate.coerceIn(0.25f, 4f)
         playing = isPlaying
         if (shouldAnimate()) {
@@ -196,9 +200,7 @@ class DanmakuOverlayView @JvmOverloads constructor(
             if (elapsed < 0L || elapsed >= duration) continue
 
             fillPaint.textSize = entry.fontSize
-            strokePaint.textSize = entry.fontSize
             fillPaint.color = 0xff000000.toInt() or entry.color
-            strokePaint.color = 0xdd000000.toInt()
 
             val lane = (entry.laneSeed % laneCount).toInt()
             val y = when (entry.mode) {
@@ -213,7 +215,6 @@ class DanmakuOverlayView @JvmOverloads constructor(
                 else -> width - (width + entry.width) * progress
             }
 
-            canvas.drawText(entry.text, x, y, strokePaint)
             canvas.drawText(entry.text, x, y, fillPaint)
             drawn++
         }
