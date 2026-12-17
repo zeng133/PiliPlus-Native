@@ -94,7 +94,7 @@ class VideoDetailActivity : FragmentActivity() {
     private var followButton: TextView? = null
     private var ownerMetaView: TextView? = null
     private val actionCountViews = HashMap<Int, TextView>()
-    private val actionIconViews = HashMap<Int, TextView>()
+    private val actionIconViews = HashMap<Int, VideoActionIconView>()
     private var relationState = VideoRelationState()
     private var ownerStats = VideoOwnerStats()
     private var ownerRelation = VideoOwnerRelation()
@@ -665,7 +665,6 @@ class VideoDetailActivity : FragmentActivity() {
             (if (relationState.watchLater) "已添加" else "再看") to "",
             "分享" to compact(currentShareCount),
         )
-        val actionGlyphs = listOf("♡", "⌄", "B", "☆", "↓", "◷", "↗")
         actionLabels.forEachIndexed { index, item ->
             val cell = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -678,8 +677,9 @@ class VideoDetailActivity : FragmentActivity() {
                     true
                 }
             }
-            val glyph = label(actionGlyphs[index], 19f, false, actionColor(index)).apply {
-                gravity = Gravity.CENTER
+            val glyph = VideoActionIconView(this, index).apply {
+                setIconState(actionColor(index), isActionSelected(index))
+                contentDescription = item.first
             }
             val value = label(item.second.ifBlank { item.first }, 10f, false, secondaryColor()).apply {
                 gravity = Gravity.CENTER
@@ -979,6 +979,15 @@ class VideoDetailActivity : FragmentActivity() {
         }
     }
 
+    private fun isActionSelected(index: Int): Boolean = when (index) {
+        0 -> relationState.liked
+        1 -> relationState.disliked
+        2 -> relationState.coinCount > 0
+        3 -> relationState.favorited
+        5 -> relationState.watchLater
+        else -> false
+    }
+
     private fun actionColor(index: Int): Int {
         val selected = when (index) {
             0 -> relationState.liked
@@ -992,11 +1001,9 @@ class VideoDetailActivity : FragmentActivity() {
     }
 
     private fun updateActionViews(video: VideoDetail) {
-        actionIconViews[0]?.setTextColor(actionColor(0))
-        actionIconViews[1]?.setTextColor(actionColor(1))
-        actionIconViews[2]?.setTextColor(actionColor(2))
-        actionIconViews[3]?.setTextColor(actionColor(3))
-        actionIconViews[5]?.setTextColor(actionColor(5))
+        actionIconViews.forEach { (index, icon) ->
+            icon.setIconState(actionColor(index), isActionSelected(index))
+        }
         actionCountViews[0]?.text = compact(currentLikeCount)
         actionCountViews[1]?.text = if (relationState.disliked) "已点踩" else "点踩"
         actionCountViews[2]?.text = compact(currentCoinCount)
@@ -2362,6 +2369,135 @@ private class DetailPagerAdapter(
     }
 
     override fun getItemCount(): Int = pageFactories.size
+}
+
+
+/** Crisp, scalable native vector-like icons for the UGC action row. */
+private class VideoActionIconView(
+    context: Context,
+    private val kind: Int,
+) : View(context) {
+    private val density = resources.displayMetrics.density
+    private val stroke = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.STROKE
+        strokeWidth = 1.8f
+        strokeCap = android.graphics.Paint.Cap.ROUND
+        strokeJoin = android.graphics.Paint.Join.ROUND
+    }
+    private val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.FILL
+    }
+    private var tint = 0xff888888.toInt()
+    private var selected = false
+
+    fun setIconState(color: Int, isSelected: Boolean) {
+        if (tint == color && selected == isSelected) return
+        tint = color
+        selected = isSelected
+        invalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val side = minOf(width, height).coerceAtLeast(1).toFloat()
+        val scale = side / 24f
+        val left = (width - side) / 2f
+        val top = (height - side) / 2f
+        canvas.save()
+        canvas.translate(left, top)
+        canvas.scale(scale, scale)
+        stroke.color = tint
+        fill.color = tint
+        stroke.strokeWidth = 1.8f
+
+        when (kind) {
+            0 -> drawThumb(canvas, down = false)
+            1 -> drawThumb(canvas, down = true)
+            2 -> drawCoin(canvas)
+            3 -> drawStar(canvas)
+            4 -> drawDownload(canvas)
+            5 -> drawClock(canvas)
+            else -> drawShare(canvas)
+        }
+        canvas.restore()
+    }
+
+    private fun drawThumb(canvas: Canvas, down: Boolean) {
+        val path = android.graphics.Path().apply {
+            moveTo(8f, 10f)
+            lineTo(11f, 7f)
+            cubicTo(12.2f, 5.6f, 12.7f, 3.3f, 13.1f, 2.5f)
+            cubicTo(13.4f, 1.2f, 15.7f, 1.2f, 16.1f, 2.8f)
+            cubicTo(16.4f, 4.1f, 15.3f, 7.1f, 14.6f, 9f)
+            lineTo(19.5f, 9f)
+            cubicTo(21.2f, 9f, 22.2f, 10.4f, 21.7f, 12f)
+            lineTo(19.7f, 19.2f)
+            cubicTo(19.3f, 20.5f, 18.4f, 21.2f, 17f, 21.2f)
+            lineTo(8f, 21.2f)
+            close()
+        }
+        canvas.save()
+        if (down) canvas.scale(1f, -1f, 12f, 12f)
+        if (selected) canvas.drawPath(path, fill) else canvas.drawPath(path, stroke)
+        canvas.drawRoundRect(2.4f, 10f, 6.6f, 21.2f, 1.1f, 1.1f, stroke)
+        canvas.restore()
+    }
+
+    private fun drawCoin(canvas: Canvas) {
+        canvas.drawCircle(12f, 12f, 9.1f, stroke)
+        val text = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = tint
+            textSize = 12f
+            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
+            textAlign = android.graphics.Paint.Align.CENTER
+        }
+        val baseline = 12f - (text.ascent() + text.descent()) / 2f
+        canvas.drawText("B", 12f, baseline, text)
+    }
+
+    private fun drawStar(canvas: Canvas) {
+        val path = android.graphics.Path()
+        for (i in 0 until 10) {
+            val angle = Math.PI * (-0.5 + i * 0.1)
+            val radius = if (i % 2 == 0) 10.2f else 4.7f
+            val x = 12f + kotlin.math.cos(angle).toFloat() * radius
+            val y = 12f + kotlin.math.sin(angle).toFloat() * radius
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        if (selected) canvas.drawPath(path, fill) else canvas.drawPath(path, stroke)
+    }
+
+    private fun drawDownload(canvas: Canvas) {
+        canvas.drawLine(12f, 2.5f, 12f, 15f, stroke)
+        canvas.drawLine(7.4f, 10.8f, 12f, 15.5f, stroke)
+        canvas.drawLine(16.6f, 10.8f, 12f, 15.5f, stroke)
+        canvas.drawLine(4f, 17.5f, 4f, 21f, stroke)
+        canvas.drawLine(4f, 21f, 20f, 21f, stroke)
+        canvas.drawLine(20f, 21f, 20f, 17.5f, stroke)
+    }
+
+    private fun drawClock(canvas: Canvas) {
+        canvas.drawCircle(12f, 12f, 9.2f, stroke)
+        canvas.drawLine(12f, 6.5f, 12f, 12f, stroke)
+        canvas.drawLine(12f, 12f, 16.2f, 14.3f, stroke)
+    }
+
+    private fun drawShare(canvas: Canvas) {
+        val path = android.graphics.Path().apply {
+            moveTo(5f, 12f)
+            cubicTo(5f, 8.5f, 8.8f, 8.4f, 12.2f, 6.7f)
+            lineTo(17.3f, 4.2f)
+            moveTo(13.2f, 3.7f)
+            lineTo(17.6f, 4.1f)
+            lineTo(17.1f, 8.5f)
+            moveTo(5f, 12f)
+            lineTo(5f, 19f)
+            cubicTo(5f, 20.5f, 6f, 21f, 7.4f, 21f)
+            lineTo(18.5f, 21f)
+        }
+        canvas.drawPath(path, stroke)
+    }
 }
 
 private class DetailPageHolder(view: View) : RecyclerView.ViewHolder(view)
