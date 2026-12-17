@@ -648,6 +648,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       'buffering': _buffering,
       'positionMs': _positionMs,
       'durationMs': _durationMs,
+      'playbackRate': _player?.state.rate ?? _playbackRate,
     });
   }
 
