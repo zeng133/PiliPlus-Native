@@ -2444,12 +2444,13 @@ private class VideoActionIconView(
                 textSize = 19f
             }
             3 -> {
-                typeface = PiliPlusIconFont.custom(context)
-                text = PiliPlusIconFont.glyph(
-                    if (isSelected) PiliPlusIconFont.STAR_FAVORITE_SOLID
-                    else PiliPlusIconFont.STAR_FAVORITE_LINE
-                )
-                textSize = 23f
+                typeface = if (isSelected) {
+                    PiliPlusIconFont.awesome(context)
+                } else {
+                    PiliPlusIconFont.regular(context)
+                }
+                text = PiliPlusIconFont.glyph(0xf005)
+                textSize = 22f
             }
             4 -> {
                 typeface = PiliPlusIconFont.custom(context)
@@ -2457,9 +2458,13 @@ private class VideoActionIconView(
                 textSize = 23f
             }
             5 -> {
-                typeface = PiliPlusIconFont.custom(context)
-                text = PiliPlusIconFont.glyph(PiliPlusIconFont.WATCH_LATER_OUTLINED)
-                textSize = 23f
+                typeface = if (isSelected) {
+                    PiliPlusIconFont.awesome(context)
+                } else {
+                    PiliPlusIconFont.regular(context)
+                }
+                text = PiliPlusIconFont.glyph(0xf017)
+                textSize = 22f
             }
             else -> {
                 typeface = PiliPlusIconFont.awesome(context)

@@ -7,6 +7,7 @@ import android.graphics.Typeface
 internal object PiliPlusIconFont {
     @Volatile private var customTypeface: Typeface? = null
     @Volatile private var awesomeTypeface: Typeface? = null
+    @Volatile private var regularTypeface: Typeface? = null
 
     fun custom(context: Context): Typeface =
         customTypeface ?: synchronized(this) {
@@ -22,6 +23,14 @@ internal object PiliPlusIconFont {
                 context.applicationContext.assets,
                 "fonts/fa-solid-900.ttf",
             ).also { awesomeTypeface = it }
+        }
+
+    fun regular(context: Context): Typeface =
+        regularTypeface ?: synchronized(this) {
+            regularTypeface ?: Typeface.createFromAsset(
+                context.applicationContext.assets,
+                "fonts/fa-regular-400.ttf",
+            ).also { regularTypeface = it }
         }
 
     fun glyph(codePoint: Int): String = String(Character.toChars(codePoint))
