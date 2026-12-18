@@ -248,7 +248,7 @@ class VideoDetailActivity : FragmentActivity() {
                 override fun onAudioTracks() = showMpvTrackDialog("audio")
                 override fun onCast() = toast("投屏功能尚未迁移")
                 override fun onToggleDanmaku(enabled: Boolean) {
-                    setDanmakuEnabled(enabled)
+                    syncDanmakuEnabledFromPlayer(enabled)
                 }
                 override fun onPictureInPicture() = enterPictureInPicture()
                 override fun onEpisodes() {
@@ -280,10 +280,13 @@ class VideoDetailActivity : FragmentActivity() {
         // Native Material TabLayout is coupled to ViewPager2 using TabLayoutMediator.
         // The source PiliPlus uses TabBar/TabBarView with spring page physics; the
         // Android version uses the native pager's paging touch slop and elastic indicator.
-        val tabsHost = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        // Original PlayerTabBarLayout reserves a fixed 56dp send button and
+        // a 38dp danmaku button at the right edge. Keep the tab strip anchored
+        // left and cap it at 96dp per tab instead of appending actions after
+        // the variable-width tab labels.
+        val tabsHost = FrameLayout(this).apply {
             setBackgroundColor(bgColor())
+            clipChildren = false
         }
         detailTabsHostView = tabsHost
         detailTabLayout = TabLayout(this).apply {
@@ -296,12 +299,19 @@ class VideoDetailActivity : FragmentActivity() {
             setSelectedTabIndicatorColor(0xff00a1d6.toInt())
             setSelectedTabIndicatorHeight(dp(2))
             setTabIndicatorFullWidth(false)
-            setTabIndicatorAnimationMode(TabLayout.INDICATOR_ANIMATION_MODE_LINEAR)
+            setTabIndicatorAnimationMode(TabLayout.INDICATOR_ANIMATION_MODE_ELASTIC)
             setTabRippleColor(android.content.res.ColorStateList.valueOf(0x2600a1d6))
             setBackgroundColor(bgColor())
             setPadding(0, 0, 0, 0)
         }
-        tabsHost.addView(detailTabLayout, LinearLayout.LayoutParams(-2, dp(45)))
+        val tabStripWidth = minOf(
+            dp(96 * 2),
+            (resources.displayMetrics.widthPixels - dp(108)).coerceAtLeast(0),
+        )
+        tabsHost.addView(
+            detailTabLayout,
+            FrameLayout.LayoutParams(tabStripWidth, dp(45), Gravity.START or Gravity.CENTER_VERTICAL),
+        )
 
         val shootDanmaku = TextView(this).apply {
             text = "发弹幕"
@@ -316,7 +326,9 @@ class VideoDetailActivity : FragmentActivity() {
         }
         tabsHost.addView(
             shootDanmaku,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(45)),
+            FrameLayout.LayoutParams(dp(56), dp(32), Gravity.END or Gravity.CENTER_VERTICAL).apply {
+                rightMargin = dp(52) // 38dp switch + 14dp outer inset
+            },
         )
 
         danmakuToggleButton = FrameLayout(this).apply {
@@ -349,7 +361,12 @@ class VideoDetailActivity : FragmentActivity() {
             contentDescription = "关闭弹幕"
             setOnClickListener { setDanmakuEnabled(!danmakuEnabled) }
         }
-        tabsHost.addView(danmakuToggleButton, LinearLayout.LayoutParams(dp(38), dp(45)))
+        tabsHost.addView(
+            danmakuToggleButton,
+            FrameLayout.LayoutParams(dp(38), dp(38), Gravity.END or Gravity.CENTER_VERTICAL).apply {
+                rightMargin = dp(14)
+            },
+        )
         appBarLayout.addView(tabsHost, AppBarLayout.LayoutParams(-1, dp(45)))
         root.addView(appBarLayout, CoordinatorLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
 
@@ -396,10 +413,10 @@ class VideoDetailActivity : FragmentActivity() {
         }
 
         detailPager = ViewPager2(this).apply {
+            // Match LoginActivity: use ViewPager2's stock Android gesture
+            // arbitration, RecyclerView fling, and snap animation.
             orientation = ViewPager2.ORIENTATION_HORIZONTAL
-            isUserInputEnabled = true
             offscreenPageLimit = 1
-            overScrollMode = View.OVER_SCROLL_NEVER
             adapter = DetailPagerAdapter(
                 listOf(
                     { introScrollView },
@@ -419,16 +436,9 @@ class VideoDetailActivity : FragmentActivity() {
                 else -> ""
             }
         }.attach()
-        // Keep vertical nested scrolling for CoordinatorLayout, while the
-        // pager's horizontal gesture uses Android's paging touch slop.
-        (detailPager.getChildAt(0) as? RecyclerView)?.apply {
-            // Standard ViewPager2 paging slop and RecyclerView fling/snap are
-            // retained; no custom page transformer or translation animation.
-            isNestedScrollingEnabled = true
-            setScrollingTouchSlop(RecyclerView.TOUCH_SLOP_PAGING)
-            overScrollMode = View.OVER_SCROLL_NEVER
-            itemAnimator = null
-        }
+        // Do not install a PageTransformer or replace the internal RecyclerView
+        // scroll physics. This is the same stock ViewPager2 gesture/animation
+        // stack used by the native multi-page login screen.
         root.addView(
             detailPager,
             CoordinatorLayout.LayoutParams(-1, -1).apply {
@@ -545,9 +555,16 @@ class VideoDetailActivity : FragmentActivity() {
         }
     }
 
+    /** Called by the detail-page switch; the player bridge propagates this to Flutter. */
     private fun setDanmakuEnabled(enabled: Boolean) {
         danmakuEnabled = enabled
         if (::playerView.isInitialized) playerView.setDanmakuEnabled(enabled)
+        updateDanmakuToggleButton()
+    }
+
+    /** Called when the Flutter player's own switch has already changed player state. */
+    private fun syncDanmakuEnabledFromPlayer(enabled: Boolean) {
+        danmakuEnabled = enabled
         updateDanmakuToggleButton()
     }
 

@@ -165,8 +165,11 @@ class SearchActivity : Activity() {
             includeFontPadding = false
             inputType = android.text.InputType.TYPE_CLASS_TEXT
             imeOptions = EditorInfo.IME_ACTION_SEARCH
-            setPadding(dp(4), 0, dp(4), 0)
-            background = null
+            setPadding(dp(12), 0, dp(8), 0)
+            background = GradientDrawable().apply {
+                cornerRadius = dp(22).toFloat()
+                setColor(surfaceColor())
+            }
         }
         toolbar.addView(keywordInput, LinearLayout.LayoutParams(0, dp(48), 1f))
         clearButton = TextView(this).apply {
@@ -351,6 +354,8 @@ class SearchActivity : Activity() {
             }
         }
 
+        // Match original lib/pages/search/view.dart portrait sliver order:
+        // trending keywords, then search history, then recommended discoveries.
         if (query.isBlank()) {
             keywordSection("大家都在搜", trending, true)
         }

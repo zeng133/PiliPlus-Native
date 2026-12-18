@@ -379,12 +379,10 @@ class FlutterPlaybackView @JvmOverloads constructor(
             "cast" -> { listener?.onCast(); result.success(null) }
             "toggleDanmaku" -> {
                 val enabled = call.arguments as? Boolean ?: !danmakuEnabledState
-                danmakuEnabledState = enabled
-                main.post {
-                    if (!released.get()) danmakuOverlay.setDanmakuEnabled(enabled)
-                }
-                // Notify the host page so its tab-bar toggle is rendered from
-                // the exact same value as the player's on-screen toggle.
+                applyDanmakuState(enabled)
+                AppDiagnostics.log("DANMAKU_STATE", "source=player enabled=$enabled")
+                // The Flutter switch has already changed locally. Notify the
+                // Android tab switch without echoing the same state back.
                 listener?.onToggleDanmaku(enabled)
                 result.success(null)
             }
@@ -443,10 +441,27 @@ class FlutterPlaybackView @JvmOverloads constructor(
         if (released.get() && !allowWhenReleased) return
         val command = HostCommand(method, arguments)
         val count = synchronized(commandLock) {
+            // Danmaku is a state, not an event stream. When UI toggles are
+            // tapped quickly, discard stale pending values and deliver only
+            // the newest state to Flutter.
+            if (method == "hostSetDanmakuEnabled") {
+                val iterator = commandQueue.iterator()
+                while (iterator.hasNext()) {
+                    if (iterator.next().method == method) iterator.remove()
+                }
+            }
             commandQueue.addLast(command)
             commandQueue.size
         }
         AppDiagnostics.log("FLUTTER_COMMAND", "queued method=$method queueSize=$count")
+    }
+
+    private fun applyDanmakuState(enabled: Boolean) {
+        danmakuEnabledState = enabled
+        val update = Runnable {
+            if (!released.get()) danmakuOverlay.setDanmakuEnabled(enabled)
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) update.run() else main.post(update)
     }
 
     private fun parseTracks(value: Any?, type: String): List<Track> {
@@ -548,8 +563,8 @@ class FlutterPlaybackView @JvmOverloads constructor(
 
     fun setDanmakuEnabled(enabled: Boolean) {
         if (released.get()) return
-        danmakuEnabledState = enabled
-        main.post { if (!released.get()) danmakuOverlay.setDanmakuEnabled(enabled) }
+        applyDanmakuState(enabled)
+        AppDiagnostics.log("DANMAKU_STATE", "source=native enabled=$enabled")
         sendToFlutter("hostSetDanmakuEnabled", enabled)
     }
 
