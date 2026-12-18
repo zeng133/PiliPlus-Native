@@ -781,7 +781,6 @@ class MainActivity : Activity() {
         (mine.parent as? android.view.ViewGroup)?.removeView(mine)
         contentContainer.removeAllViews()
         contentContainer.addView(mine, FrameLayout.LayoutParams(-1, -1))
-        mine.setDiagnosticsEnabled(AppDiagnostics.isEnabled())
         val accountId = sessions.activeAccountId()
         if (accountId.isNullOrBlank()) {
             refreshMineIfNeeded()

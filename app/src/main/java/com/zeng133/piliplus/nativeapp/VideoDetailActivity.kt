@@ -301,7 +301,7 @@ class VideoDetailActivity : FragmentActivity() {
             orientation = LinearLayout.VERTICAL
             addView(introTabButton, LinearLayout.LayoutParams(-1, -1))
         }
-        tabs.addView(introTab, LinearLayout.LayoutParams(dp(80), dp(45)))
+        tabs.addView(introTab, LinearLayout.LayoutParams(dp(96), dp(45)))
         commentsTabButton = label("评论", 13f, false, secondaryColor()).apply {
             gravity = Gravity.CENTER
             includeFontPadding = false
@@ -315,7 +315,7 @@ class VideoDetailActivity : FragmentActivity() {
             orientation = LinearLayout.VERTICAL
             addView(commentsTabButton, LinearLayout.LayoutParams(-1, -1))
         }
-        tabs.addView(commentsTab, LinearLayout.LayoutParams(dp(80), dp(45)))
+        tabs.addView(commentsTab, LinearLayout.LayoutParams(dp(96), dp(45)))
         tabs.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         val shootDanmaku = TextView(this).apply {
             text = "发弹幕"
@@ -368,7 +368,7 @@ class VideoDetailActivity : FragmentActivity() {
         }
         tabsHost.addView(
             detailTabIndicator,
-            FrameLayout.LayoutParams(dp(80), dp(2), Gravity.BOTTOM or Gravity.START).apply {
+            FrameLayout.LayoutParams(dp(96), dp(2), Gravity.BOTTOM or Gravity.START).apply {
                 leftMargin = dp(12)
             },
         )
@@ -1454,7 +1454,7 @@ class VideoDetailActivity : FragmentActivity() {
         val progress = rawProgress.coerceIn(0f, 1f)
         // Keep a fixed width: only translation changes during dragging,
         // so the tab row never remeasures on each ViewPager2 scroll frame.
-        detailTabIndicator.translationX = 80f * resources.displayMetrics.density * progress
+        detailTabIndicator.translationX = 96f * resources.displayMetrics.density * progress
         detailTabIndicator.setBackgroundColor(0xff00a1d6.toInt())
 
         introTabButton.setTextColor(blendColor(textColor(), secondaryColor(), progress))
