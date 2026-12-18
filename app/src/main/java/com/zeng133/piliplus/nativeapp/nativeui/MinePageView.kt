@@ -146,7 +146,8 @@ class MinePageView(
         name.setTextColor(primary())
         name.maxLines = 1
         name.ellipsize = android.text.TextUtils.TruncateAt.END
-        nameRow.addView(name, LinearLayout.LayoutParams(0, -2, 1f))
+        name.maxWidth = dp(220)
+        nameRow.addView(name, LinearLayout.LayoutParams(-2, -2))
         levelBadge.textSize = 9f
         levelBadge.typeface = Typeface.DEFAULT_BOLD
         levelBadge.setTextColor(Color.WHITE)
