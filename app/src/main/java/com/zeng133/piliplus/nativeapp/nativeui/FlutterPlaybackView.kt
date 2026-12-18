@@ -92,6 +92,9 @@ class FlutterPlaybackView @JvmOverloads constructor(
     private data class HostCommand(val method: String, val arguments: Any?)
     private val commandLock = Any()
     private val commandQueue = ArrayDeque<HostCommand>()
+    // Dart keeps one pollCommand call pending; complete it immediately when
+    // the next native command arrives instead of making Dart poll every 200ms.
+    private var pendingPollResult: MethodChannel.Result? = null
     private val tracks = LinkedHashMap<String, List<Track>>()
     private val destroyFallback = Runnable { destroyEngine() }
 
@@ -408,28 +411,43 @@ class FlutterPlaybackView @JvmOverloads constructor(
             result.notImplemented()
             return
         }
+        var shouldWait = false
         val queued = synchronized(commandLock) {
-            if (commandQueue.isEmpty()) null else commandQueue.removeFirst()
+            if (commandQueue.isNotEmpty()) {
+                commandQueue.removeFirst()
+            } else if (pendingPollResult == null) {
+                // Keep the platform result open until enqueueHostCommand has
+                // something to deliver. The Dart loop has exactly one poll
+                // in flight, so there is no timer/polling churn.
+                pendingPollResult = result
+                shouldWait = true
+                null
+            } else {
+                null
+            }
         }
-        if (queued != null) {
+        if (shouldWait) {
+            AppDiagnostics.log("FLUTTER_COMMAND", "pollCommand suspended; awaiting native command")
+            return
+        }
+        if (queued == null) {
+            // Defensive response for an unexpected concurrent second poll.
+            result.success(null)
+            return
+        }
+        AppDiagnostics.log(
+            "FLUTTER_COMMAND",
+            "pollCommand received command=${queued.method} on ${Thread.currentThread().name}"
+        )
+        runCatching {
+            result.success(mapOf("method" to queued.method, "arguments" to queued.arguments))
             AppDiagnostics.log(
                 "FLUTTER_COMMAND",
-                "pollCommand received command=${queued.method} on ${Thread.currentThread().name}"
+                "pollCommand response submitted for ${queued.method} on ${Thread.currentThread().name}"
             )
-        }
-        runCatching {
-            result.success(
-                queued?.let { mapOf("method" to it.method, "arguments" to it.arguments) }
-            )
-            if (queued != null) {
-                AppDiagnostics.log(
-                    "FLUTTER_COMMAND",
-                    "pollCommand response submitted for ${queued.method} on ${Thread.currentThread().name}"
-                )
-            }
         }.onFailure {
             AppDiagnostics.log("FLUTTER_COMMAND", "pollCommand response failed", it)
-            if (queued != null) synchronized(commandLock) { commandQueue.addFirst(queued) }
+            synchronized(commandLock) { commandQueue.addFirst(queued) }
         }
     }
 
@@ -440,6 +458,7 @@ class FlutterPlaybackView @JvmOverloads constructor(
     ) {
         if (released.get() && !allowWhenReleased) return
         val command = HostCommand(method, arguments)
+        var waitingPoll: MethodChannel.Result? = null
         val count = synchronized(commandLock) {
             // Danmaku is a state, not an event stream. When UI toggles are
             // tapped quickly, discard stale pending values and deliver only
@@ -450,10 +469,23 @@ class FlutterPlaybackView @JvmOverloads constructor(
                     if (iterator.next().method == method) iterator.remove()
                 }
             }
-            commandQueue.addLast(command)
+            waitingPoll = pendingPollResult
+            pendingPollResult = null
+            if (waitingPoll == null) commandQueue.addLast(command)
             commandQueue.size
         }
-        AppDiagnostics.log("FLUTTER_COMMAND", "queued method=$method queueSize=$count")
+        val pending = waitingPoll
+        if (pending != null) {
+            AppDiagnostics.log("FLUTTER_COMMAND", "delivering method=$method directly to waiting Dart poll")
+            runCatching {
+                pending.success(mapOf("method" to method, "arguments" to arguments))
+            }.onFailure {
+                AppDiagnostics.log("FLUTTER_COMMAND", "waiting poll delivery failed method=$method", it)
+                synchronized(commandLock) { commandQueue.addFirst(command) }
+            }
+        } else {
+            AppDiagnostics.log("FLUTTER_COMMAND", "queued method=$method queueSize=$count")
+        }
     }
 
     private fun applyDanmakuState(enabled: Boolean) {
@@ -589,7 +621,11 @@ class FlutterPlaybackView @JvmOverloads constructor(
     private fun destroyEngine() {
         AppDiagnostics.log("FLUTTER_BRIDGE", "destroyEngine begin")
         main.removeCallbacks(destroyFallback)
-        synchronized(commandLock) { commandQueue.clear() }
+        val pendingPoll = synchronized(commandLock) {
+            commandQueue.clear()
+            pendingPollResult.also { pendingPollResult = null }
+        }
+        runCatching { pendingPoll?.success(null) }
         runCatching { commandChannel?.setMethodCallHandler(null) }
         commandChannel = null
         runCatching { channel?.setMethodCallHandler(null) }
