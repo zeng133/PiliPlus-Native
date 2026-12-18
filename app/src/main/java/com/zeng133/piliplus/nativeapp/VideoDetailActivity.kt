@@ -2424,6 +2424,12 @@ private class VideoActionIconView(
     context: Context,
     private val kind: Int,
 ) : TextView(context) {
+    private val density = resources.displayMetrics.density
+    private val coinOutline = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.STROKE
+        strokeWidth = 1.5f * density
+    }
+
     init {
         gravity = Gravity.CENTER
         includeFontPadding = false
@@ -2434,21 +2440,31 @@ private class VideoActionIconView(
 
     fun setIconState(color: Int, isSelected: Boolean) {
         setTextColor(color)
+        coinOutline.color = color
         when (kind) {
             0 -> {
-                typeface = PiliPlusIconFont.awesome(context)
+                typeface = if (isSelected) {
+                    PiliPlusIconFont.awesome(context)
+                } else {
+                    PiliPlusIconFont.regular(context)
+                }
                 text = PiliPlusIconFont.glyph(0xf164)
                 textSize = 22f
             }
             1 -> {
-                typeface = PiliPlusIconFont.awesome(context)
+                typeface = if (isSelected) {
+                    PiliPlusIconFont.awesome(context)
+                } else {
+                    PiliPlusIconFont.regular(context)
+                }
                 text = PiliPlusIconFont.glyph(0xf165)
                 textSize = 22f
             }
             2 -> {
                 typeface = Typeface.create("sans-serif", Typeface.BOLD)
                 text = "B"
-                textSize = 19f
+                textSize = 12f
+                invalidate()
             }
             3 -> {
                 typeface = if (isSelected) {
@@ -2479,6 +2495,14 @@ private class VideoActionIconView(
                 textSize = 22f
             }
         }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        if (kind == 2) {
+            val radius = minOf(9f * density, height / 2f - density).coerceAtLeast(1f)
+            canvas.drawCircle(width / 2f, height / 2f, radius, coinOutline)
+        }
+        super.onDraw(canvas)
     }
 }
 
