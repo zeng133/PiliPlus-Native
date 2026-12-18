@@ -6,6 +6,8 @@ import androidx.core.widget.NestedScrollView
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.appbar.AppBarLayout
+import com.google.android.material.tabs.TabLayout
+import com.google.android.material.tabs.TabLayoutMediator
 import android.app.AlertDialog
 import android.app.PictureInPictureParams
 import android.content.res.Configuration
@@ -73,15 +75,13 @@ class VideoDetailActivity : FragmentActivity() {
     private lateinit var playerContainer: FrameLayout
     private lateinit var detailTabsHostView: View
     private lateinit var detailPager: ViewPager2
+    private lateinit var detailTabLayout: TabLayout
     private lateinit var introScrollView: NestedScrollView
     private lateinit var commentsScrollView: NestedScrollView
     private lateinit var content: LinearLayout
     private lateinit var introPage: LinearLayout
     private lateinit var commentsPage: LinearLayout
     private lateinit var commentsContent: LinearLayout
-    private lateinit var introTabButton: TextView
-    private lateinit var commentsTabButton: TextView
-    private lateinit var detailTabIndicator: View
     private lateinit var danmakuToggleButton: FrameLayout
     private lateinit var danmakuToggleLabel: TextView
     private lateinit var danmakuDisabledMark: TextView
@@ -276,59 +276,46 @@ class VideoDetailActivity : FragmentActivity() {
             },
         )
 
-        // Tabs share a single indicator overlay, separate from their layout.
-        // ViewPager2 can drive it continuously without resizing tab children.
-        val tabsHost = FrameLayout(this).apply {
-            clipChildren = false
-            clipToPadding = false
-            setBackgroundColor(bgColor())
-        }
-        val tabs = LinearLayout(this).apply {
+        // Native Material TabLayout is coupled to ViewPager2 using TabLayoutMediator.
+        // The source PiliPlus uses TabBar/TabBarView with spring page physics; the
+        // Android version uses the native pager's paging touch slop and elastic indicator.
+        val tabsHost = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), 0, dp(12), 0)
             setBackgroundColor(bgColor())
         }
         detailTabsHostView = tabsHost
-        introTabButton = label("简介", 13f, false, textColor()).apply {
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-            isSingleLine = true
-            setPadding(dp(4), 0, dp(4), 0)
-            setOnClickListener { setDetailTab(0) }
+        detailTabLayout = TabLayout(this).apply {
+            tabMode = TabLayout.MODE_SCROLLABLE
+            tabGravity = TabLayout.GRAVITY_START
+            setTabMinWidth(dp(96))
+            setTabMaxWidth(dp(96))
+            setTabTextColors(secondaryColor(), textColor())
+            setSelectedTabIndicatorColor(0xff00a1d6.toInt())
+            setSelectedTabIndicatorHeight(dp(2))
+            setTabIndicatorAnimationMode(TabLayout.INDICATOR_ANIMATION_MODE_ELASTIC)
+            setTabRippleColor(android.content.res.ColorStateList.valueOf(0x2600a1d6))
+            setBackgroundColor(bgColor())
+            setPadding(0, 0, 0, 0)
         }
-        val introTab = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(introTabButton, LinearLayout.LayoutParams(-1, -1))
-        }
-        tabs.addView(introTab, LinearLayout.LayoutParams(dp(96), dp(45)))
-        commentsTabButton = label("评论", 13f, false, secondaryColor()).apply {
-            gravity = Gravity.CENTER
-            includeFontPadding = false
-            isSingleLine = true
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(dp(4), 0, dp(4), 0)
-            setOnClickListener { setDetailTab(1) }
-        }
-        val commentsTab = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(commentsTabButton, LinearLayout.LayoutParams(-1, -1))
-        }
-        tabs.addView(commentsTab, LinearLayout.LayoutParams(dp(96), dp(45)))
-        tabs.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        tabsHost.addView(detailTabLayout, LinearLayout.LayoutParams(0, dp(45), 1f))
+
         val shootDanmaku = TextView(this).apply {
             text = "发弹幕"
             textSize = 12f
             gravity = Gravity.CENTER
             setTextColor(secondaryColor())
             setPadding(dp(10), 0, dp(4), 0)
+            background = selectableItemBackgroundBorderless()
+            isClickable = true
+            isFocusable = true
             setOnClickListener { showDanmakuComposer() }
         }
-        tabs.addView(shootDanmaku, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.WRAP_CONTENT,
-            dp(45),
-        ))
+        tabsHost.addView(
+            shootDanmaku,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(45)),
+        )
+
         danmakuToggleButton = FrameLayout(this).apply {
             isClickable = true
             isFocusable = true
@@ -359,19 +346,7 @@ class VideoDetailActivity : FragmentActivity() {
             contentDescription = "关闭弹幕"
             setOnClickListener { setDanmakuEnabled(!danmakuEnabled) }
         }
-        tabs.addView(danmakuToggleButton, LinearLayout.LayoutParams(dp(38), dp(45)))
-        tabsHost.addView(tabs, FrameLayout.LayoutParams(-1, -1))
-        detailTabIndicator = View(this).apply {
-            setBackgroundColor(0xff00a1d6.toInt())
-            isClickable = false
-            isFocusable = false
-        }
-        tabsHost.addView(
-            detailTabIndicator,
-            FrameLayout.LayoutParams(dp(96), dp(2), Gravity.BOTTOM or Gravity.START).apply {
-                leftMargin = dp(12)
-            },
-        )
+        tabsHost.addView(danmakuToggleButton, LinearLayout.LayoutParams(dp(38), dp(45)))
         appBarLayout.addView(tabsHost, AppBarLayout.LayoutParams(-1, dp(45)))
         root.addView(appBarLayout, CoordinatorLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
 
@@ -429,20 +404,27 @@ class VideoDetailActivity : FragmentActivity() {
                 ),
             )
             registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
-                override fun onPageScrolled(position: Int, positionOffset: Float, positionOffsetPixels: Int) {
-                    // The pager scroll fraction is the only source of indicator
-                    // position. onPageSelected may fire before settling finishes.
-                    updateDetailPagerIndicator((position + positionOffset).coerceIn(0f, 1f))
-                }
-
                 override fun onPageSelected(position: Int) {
                     applyDetailTabState(position)
                 }
             })
         }
-        // ViewPager2 internally uses RecyclerView. Keep nested vertical scroll
-        // enabled so each page can still collapse the AppBarLayout naturally.
-        (detailPager.getChildAt(0) as? RecyclerView)?.isNestedScrollingEnabled = true
+        TabLayoutMediator(detailTabLayout, detailPager) { tab, position ->
+            tab.text = when (position) {
+                0 -> "简介"
+                1 -> commentsTabText()
+                else -> ""
+            }
+        }.attach()
+
+        // Keep vertical nested scrolling for CoordinatorLayout, while the
+        // pager's horizontal gesture uses Android's paging touch slop.
+        (detailPager.getChildAt(0) as? RecyclerView)?.apply {
+            isNestedScrollingEnabled = true
+            setScrollingTouchSlop(RecyclerView.TOUCH_SLOP_PAGING)
+            overScrollMode = View.OVER_SCROLL_NEVER
+            itemAnimator = null
+        }
         root.addView(
             detailPager,
             CoordinatorLayout.LayoutParams(-1, -1).apply {
@@ -748,6 +730,7 @@ class VideoDetailActivity : FragmentActivity() {
                 gravity = Gravity.CENTER
                 isClickable = true
                 isFocusable = true
+                background = selectableItemBackgroundBorderless()
                 setOnClickListener { onDetailAction(index, video) }
                 if (index == 0) setOnLongClickListener {
                     performTriple(video)
@@ -1449,30 +1432,8 @@ class VideoDetailActivity : FragmentActivity() {
         }
     }
 
-    private fun updateDetailPagerIndicator(rawProgress: Float) {
-        if (!::detailTabIndicator.isInitialized) return
-        val progress = rawProgress.coerceIn(0f, 1f)
-        // Keep a fixed width: only translation changes during dragging,
-        // so the tab row never remeasures on each ViewPager2 scroll frame.
-        detailTabIndicator.translationX = 96f * resources.displayMetrics.density * progress
-        detailTabIndicator.setBackgroundColor(0xff00a1d6.toInt())
-
-        introTabButton.setTextColor(blendColor(textColor(), secondaryColor(), progress))
-        commentsTabButton.setTextColor(blendColor(secondaryColor(), textColor(), progress))
-    }
-
-    private fun blendColor(from: Int, to: Int, fraction: Float): Int {
-        val f = fraction.coerceIn(0f, 1f)
-        fun channel(shift: Int): Int {
-            val a = (from shr shift) and 0xff
-            val b = (to shr shift) and 0xff
-            return (a + (b - a) * f).toInt().coerceIn(0, 255)
-        }
-        return (channel(24) shl 24) or
-            (channel(16) shl 16) or
-            (channel(8) shl 8) or
-            channel(0)
-    }
+    private fun commentsTabText(): String =
+        if (commentsTotalCount > 0L) "评论 ${compact(commentsTotalCount)}" else "评论"
 
     private fun setPlayerStatus(message: String) {
         if (!::status.isInitialized) return
@@ -1481,12 +1442,8 @@ class VideoDetailActivity : FragmentActivity() {
     }
 
     private fun updateCommentsTabTitle() {
-        if (!::commentsTabButton.isInitialized) return
-        commentsTabButton.text = if (commentsTotalCount > 0L) {
-            "评论 ${compact(commentsTotalCount)}"
-        } else "评论"
-        commentsTabButton.isSingleLine = true
-        commentsTabButton.maxLines = 1
+        if (!::detailTabLayout.isInitialized) return
+        detailTabLayout.getTabAt(1)?.text = commentsTabText()
     }
 
     private fun renderCommentsSection(video: VideoDetail) {
@@ -2454,131 +2411,61 @@ private class DetailPagerAdapter(
 }
 
 
-/** Crisp, scalable native vector-like icons for the UGC action row. */
+/** Original PiliPlus custom glyphs and Font Awesome glyphs used by its action row. */
 private class VideoActionIconView(
     context: Context,
     private val kind: Int,
-) : View(context) {
-    private val density = resources.displayMetrics.density
-    private val stroke = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-        style = android.graphics.Paint.Style.STROKE
-        strokeWidth = 1.8f
-        strokeCap = android.graphics.Paint.Cap.ROUND
-        strokeJoin = android.graphics.Paint.Join.ROUND
+) : TextView(context) {
+    init {
+        gravity = Gravity.CENTER
+        includeFontPadding = false
+        isClickable = false
+        isFocusable = false
+        textSize = 22f
     }
-    private val fill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-        style = android.graphics.Paint.Style.FILL
-    }
-    private var tint = 0xff888888.toInt()
-    private var selected = false
 
     fun setIconState(color: Int, isSelected: Boolean) {
-        if (tint == color && selected == isSelected) return
-        tint = color
-        selected = isSelected
-        invalidate()
-    }
-
-    override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas)
-        val side = minOf(width, height).coerceAtLeast(1).toFloat()
-        val scale = side / 24f
-        val left = (width - side) / 2f
-        val top = (height - side) / 2f
-        canvas.save()
-        canvas.translate(left, top)
-        canvas.scale(scale, scale)
-        stroke.color = tint
-        fill.color = tint
-        stroke.strokeWidth = 1.8f
-
+        setTextColor(color)
         when (kind) {
-            0 -> drawThumb(canvas, down = false)
-            1 -> drawThumb(canvas, down = true)
-            2 -> drawCoin(canvas)
-            3 -> drawStar(canvas)
-            4 -> drawDownload(canvas)
-            5 -> drawClock(canvas)
-            else -> drawShare(canvas)
+            0 -> {
+                typeface = PiliPlusIconFont.awesome(context)
+                text = PiliPlusIconFont.glyph(0xf164)
+                textSize = 22f
+            }
+            1 -> {
+                typeface = PiliPlusIconFont.awesome(context)
+                text = PiliPlusIconFont.glyph(0xf165)
+                textSize = 22f
+            }
+            2 -> {
+                typeface = Typeface.create("sans-serif", Typeface.BOLD)
+                text = "B"
+                textSize = 19f
+            }
+            3 -> {
+                typeface = PiliPlusIconFont.custom(context)
+                text = PiliPlusIconFont.glyph(
+                    if (isSelected) PiliPlusIconFont.STAR_FAVORITE_SOLID
+                    else PiliPlusIconFont.STAR_FAVORITE_LINE
+                )
+                textSize = 23f
+            }
+            4 -> {
+                typeface = PiliPlusIconFont.custom(context)
+                text = PiliPlusIconFont.glyph(PiliPlusIconFont.DOWNLOAD)
+                textSize = 23f
+            }
+            5 -> {
+                typeface = PiliPlusIconFont.custom(context)
+                text = PiliPlusIconFont.glyph(PiliPlusIconFont.WATCH_LATER_OUTLINED)
+                textSize = 23f
+            }
+            else -> {
+                typeface = PiliPlusIconFont.awesome(context)
+                text = PiliPlusIconFont.glyph(0xf14d)
+                textSize = 22f
+            }
         }
-        canvas.restore()
-    }
-
-    private fun drawThumb(canvas: Canvas, down: Boolean) {
-        val path = android.graphics.Path().apply {
-            moveTo(8f, 10f)
-            lineTo(11f, 7f)
-            cubicTo(12.2f, 5.6f, 12.7f, 3.3f, 13.1f, 2.5f)
-            cubicTo(13.4f, 1.2f, 15.7f, 1.2f, 16.1f, 2.8f)
-            cubicTo(16.4f, 4.1f, 15.3f, 7.1f, 14.6f, 9f)
-            lineTo(19.5f, 9f)
-            cubicTo(21.2f, 9f, 22.2f, 10.4f, 21.7f, 12f)
-            lineTo(19.7f, 19.2f)
-            cubicTo(19.3f, 20.5f, 18.4f, 21.2f, 17f, 21.2f)
-            lineTo(8f, 21.2f)
-            close()
-        }
-        canvas.save()
-        if (down) canvas.scale(1f, -1f, 12f, 12f)
-        if (selected) canvas.drawPath(path, fill) else canvas.drawPath(path, stroke)
-        canvas.drawRoundRect(2.4f, 10f, 6.6f, 21.2f, 1.1f, 1.1f, stroke)
-        canvas.restore()
-    }
-
-    private fun drawCoin(canvas: Canvas) {
-        canvas.drawCircle(12f, 12f, 9.1f, stroke)
-        val text = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = tint
-            textSize = 12f
-            typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.BOLD)
-            textAlign = android.graphics.Paint.Align.CENTER
-        }
-        val baseline = 12f - (text.ascent() + text.descent()) / 2f
-        canvas.drawText("B", 12f, baseline, text)
-    }
-
-    private fun drawStar(canvas: Canvas) {
-        val path = android.graphics.Path()
-        for (i in 0 until 10) {
-            val angle = Math.PI * (-0.5 + i * 0.1)
-            val radius = if (i % 2 == 0) 10.2f else 4.7f
-            val x = 12f + kotlin.math.cos(angle).toFloat() * radius
-            val y = 12f + kotlin.math.sin(angle).toFloat() * radius
-            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-        }
-        path.close()
-        if (selected) canvas.drawPath(path, fill) else canvas.drawPath(path, stroke)
-    }
-
-    private fun drawDownload(canvas: Canvas) {
-        canvas.drawLine(12f, 2.5f, 12f, 15f, stroke)
-        canvas.drawLine(7.4f, 10.8f, 12f, 15.5f, stroke)
-        canvas.drawLine(16.6f, 10.8f, 12f, 15.5f, stroke)
-        canvas.drawLine(4f, 17.5f, 4f, 21f, stroke)
-        canvas.drawLine(4f, 21f, 20f, 21f, stroke)
-        canvas.drawLine(20f, 21f, 20f, 17.5f, stroke)
-    }
-
-    private fun drawClock(canvas: Canvas) {
-        canvas.drawCircle(12f, 12f, 9.2f, stroke)
-        canvas.drawLine(12f, 6.5f, 12f, 12f, stroke)
-        canvas.drawLine(12f, 12f, 16.2f, 14.3f, stroke)
-    }
-
-    private fun drawShare(canvas: Canvas) {
-        val path = android.graphics.Path().apply {
-            moveTo(5f, 12f)
-            cubicTo(5f, 8.5f, 8.8f, 8.4f, 12.2f, 6.7f)
-            lineTo(17.3f, 4.2f)
-            moveTo(13.2f, 3.7f)
-            lineTo(17.6f, 4.1f)
-            lineTo(17.1f, 8.5f)
-            moveTo(5f, 12f)
-            lineTo(5f, 19f)
-            cubicTo(5f, 20.5f, 6f, 21f, 7.4f, 21f)
-            lineTo(18.5f, 21f)
-        }
-        canvas.drawPath(path, stroke)
     }
 }
 
