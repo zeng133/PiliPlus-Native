@@ -87,18 +87,20 @@ class MinePageView(
             setPadding(dp(2), 0, dp(2), dp(4))
         }
         row.addView(View(context), LinearLayout.LayoutParams(0, dp(44), 1f))
-        addHeaderAction(row, "▤", "评论记录", onReplyHistory)
-        addHeaderAction(row, "◉", "无痕模式", onIncognito)
-        addHeaderAction(row, "⇄", "切换账号", onSwitchAccount)
-        addHeaderAction(row, "☼", "切换主题", onTheme)
-        addHeaderAction(row, "⚙", "设置", onSettings)
+        addHeaderAction(row, 0xf086, "评论记录", onReplyHistory)
+        addHeaderAction(row, 0xf21b, "无痕模式", onIncognito)
+        addHeaderAction(row, 0xf2f1, "切换账号", onSwitchAccount)
+        addHeaderAction(row, 0xf185, "切换主题", onTheme)
+        addHeaderAction(row, 0xf013, "设置", onSettings)
         content.addView(row)
     }
 
-    private fun addHeaderAction(parent: LinearLayout, glyph: String, description: String, click: () -> Unit) {
+    private fun addHeaderAction(parent: LinearLayout, glyph: Int, description: String, click: () -> Unit) {
         val item = TextView(context).apply {
-            text = glyph
-            textSize = 23f
+            text = PiliPlusIconFont.glyph(glyph)
+            typeface = PiliPlusIconFont.awesome(context)
+            textSize = 20f
+            includeFontPadding = false
             gravity = Gravity.CENTER
             setTextColor(secondary())
             contentDescription = description
@@ -207,7 +209,7 @@ class MinePageView(
         addStat(row, dynamicCount, "动态")
         addStat(row, followingCount, "关注")
         addStat(row, followerCount, "粉丝")
-        content.addView(row)
+        content.addView(row, LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun addStat(parent: LinearLayout, value: TextView, label: String) {
@@ -233,17 +235,17 @@ class MinePageView(
 
     private fun buildShortcuts() {
         val grid = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-        addShortcut(grid, "⇩", "离线缓存") {
+        addShortcut(grid, PiliPlusIconFont.FOLDER_DOWNLOAD_OUTLINE, "离线缓存") {
             Toast.makeText(context, "离线缓存功能正在迁移", Toast.LENGTH_SHORT).show()
         }
-        addShortcut(grid, "◷", "观看记录", onHistory)
-        addShortcut(grid, "▤", "我的订阅", onSubscriptions)
-        addShortcut(grid, "◷", "稍后再看", onWatchLater)
+        addShortcut(grid, PiliPlusIconFont.HISTORY, "观看记录", onHistory)
+        addShortcut(grid, PiliPlusIconFont.SUBSCRIPTIONS_OUTLINED, "我的订阅", onSubscriptions)
+        addShortcut(grid, PiliPlusIconFont.WATCH_LATER_OUTLINED, "稍后再看", onWatchLater)
         content.addView(grid, LinearLayout.LayoutParams(-1, dp(80)))
         content.addView(separator())
     }
 
-    private fun addShortcut(parent: LinearLayout, glyph: String, title: String, click: () -> Unit) {
+    private fun addShortcut(parent: LinearLayout, glyph: Int, title: String, click: () -> Unit) {
         val tile = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -253,8 +255,10 @@ class MinePageView(
             setOnClickListener { click() }
         }
         tile.addView(TextView(context).apply {
-            text = glyph
+            text = PiliPlusIconFont.glyph(glyph)
+            typeface = PiliPlusIconFont.custom(context)
             textSize = 24f
+            includeFontPadding = false
             gravity = Gravity.CENTER
             setTextColor(secondary())
         }, LinearLayout.LayoutParams(-1, dp(42)))
@@ -288,16 +292,18 @@ class MinePageView(
         favoriteCount.setPadding(dp(10), 0, dp(3), 0)
         titleGroup.addView(favoriteCount)
         titleGroup.addView(TextView(context).apply {
-            text = "›"
-            textSize = 25f
+            text = PiliPlusIconFont.glyph(0xf054)
+            typeface = PiliPlusIconFont.awesome(context)
+            textSize = 15f
             gravity = Gravity.CENTER
             setTextColor(secondary())
             setPadding(dp(1), 0, dp(3), 0)
         })
         heading.addView(titleGroup, LinearLayout.LayoutParams(0, dp(42), 1f))
         val refreshButton = TextView(context).apply {
-            text = "⟳"
-            textSize = 22f
+            text = PiliPlusIconFont.glyph(0xf2f1)
+            typeface = PiliPlusIconFont.awesome(context)
+            textSize = 18f
             gravity = Gravity.CENTER
             setTextColor(secondary())
             isClickable = true
@@ -359,11 +365,12 @@ class MinePageView(
         levelBadge.text = "LV" + summary.level
         levelBadge.visibility = View.VISIBLE
         coinValue.text = "硬币 " + summary.money.toString()
-        expValue.text = "经验 " + summary.currentExp + "/" + summary.nextExp
+        val nextExp = summary.nextExp.takeIf { it > 0L } ?: summary.currentExp
+        expValue.text = "经验 " + summary.currentExp + "/" + nextExp
         identity.text = ""
         identity.visibility = View.GONE
-        levelProgress.progress = if (summary.nextExp > 0) {
-            ((summary.currentExp * 1000L) / summary.nextExp).toInt().coerceIn(0, 1000)
+        levelProgress.progress = if (nextExp > 0) {
+            ((summary.currentExp * 1000L) / nextExp).toInt().coerceIn(0, 1000)
         } else 0
         dynamicCount.text = compact(summary.dynamicCount)
         followingCount.text = compact(summary.following)
