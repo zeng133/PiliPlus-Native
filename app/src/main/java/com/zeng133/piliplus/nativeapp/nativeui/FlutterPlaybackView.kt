@@ -88,6 +88,7 @@ class FlutterPlaybackView @JvmOverloads constructor(
     private var fragmentLifecycleCallback: FragmentManager.FragmentLifecycleCallbacks? = null
     private var attachmentQueued = false
     private var ready = false
+    @Volatile private var danmakuEnabledState = true
     private data class HostCommand(val method: String, val arguments: Any?)
     private val commandLock = Any()
     private val commandQueue = ArrayDeque<HostCommand>()
@@ -291,6 +292,9 @@ class FlutterPlaybackView @JvmOverloads constructor(
                 ready = true
                 Log.i("PiliPlusPlayer", "Dart player runtime ready")
                 AppDiagnostics.log("FLUTTER_ENGINE", "Dart player runtime ready")
+                // Replay the host-owned state after Dart has initialized. This
+                // also covers a toggle made before the Flutter surface was ready.
+                sendToFlutter("hostSetDanmakuEnabled", danmakuEnabledState)
                 result.success(null)
             }
             "getPlayerSettings" -> {
@@ -374,7 +378,13 @@ class FlutterPlaybackView @JvmOverloads constructor(
             "openAudioTracks" -> { listener?.onAudioTracks(); result.success(null) }
             "cast" -> { listener?.onCast(); result.success(null) }
             "toggleDanmaku" -> {
-                val enabled = call.arguments as? Boolean ?: !danmakuOverlay.isDanmakuEnabled()
+                val enabled = call.arguments as? Boolean ?: !danmakuEnabledState
+                danmakuEnabledState = enabled
+                main.post {
+                    if (!released.get()) danmakuOverlay.setDanmakuEnabled(enabled)
+                }
+                // Notify the host page so its tab-bar toggle is rendered from
+                // the exact same value as the player's on-screen toggle.
                 listener?.onToggleDanmaku(enabled)
                 result.success(null)
             }
@@ -538,9 +548,12 @@ class FlutterPlaybackView @JvmOverloads constructor(
 
     fun setDanmakuEnabled(enabled: Boolean) {
         if (released.get()) return
+        danmakuEnabledState = enabled
         main.post { if (!released.get()) danmakuOverlay.setDanmakuEnabled(enabled) }
         sendToFlutter("hostSetDanmakuEnabled", enabled)
     }
+
+    fun isDanmakuEnabled(): Boolean = danmakuEnabledState
 
     fun seekTo(positionMs: Long) {
         if (!released.get()) sendToFlutter("hostSeek", positionMs.coerceAtLeast(0L))

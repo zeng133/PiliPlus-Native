@@ -287,17 +287,23 @@ class VideoDetailActivity : FragmentActivity() {
         }
         detailTabsHostView = tabsHost
         detailTabLayout = TabLayout(this).apply {
+            // PiliPlus limits the complete tab strip to 96dp per tab, but each
+            // tab itself is measured from its label (not forced to 96dp).
+            // The indicator follows the label bounds like Flutter TabBar.
             tabMode = TabLayout.MODE_SCROLLABLE
             tabGravity = TabLayout.GRAVITY_START
+            setTabMinWidth(0)
+            setTabPadding(0)
             setTabTextColors(secondaryColor(), textColor())
             setSelectedTabIndicatorColor(0xff00a1d6.toInt())
             setSelectedTabIndicatorHeight(dp(2))
-            setTabIndicatorAnimationMode(TabLayout.INDICATOR_ANIMATION_MODE_ELASTIC)
+            setTabIndicatorFullWidth(false)
+            setTabIndicatorAnimationMode(TabLayout.INDICATOR_ANIMATION_MODE_LINEAR)
             setTabRippleColor(android.content.res.ColorStateList.valueOf(0x2600a1d6))
             setBackgroundColor(bgColor())
             setPadding(0, 0, 0, 0)
         }
-        tabsHost.addView(detailTabLayout, LinearLayout.LayoutParams(0, dp(45), 1f))
+        tabsHost.addView(detailTabLayout, LinearLayout.LayoutParams(-2, dp(45)))
 
         val shootDanmaku = TextView(this).apply {
             text = "发弹幕"
@@ -415,19 +421,11 @@ class VideoDetailActivity : FragmentActivity() {
                 else -> ""
             }
         }.attach()
-        detailTabLayout.post {
-            val strip = detailTabLayout.getChildAt(0) as? ViewGroup ?: return@post
-            for (index in 0 until strip.childCount) {
-                val tabView = strip.getChildAt(index)
-                tabView.layoutParams = tabView.layoutParams.apply {
-                    width = dp(96)
-                }
-            }
-        }
-
         // Keep vertical nested scrolling for CoordinatorLayout, while the
         // pager's horizontal gesture uses Android's paging touch slop.
         (detailPager.getChildAt(0) as? RecyclerView)?.apply {
+            // Standard ViewPager2 paging slop and RecyclerView fling/snap are
+            // retained; no custom page transformer or translation animation.
             isNestedScrollingEnabled = true
             setScrollingTouchSlop(RecyclerView.TOUCH_SLOP_PAGING)
             overScrollMode = View.OVER_SCROLL_NEVER

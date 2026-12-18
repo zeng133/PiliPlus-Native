@@ -201,18 +201,40 @@ class MinePageView(
     }
 
     private fun buildStats() {
+        // Original MinePage uses Row(mainAxisAlignment: spaceEvenly) over the
+        // full viewport. The content column has horizontal inset, so extend
+        // this row back to the viewport edge before distributing the counters.
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(6), 0, dp(16))
         }
-        addStat(row, dynamicCount, "动态")
-        addStat(row, followingCount, "关注")
-        addStat(row, followerCount, "粉丝")
-        content.addView(row, LinearLayout.LayoutParams(-1, -2))
+        val itemWidth = LinearLayout.LayoutParams(-2, -2)
+        fun spacer() {
+            row.addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+        }
+        spacer()
+        addStat(row, dynamicCount, "动态", itemWidth)
+        spacer()
+        addStat(row, followingCount, "关注", itemWidth)
+        spacer()
+        addStat(row, followerCount, "粉丝", itemWidth)
+        spacer()
+        content.addView(
+            row,
+            LinearLayout.LayoutParams(-1, -2).apply {
+                leftMargin = -dp(16)
+                rightMargin = -dp(16)
+            },
+        )
     }
 
-    private fun addStat(parent: LinearLayout, value: TextView, label: String) {
+    private fun addStat(
+        parent: LinearLayout,
+        value: TextView,
+        label: String,
+        params: LinearLayout.LayoutParams,
+    ) {
         val col = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -221,16 +243,18 @@ class MinePageView(
         value.text = "—"
         value.textSize = 17f
         value.typeface = Typeface.DEFAULT_BOLD
+        value.gravity = Gravity.CENTER
         value.setTextColor(primary())
         val desc = TextView(context).apply {
             text = label
             textSize = 11f
+            gravity = Gravity.CENTER
             setTextColor(secondary())
             setPadding(0, dp(3), 0, 0)
         }
         col.addView(value)
         col.addView(desc)
-        parent.addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+        parent.addView(col, params)
     }
 
     private fun buildShortcuts() {
