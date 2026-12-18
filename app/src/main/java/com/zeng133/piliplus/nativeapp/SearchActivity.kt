@@ -32,6 +32,7 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
 import com.zeng133.piliplus.nativeapp.data.SearchRepository
 import com.zeng133.piliplus.nativeapp.nativeui.NativeImageLoader
+import com.zeng133.piliplus.nativeapp.nativeui.PiliPlusIconFont
 import com.zeng133.piliplus.nativeapp.network.BiliHttpClient
 import org.json.JSONArray
 import java.util.concurrent.Executors
@@ -149,31 +150,32 @@ class SearchActivity : Activity() {
         val toolbar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(5), dp(10), dp(5))
+            minimumHeight = dp(56)
+            setPadding(dp(4), 0, dp(8), 0)
             setBackgroundColor(bgColor())
         }
         val back = NativeBackButton(this) { closeSearchPage() }
-        toolbar.addView(back, LinearLayout.LayoutParams(dp(38), dp(44)))
+        toolbar.addView(back, LinearLayout.LayoutParams(dp(48), dp(48)))
         keywordInput = EditText(this).apply {
             setSingleLine(true)
-            textSize = 15f
-            hint = "搜索视频、UP主或 BV 号"
+            textSize = 16f
+            hint = "搜索"
             setTextColor(primaryText())
             setHintTextColor(secondaryText())
+            includeFontPadding = false
             inputType = android.text.InputType.TYPE_CLASS_TEXT
             imeOptions = EditorInfo.IME_ACTION_SEARCH
-            setPadding(dp(10), 0, dp(8), 0)
-            background = GradientDrawable().apply {
-                cornerRadius = dp(8).toFloat()
-                setColor(surfaceColor())
-            }
+            setPadding(dp(4), 0, dp(4), 0)
+            background = null
         }
-        toolbar.addView(keywordInput, LinearLayout.LayoutParams(0, dp(40), 1f))
+        toolbar.addView(keywordInput, LinearLayout.LayoutParams(0, dp(48), 1f))
         clearButton = TextView(this).apply {
-            text = "×"
-            textSize = 25f
+            text = PiliPlusIconFont.glyph(0xf00d)
+            typeface = PiliPlusIconFont.awesome(this@SearchActivity)
+            textSize = 16f
             gravity = Gravity.CENTER
             setTextColor(secondaryText())
+            foreground = selectableItemBackgroundBorderless()
             visibility = View.GONE
             contentDescription = "清空"
             setOnClickListener {
@@ -186,15 +188,20 @@ class SearchActivity : Activity() {
         }
         toolbar.addView(clearButton, LinearLayout.LayoutParams(dp(34), dp(42)))
         val searchButton = TextView(this).apply {
-            text = "搜索"
-            textSize = 14f
+            text = PiliPlusIconFont.glyph(0xf002)
+            typeface = PiliPlusIconFont.awesome(this@SearchActivity)
+            textSize = 19f
             gravity = Gravity.CENTER
             setTextColor(primaryColor())
-            setPadding(dp(7), 0, dp(2), 0)
+            foreground = selectableItemBackgroundBorderless()
+            contentDescription = "搜索"
             setOnClickListener { submitSearch(keywordInput.text?.toString().orEmpty()) }
         }
-        toolbar.addView(searchButton, LinearLayout.LayoutParams(dp(48), dp(42)))
+        toolbar.addView(searchButton, LinearLayout.LayoutParams(dp(44), dp(48)))
         root.addView(toolbar)
+        root.addView(View(this).apply {
+            setBackgroundColor(if (isNight()) 0x22444444 else 0x16000000)
+        }, LinearLayout.LayoutParams(-1, dp(1)))
 
         homeScroll = ScrollView(this).apply {
             isFillViewport = true
@@ -393,20 +400,33 @@ class SearchActivity : Activity() {
             })
             return
         }
-        val scroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(2), 0, dp(8))
         }
-        val chips = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, dp(3), 0, dp(10))
+        words.chunked(2).forEach { pair ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            pair.forEach { word ->
+                val item = TextView(this).apply {
+                    text = word.display
+                    textSize = 14f
+                    gravity = Gravity.CENTER_VERTICAL
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setTextColor(primaryText())
+                    setPadding(dp(7), dp(5), dp(5), dp(5))
+                    foreground = selectableItemBackground()
+                    setOnClickListener { searchFromChip(word.keyword) }
+                }
+                row.addView(item, LinearLayout.LayoutParams(0, dp(32), 1f))
+            }
+            if (pair.size == 1) row.addView(View(this), LinearLayout.LayoutParams(0, dp(32), 1f))
+            grid.addView(row, LinearLayout.LayoutParams(-1, dp(32)))
         }
-        words.forEachIndexed { index, word ->
-            val label = if (isTrending) "${index + 1}. ${word.display}" else word.display
-            chips.addView(keywordChip(label) { searchFromChip(word.keyword) },
-                LinearLayout.LayoutParams(-2, dp(34)).apply { rightMargin = dp(7) })
-        }
-        scroll.addView(chips)
-        homeContent.addView(scroll)
+        homeContent.addView(grid)
     }
 
     private fun refreshTrending() {
@@ -484,11 +504,13 @@ class SearchActivity : Activity() {
                 setPadding(dp(4), dp(5), 0, dp(10))
             })
         } else {
-            val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
+            val rows = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
                 setPadding(0, dp(3), 0, dp(10))
             }
+            var currentRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            var currentWidth = 0
+            val maxWidth = resources.displayMetrics.widthPixels - dp(32)
             history.forEach { word ->
                 val chip = keywordChip(word) { searchFromChip(word) }
                 chip.setOnLongClickListener {
@@ -497,10 +519,25 @@ class SearchActivity : Activity() {
                     renderHome()
                     true
                 }
-                row.addView(chip, LinearLayout.LayoutParams(-2, dp(34)).apply { rightMargin = dp(7) })
+                chip.measure(
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+                    View.MeasureSpec.makeMeasureSpec(dp(34), View.MeasureSpec.EXACTLY),
+                )
+                val desiredWidth = chip.measuredWidth + dp(7)
+                if (currentWidth > 0 && currentWidth + desiredWidth > maxWidth) {
+                    rows.addView(currentRow, LinearLayout.LayoutParams(-1, dp(34)).apply {
+                        bottomMargin = dp(7)
+                    })
+                    currentRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                    currentWidth = 0
+                }
+                currentRow.addView(chip, LinearLayout.LayoutParams(-2, dp(34)).apply {
+                    rightMargin = dp(7)
+                })
+                currentWidth += desiredWidth
             }
-            scroll.addView(row)
-            homeContent.addView(scroll)
+            if (currentRow.childCount > 0) rows.addView(currentRow, LinearLayout.LayoutParams(-1, dp(34)))
+            homeContent.addView(rows)
         }
     }
 
@@ -781,6 +818,7 @@ class SearchActivity : Activity() {
                 cornerRadius = dp(17).toFloat()
                 setColor(surfaceColor())
             }
+            foreground = selectableItemBackground()
             setOnClickListener { onClick() }
         }
 
@@ -791,8 +829,15 @@ class SearchActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(dp(10), 0, dp(10), 0)
             setTextColor(if (selected) primaryColor() else secondaryText())
+            foreground = selectableItemBackground()
             setOnClickListener { onClick() }
         }
+
+    private fun selectableItemBackgroundBorderless(): android.graphics.drawable.Drawable? {
+        val value = android.util.TypedValue()
+        if (!theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, value, true)) return null
+        return getDrawable(value.resourceId)
+    }
 
     private fun addSectionHeader(parent: LinearLayout, title: String) {
         parent.addView(TextView(this).apply {
@@ -899,8 +944,8 @@ class SearchActivity : Activity() {
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): SearchHolder {
             val root = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(12), dp(9), dp(12), dp(9))
+                gravity = Gravity.TOP
+                setPadding(dp(8), dp(5), dp(8), dp(5))
                 isClickable = true
                 isFocusable = true
                 val out = android.util.TypedValue()
@@ -910,23 +955,27 @@ class SearchActivity : Activity() {
             }
             val cover = ImageView(context).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
-                setBackgroundColor(0xff454545.toInt())
+                background = GradientDrawable().apply {
+                    cornerRadius = dp(4).toFloat()
+                    setColor(0xff454545.toInt())
+                }
+                clipToOutline = true
             }
-            root.addView(cover, LinearLayout.LayoutParams(dp(116), dp(74)))
+            root.addView(cover, LinearLayout.LayoutParams(dp(160), dp(100)))
             val textColumn = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_VERTICAL
+                gravity = Gravity.TOP
                 setPadding(dp(10), 0, 0, 0)
             }
             val title = TextView(context).apply {
-                textSize = 13f
+                textSize = 14f
+                includeFontPadding = false
                 maxLines = 2
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 setTextColor(resolveTextColor(context, android.R.attr.textColorPrimary, Color.DKGRAY))
-                setTypeface(typeface, Typeface.BOLD)
             }
             val meta = TextView(context).apply {
-                textSize = 11f
+                textSize = 12f
                 maxLines = 3
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 setTextColor(resolveTextColor(context, android.R.attr.textColorSecondary, Color.GRAY))
@@ -943,7 +992,13 @@ class SearchActivity : Activity() {
             holder.title.text = item.title
             holder.meta.text = item.subtitle
             holder.cover.visibility = if (item.cover.isBlank()) View.GONE else View.VISIBLE
-            if (item.cover.isNotBlank()) imageLoader.load(item.cover, holder.cover, dp(116))
+            val imageWidth = if (item.type == "bili_user") dp(72) else dp(160)
+            val imageHeight = if (item.type == "bili_user") dp(72) else dp(100)
+            holder.cover.layoutParams = (holder.cover.layoutParams as LinearLayout.LayoutParams).apply {
+                width = imageWidth
+                height = imageHeight
+            }
+            if (item.cover.isNotBlank()) imageLoader.load(item.cover, holder.cover, imageWidth)
             holder.itemView.setOnClickListener { onClick(item) }
         }
 
