@@ -45,6 +45,13 @@ internal class NativeImageLoader private constructor(context: Context) {
             return
         }
         val imageUrl = thumbnailUrl(url, DEFAULT_QUALITY)
+        val previousUrl = target.tag as? String
+        if (previousUrl != imageUrl) {
+            // RecyclerView reuses ImageViews for different video cards.
+            // Clear the old bitmap immediately; keep the rounded neutral
+            // background as placeholder until the new image is decoded.
+            target.setImageDrawable(null)
+        }
         target.tag = imageUrl
         memory.get(imageUrl)?.let {
             target.setImageBitmap(it)

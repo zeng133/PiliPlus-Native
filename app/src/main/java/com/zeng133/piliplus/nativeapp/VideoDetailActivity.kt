@@ -292,24 +292,30 @@ class VideoDetailActivity : FragmentActivity() {
         detailTabsHostView = tabsHost
         introTabButton = label("简介", 13f, false, textColor()).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(8), 0, dp(8), 0)
+            includeFontPadding = false
+            isSingleLine = true
+            setPadding(dp(4), 0, dp(4), 0)
             setOnClickListener { setDetailTab(0) }
         }
         val introTab = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(introTabButton, LinearLayout.LayoutParams(-1, -1))
         }
-        tabs.addView(introTab, LinearLayout.LayoutParams(dp(64), dp(45)))
+        tabs.addView(introTab, LinearLayout.LayoutParams(dp(80), dp(45)))
         commentsTabButton = label("评论", 13f, false, secondaryColor()).apply {
             gravity = Gravity.CENTER
-            setPadding(dp(8), 0, dp(8), 0)
+            includeFontPadding = false
+            isSingleLine = true
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(4), 0, dp(4), 0)
             setOnClickListener { setDetailTab(1) }
         }
         val commentsTab = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(commentsTabButton, LinearLayout.LayoutParams(-1, -1))
         }
-        tabs.addView(commentsTab, LinearLayout.LayoutParams(dp(64), dp(45)))
+        tabs.addView(commentsTab, LinearLayout.LayoutParams(dp(80), dp(45)))
         tabs.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         val shootDanmaku = TextView(this).apply {
             text = "发弹幕"
@@ -362,7 +368,7 @@ class VideoDetailActivity : FragmentActivity() {
         }
         tabsHost.addView(
             detailTabIndicator,
-            FrameLayout.LayoutParams(dp(64), dp(2), Gravity.BOTTOM or Gravity.START).apply {
+            FrameLayout.LayoutParams(dp(80), dp(2), Gravity.BOTTOM or Gravity.START).apply {
                 leftMargin = dp(12)
             },
         )
@@ -1448,7 +1454,7 @@ class VideoDetailActivity : FragmentActivity() {
         val progress = rawProgress.coerceIn(0f, 1f)
         // Keep a fixed width: only translation changes during dragging,
         // so the tab row never remeasures on each ViewPager2 scroll frame.
-        detailTabIndicator.translationX = 64f * resources.displayMetrics.density * progress
+        detailTabIndicator.translationX = 80f * resources.displayMetrics.density * progress
         detailTabIndicator.setBackgroundColor(0xff00a1d6.toInt())
 
         introTabButton.setTextColor(blendColor(textColor(), secondaryColor(), progress))
@@ -1479,6 +1485,8 @@ class VideoDetailActivity : FragmentActivity() {
         commentsTabButton.text = if (commentsTotalCount > 0L) {
             "评论 ${compact(commentsTotalCount)}"
         } else "评论"
+        commentsTabButton.isSingleLine = true
+        commentsTabButton.maxLines = 1
     }
 
     private fun renderCommentsSection(video: VideoDetail) {

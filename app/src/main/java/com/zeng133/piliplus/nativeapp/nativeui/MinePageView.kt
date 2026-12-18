@@ -31,6 +31,9 @@ class MinePageView(
     private val onSearch: () -> Unit,
     private val onSwitchAccount: () -> Unit,
     private val onImportCookie: () -> Unit,
+    private val onReplyHistory: () -> Unit,
+    private val onIncognito: () -> Unit,
+    private val onTheme: () -> Unit,
     private val onSettings: () -> Unit,
     private val onShowAllFavorites: () -> Unit,
     private val onOpenFavorite: (FavoriteFolder) -> Unit,
@@ -44,9 +47,11 @@ class MinePageView(
     private val content = LinearLayout(context)
     private val avatar = ImageView(context)
     private val name = TextView(context)
+    private val levelBadge = TextView(context)
     private val identity = TextView(context)
     private val coinValue = TextView(context)
     private val expValue = TextView(context)
+    private val favoriteCount = TextView(context)
     private val levelProgress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal)
     private val dynamicCount = TextView(context)
     private val followingCount = TextView(context)
@@ -83,12 +88,13 @@ class MinePageView(
         val row = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(2), 0, dp(2), dp(8))
+            setPadding(dp(2), 0, dp(2), dp(4))
         }
         row.addView(View(context), LinearLayout.LayoutParams(0, dp(44), 1f))
-        addHeaderAction(row, "⌕", "搜索", onSearch)
+        addHeaderAction(row, "▤", "评论记录", onReplyHistory)
+        addHeaderAction(row, "◉", "无痕模式", onIncognito)
         addHeaderAction(row, "⇄", "切换账号", onSwitchAccount)
-        addHeaderAction(row, "▤", "导入 Cookie", onImportCookie)
+        addHeaderAction(row, "☼", "切换主题", onTheme)
         addHeaderAction(row, "⚙", "设置", onSettings)
         content.addView(row)
     }
@@ -111,11 +117,14 @@ class MinePageView(
     private fun buildProfile() {
         val card = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(4), dp(14), dp(4), dp(10))
+            setPadding(dp(4), dp(8), dp(4), dp(2))
         }
         val top = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            background = selectableItemBackground()
         }
         avatar.scaleType = ImageView.ScaleType.CENTER_CROP
         avatar.background = GradientDrawable().apply {
@@ -123,53 +132,73 @@ class MinePageView(
             setColor(0xff777777.toInt())
         }
         avatar.clipToOutline = true
-        top.addView(avatar, LinearLayout.LayoutParams(dp(56), dp(56)))
+        top.addView(avatar, LinearLayout.LayoutParams(dp(55), dp(55)))
+
         val labels = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(14), 0, dp(8), 0)
+            setPadding(dp(16), 0, dp(8), 0)
+        }
+        val nameRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
         name.textSize = 17f
         name.typeface = Typeface.DEFAULT_BOLD
         name.setTextColor(primary())
-        identity.textSize = 12f
-        identity.setTextColor(secondary())
-        identity.setPadding(0, dp(5), 0, 0)
-        labels.addView(name)
-        labels.addView(identity)
-        top.addView(labels, LinearLayout.LayoutParams(0, dp(58), 1f))
-        top.isClickable = true
-        top.isFocusable = true
-        top.background = selectableItemBackground()
-        top.setOnClickListener {
-            val uid = currentUid
-            if (uid.isNullOrBlank()) onLogin() else onOpenUser(uid)
+        name.maxLines = 1
+        name.ellipsize = android.text.TextUtils.TruncateAt.END
+        nameRow.addView(name, LinearLayout.LayoutParams(0, -2, 1f))
+        levelBadge.textSize = 9f
+        levelBadge.typeface = Typeface.DEFAULT_BOLD
+        levelBadge.setTextColor(Color.WHITE)
+        levelBadge.gravity = Gravity.CENTER
+        levelBadge.setPadding(dp(4), dp(1), dp(4), dp(1))
+        levelBadge.background = GradientDrawable().apply {
+            cornerRadius = dp(2).toFloat()
+            setColor(0xffd84a4a.toInt())
         }
-        card.addView(top)
+        nameRow.addView(levelBadge, LinearLayout.LayoutParams(-2, dp(14)))
+        labels.addView(nameRow)
 
         val moneyRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(70), dp(9), dp(4), 0)
+            setPadding(0, dp(5), 0, 0)
         }
         coinValue.textSize = 12f
         coinValue.setTextColor(secondary())
         expValue.textSize = 12f
         expValue.setTextColor(secondary())
         moneyRow.addView(coinValue)
-        moneyRow.addView(View(context), LinearLayout.LayoutParams(dp(18), 1))
+        moneyRow.addView(View(context), LinearLayout.LayoutParams(dp(16), 1))
         moneyRow.addView(expValue)
-        card.addView(moneyRow)
+        labels.addView(moneyRow)
+
+        identity.textSize = 11f
+        identity.setTextColor(secondary())
+        identity.visibility = View.GONE
+        labels.addView(identity)
 
         levelProgress.max = 1000
         levelProgress.progress = 0
-        levelProgress.progressTintList = android.content.res.ColorStateList.valueOf(0xff00a1d6.toInt())
-        levelProgress.progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x33808080)
-        card.addView(levelProgress, LinearLayout.LayoutParams(-1, dp(3)).apply {
-            leftMargin = dp(70)
-            topMargin = dp(8)
-            rightMargin = dp(8)
+        levelProgress.progressTintList = android.content.res.ColorStateList.valueOf(
+            color(android.R.attr.textColorSecondary, 0xff8a8a8a.toInt())
+        )
+        levelProgress.progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x44808080)
+        labels.addView(levelProgress, LinearLayout.LayoutParams(dp(225), dp(3)).apply {
+            topMargin = dp(5)
         })
+        top.addView(labels, LinearLayout.LayoutParams(0, dp(64), 1f))
+        top.setOnClickListener {
+            val uid = currentUid
+            if (uid.isNullOrBlank()) onLogin() else onOpenUser(uid)
+        }
+        top.setOnLongClickListener {
+            onImportCookie()
+            true
+        }
+        card.addView(top)
         content.addView(card)
     }
 
@@ -183,7 +212,6 @@ class MinePageView(
         addStat(row, followingCount, "关注")
         addStat(row, followerCount, "粉丝")
         content.addView(row)
-        content.addView(separator())
     }
 
     private fun addStat(parent: LinearLayout, value: TextView, label: String) {
@@ -208,7 +236,6 @@ class MinePageView(
     }
 
     private fun buildShortcuts() {
-        content.addView(sectionTitle("快捷入口"))
         val grid = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         addShortcut(grid, "⇩", "离线缓存") {
             Toast.makeText(context, "离线缓存功能正在迁移", Toast.LENGTH_SHORT).show()
@@ -216,7 +243,7 @@ class MinePageView(
         addShortcut(grid, "◷", "观看记录", onHistory)
         addShortcut(grid, "▤", "我的订阅", onSubscriptions)
         addShortcut(grid, "◷", "稍后再看", onWatchLater)
-        content.addView(grid, LinearLayout.LayoutParams(-1, dp(86)))
+        content.addView(grid, LinearLayout.LayoutParams(-1, dp(80)))
         content.addView(separator())
     }
 
@@ -248,20 +275,42 @@ class MinePageView(
         val heading = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(2), dp(10), 0, dp(4))
+            setPadding(dp(4), dp(8), dp(2), dp(4))
         }
-        heading.addView(sectionTitle("我的收藏"), LinearLayout.LayoutParams(0, dp(42), 1f))
-        val all = TextView(context).apply {
-            text = "全部  ›"
-            textSize = 12f
-            setTextColor(secondary())
-            gravity = Gravity.CENTER
+        val titleGroup = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
             isClickable = true
             isFocusable = true
             background = selectableItemBackground()
             setOnClickListener { onShowAllFavorites() }
         }
-        heading.addView(all, LinearLayout.LayoutParams(-2, dp(42)))
+        titleGroup.addView(sectionTitle("我的收藏"))
+        favoriteCount.text = "0"
+        favoriteCount.textSize = 13f
+        favoriteCount.setTextColor(secondary())
+        favoriteCount.setPadding(dp(10), 0, dp(3), 0)
+        titleGroup.addView(favoriteCount)
+        titleGroup.addView(TextView(context).apply {
+            text = "›"
+            textSize = 25f
+            gravity = Gravity.CENTER
+            setTextColor(secondary())
+            setPadding(dp(1), 0, dp(3), 0)
+        })
+        heading.addView(titleGroup, LinearLayout.LayoutParams(0, dp(42), 1f))
+        val refreshButton = TextView(context).apply {
+            text = "⟳"
+            textSize = 22f
+            gravity = Gravity.CENTER
+            setTextColor(secondary())
+            isClickable = true
+            isFocusable = true
+            contentDescription = "刷新收藏夹"
+            background = selectableItemBackground()
+            setOnClickListener { onRefresh() }
+        }
+        heading.addView(refreshButton, LinearLayout.LayoutParams(dp(42), dp(42)))
         content.addView(heading)
 
         val list = RecyclerView(context).apply {
@@ -273,7 +322,7 @@ class MinePageView(
             clipToPadding = false
             setPadding(dp(2), dp(2), dp(16), dp(5))
         }
-        content.addView(list, LinearLayout.LayoutParams(-1, dp(178)))
+        content.addView(list, LinearLayout.LayoutParams(-1, dp(184)))
         favoriteEmpty.text = "登录后即可查看自己的收藏夹"
         favoriteEmpty.textSize = 12f
         favoriteEmpty.setTextColor(secondary())
@@ -313,9 +362,12 @@ class MinePageView(
         if (!loggedIn) {
             avatar.setImageDrawable(null)
             name.text = "点击登录"
+            levelBadge.text = ""
+            levelBadge.visibility = View.GONE
+            coinValue.text = "硬币 -"
+            expValue.text = "经验 -"
             identity.text = "登录后同步账号信息、收藏和个人数据"
-            coinValue.text = "硬币 —"
-            expValue.text = "经验 —"
+            identity.visibility = View.VISIBLE
             levelProgress.progress = 0
             dynamicCount.text = "—"
             followingCount.text = "—"
@@ -324,33 +376,40 @@ class MinePageView(
         }
         if (summary == null) {
             name.text = if (loading) "正在加载账号信息…" else "账号信息暂不可用"
-            identity.text = currentUid?.let { "UID " + it }.orEmpty()
-            coinValue.text = "硬币 —"
-            expValue.text = "经验 —"
+            levelBadge.visibility = View.GONE
+            coinValue.text = "硬币 -"
+            expValue.text = "经验 -"
+            identity.text = ""
+            identity.visibility = View.GONE
             return
         }
         currentUid = summary.profile.mid
-        name.text = summary.profile.name.ifBlank { "Bilibili 用户" } + "  Lv" + summary.level
-        identity.text = "UID " + summary.profile.mid
-        coinValue.text = "硬币 " + compact(summary.money.toLong())
+        name.text = summary.profile.name.ifBlank { "Bilibili 用户" }
+        levelBadge.text = "LV" + summary.level
+        levelBadge.visibility = View.VISIBLE
+        coinValue.text = "硬币 " + summary.money.toString()
         expValue.text = "经验 " + summary.currentExp + "/" + summary.nextExp
+        identity.text = ""
+        identity.visibility = View.GONE
         levelProgress.progress = if (summary.nextExp > 0) {
             ((summary.currentExp * 1000L) / summary.nextExp).toInt().coerceIn(0, 1000)
         } else 0
         dynamicCount.text = compact(summary.dynamicCount)
         followingCount.text = compact(summary.following)
         followerCount.text = compact(summary.follower)
-        if (summary.profile.avatar.isNotBlank()) imageLoader.load(summary.profile.avatar, avatar, dp(56))
+        if (summary.profile.avatar.isNotBlank()) imageLoader.load(summary.profile.avatar, avatar, dp(55))
     }
 
     fun submitFavorites(items: List<FavoriteFolder>) {
         favoriteAdapter.submit(items)
+        favoriteCount.text = items.size.toString()
         favoriteEmpty.text = "暂无收藏夹"
         favoriteEmpty.visibility = if (items.isEmpty()) View.VISIBLE else View.GONE
     }
 
     fun showFavoritesLoginRequired() {
         favoriteAdapter.submit(emptyList())
+        favoriteCount.text = "0"
         favoriteEmpty.text = "登录后即可查看自己的收藏夹"
         favoriteEmpty.visibility = View.VISIBLE
     }
@@ -363,7 +422,10 @@ class MinePageView(
         diagnosticSwitch.setOnCheckedChangeListener { _, checked -> onDiagnosticsChanged(checked) }
     }
 
-    fun showError(message: String) { identity.text = message }
+    fun showError(message: String) {
+        identity.text = message
+        identity.visibility = View.VISIBLE
+    }
 
     private fun sectionTitle(text: String) = TextView(context).apply {
         this.text = text
@@ -415,27 +477,25 @@ class MinePageView(
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): FavoritePreviewHolder {
             val root = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
-                layoutParams = RecyclerView.LayoutParams(dp(184), ViewGroup.LayoutParams.MATCH_PARENT)
+                layoutParams = RecyclerView.LayoutParams(dp(180), ViewGroup.LayoutParams.MATCH_PARENT).apply {
+                    rightMargin = dp(14)
+                }
                 isClickable = true
                 isFocusable = true
-                background = GradientDrawable().apply {
-                    setColor(color(android.R.attr.colorBackground, Color.WHITE))
-                    cornerRadius = dp(8).toFloat()
-                }
                 foreground = selectableItemBackground()
-                setPadding(dp(2), dp(2), dp(2), dp(2))
+                setPadding(0, 0, 0, 0)
             }
             val cover = ImageView(context).apply {
                 scaleType = ImageView.ScaleType.CENTER_CROP
                 background = GradientDrawable().apply {
                     setColor(0xff777777.toInt())
-                    cornerRadius = dp(8).toFloat()
+                    cornerRadius = dp(12).toFloat()
                 }
                 clipToOutline = true
             }
-            root.addView(cover, LinearLayout.LayoutParams(-1, dp(104)))
+            root.addView(cover, LinearLayout.LayoutParams(-1, dp(110)))
             val title = TextView(context).apply {
-                textSize = 12f
+                textSize = 13f
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.END
                 setTextColor(color(android.R.attr.textColorPrimary, Color.BLACK))
@@ -456,7 +516,7 @@ class MinePageView(
         override fun onBindViewHolder(holder: FavoritePreviewHolder, position: Int) {
             val item = items[position]
             holder.title.text = item.title
-            holder.meta.text = "共" + item.mediaCount + "条 · " + if ((item.attr and 1) == 0) "公开" else "私人"
+            holder.meta.text = "共" + item.mediaCount + "条视频 · " + if ((item.attr and 1) == 0) "公开" else "私密"
             images.load(item.cover, holder.cover, dp(184))
             holder.itemView.setOnClickListener { onClick(item) }
         }

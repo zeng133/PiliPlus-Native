@@ -3,6 +3,7 @@ package com.zeng133.piliplus.nativeapp
 import android.app.Activity
 import android.content.Intent
 import android.app.AlertDialog
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -31,13 +32,13 @@ import com.zeng133.piliplus.nativeapp.network.BiliHttpClient
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
-    private data class Tab(val title: String, val subtitle: String)
+    private data class Tab(val title: String, val subtitle: String, val iconRes: Int)
 
     // Original PiliPlus navigation: 首页、动态、我的. Favorites belong inside My.
     private val tabs = listOf(
-        Tab("首页", "推荐视频"),
-        Tab("动态", "动态功能正在迁移"),
-        Tab("我的", "账户与个人中心")
+        Tab("首页", "推荐视频", R.drawable.ic_nav_home),
+        Tab("动态", "动态功能正在迁移", R.drawable.ic_nav_dynamic),
+        Tab("我的", "账户与个人中心", R.drawable.ic_nav_mine)
     )
 
     private lateinit var toolbarTitle: TextView
@@ -166,17 +167,60 @@ class MainActivity : Activity() {
     private fun renderTabs() {
         bottomNavigation.removeAllViews()
         tabs.forEachIndexed { index, tab ->
-            val item = TextView(this).apply {
-                text = tab.title
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                textSize = 13f
                 isFocusable = true
                 isClickable = true
-                setPadding(4, 0, 4, 0)
-                layoutParams = LinearLayout.LayoutParams(0, dp(56), 1f)
                 setOnClickListener { selectTab(index) }
             }
-            bottomNavigation.addView(item)
+            val iconContainer = FrameLayout(this).apply {
+                background = bottomTabPill(index == selectedTab)
+            }
+            val icon = android.widget.ImageView(this).apply {
+                setImageResource(tab.iconRes)
+                imageTintList = android.content.res.ColorStateList.valueOf(
+                    getColorCompat(if (index == selectedTab) R.color.primary else R.color.text_secondary)
+                )
+                scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+            }
+            iconContainer.addView(icon, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+            item.addView(iconContainer, LinearLayout.LayoutParams(dp(56), dp(34)))
+            val label = TextView(this).apply {
+                text = tab.title
+                gravity = Gravity.CENTER
+                textSize = 12f
+                setTextColor(getColorCompat(if (index == selectedTab) R.color.text_primary else R.color.text_secondary))
+                typeface = if (index == selectedTab) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+                setPadding(0, dp(3), 0, 0)
+            }
+            item.addView(label, LinearLayout.LayoutParams(-1, dp(22)))
+            bottomNavigation.addView(item, LinearLayout.LayoutParams(0, -1, 1f))
+        }
+    }
+
+    private fun bottomTabPill(selected: Boolean): android.graphics.drawable.Drawable? {
+        if (!selected) return null
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(22).toFloat()
+            setColor(0x334caf8a)
+        }
+    }
+
+    private fun updateBottomNavigationSelection() {
+        for (index in 0 until bottomNavigation.childCount) {
+            val item = bottomNavigation.getChildAt(index) as? LinearLayout ?: continue
+            val selected = index == selectedTab
+            val iconContainer = item.getChildAt(0) as? FrameLayout ?: continue
+            val icon = iconContainer.getChildAt(0) as? android.widget.ImageView ?: continue
+            val label = item.getChildAt(1) as? TextView ?: continue
+            iconContainer.background = bottomTabPill(selected)
+            icon.imageTintList = android.content.res.ColorStateList.valueOf(
+                getColorCompat(if (selected) R.color.primary else R.color.text_secondary)
+            )
+            label.setTextColor(getColorCompat(if (selected) R.color.text_primary else R.color.text_secondary))
+            label.typeface = if (selected) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
         }
     }
 
@@ -207,12 +251,7 @@ class MainActivity : Activity() {
                 toolbarAvatar.setImageResource(android.R.drawable.ic_menu_myplaces)
             }
         }
-        for (i in 0 until bottomNavigation.childCount) {
-            val item = bottomNavigation.getChildAt(i) as TextView
-            val selected = i == selectedTab
-            item.setTextColor(getColorCompat(if (selected) R.color.primary else R.color.text_secondary))
-            item.isSelected = selected
-        }
+        updateBottomNavigationSelection()
 
         contentContainer.removeAllViews()
         when (selectedTab) {
@@ -407,6 +446,9 @@ class MainActivity : Activity() {
                 startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://space.bilibili.com/" + uid)))
             },
             onSearch = { startActivity(Intent(this, SearchActivity::class.java)) },
+            onReplyHistory = { Toast.makeText(this, "评论记录正在迁移", Toast.LENGTH_SHORT).show() },
+            onIncognito = { Toast.makeText(this, "无痕模式正在迁移", Toast.LENGTH_SHORT).show() },
+            onTheme = { Toast.makeText(this, "主题切换可在外观设置中配置", Toast.LENGTH_SHORT).show() },
             onSwitchAccount = { showAccountSwitcher() },
             onImportCookie = { showCookieImportDialog() },
             onSettings = { startActivity(Intent(this, SettingsActivity::class.java)) },

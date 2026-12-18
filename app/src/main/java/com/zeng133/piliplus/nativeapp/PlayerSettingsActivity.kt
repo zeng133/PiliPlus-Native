@@ -64,6 +64,8 @@ class SettingsActivity : Activity() {
         toolbarTitle = TextView(this).apply {
             text = "设置"
             textSize = 19f
+            gravity = Gravity.CENTER_VERTICAL
+            includeFontPadding = false
             setTextColor(primary)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
         }
