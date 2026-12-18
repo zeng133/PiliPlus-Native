@@ -29,6 +29,7 @@ class SettingsActivity : Activity() {
     private lateinit var page: LinearLayout
     private lateinit var toolbarTitle: TextView
     private var showingSubpage = false
+    private var pendingDiagnosticEnable = false
 
     private val isDark: Boolean
         get() = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
@@ -128,7 +129,7 @@ class SettingsActivity : Activity() {
             showPendingCategory("外观设置")
         }
         addCategory("其它设置", "震动、搜索、收藏、缓存、代理、更新检查等", "⊞") {
-            showPendingCategory("其它设置")
+            showOtherSettings()
         }
         addCategory("WebDAV 设置", "网络存储与备份", "▣") {
             showPendingCategory("WebDAV 设置")
@@ -221,6 +222,7 @@ class SettingsActivity : Activity() {
             "播放器设置" -> showPlayerSettings()
             "推荐流设置" -> showRecommendationSettings()
             "弹幕设置" -> showDanmakuSettings()
+            "其它设置" -> showOtherSettings()
             else -> showPendingCategory(title)
         }
     }
@@ -501,6 +503,60 @@ class SettingsActivity : Activity() {
         }
     }
 
+    private fun showOtherSettings() {
+        showSubpage("其它设置") {
+            addSection("诊断与日志")
+            addSwitch(
+                "诊断日志",
+                "启用后写入 Download/piliplus_logs；不会记录 Cookie 原文",
+                AppDiagnostics.isEnabled(),
+            ) { enabled ->
+                if (enabled && !AppDiagnostics.canWriteDownloads(this@SettingsActivity)) {
+                    pendingDiagnosticEnable = true
+                    requestPermissions(
+                        arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                        REQUEST_DIAGNOSTIC_STORAGE,
+                    )
+                    Toast.makeText(
+                        this@SettingsActivity,
+                        "请授予存储权限后启用诊断日志",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                } else {
+                    AppDiagnostics.setEnabled(this@SettingsActivity, enabled)
+                    Toast.makeText(
+                        this@SettingsActivity,
+                        if (enabled) "诊断日志已启用：Download/piliplus_logs" else "诊断日志已关闭",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+            addSection("其它功能")
+            addNote("其它设置项目仍在按照原版 PiliPlus 逐项迁移。")
+        }
+    }
+
+    @Deprecated("Deprecated in Android API")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_DIAGNOSTIC_STORAGE) return
+        val granted = grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED
+        val shouldEnable = pendingDiagnosticEnable
+        pendingDiagnosticEnable = false
+        if (granted && shouldEnable) {
+            AppDiagnostics.setEnabled(this, true)
+            Toast.makeText(this, "诊断日志已启用：Download/piliplus_logs", Toast.LENGTH_LONG).show()
+        } else {
+            AppDiagnostics.setEnabled(this, false)
+            Toast.makeText(this, "没有存储权限，无法写入 Download/piliplus_logs", Toast.LENGTH_LONG).show()
+            showOtherSettings()
+        }
+    }
+
     private fun showPendingCategory(title: String) {
         showSubpage(title) {
             addSection(title)
@@ -733,4 +789,7 @@ class SettingsActivity : Activity() {
 
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density + 0.5f).toInt()
+    companion object {
+        private const val REQUEST_DIAGNOSTIC_STORAGE = 701
+    }
 }

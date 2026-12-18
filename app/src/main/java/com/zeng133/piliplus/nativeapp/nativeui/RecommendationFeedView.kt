@@ -166,8 +166,8 @@ class RecommendationFeedView(
             holder.title.text = item.title
             holder.meta.text = listOf(item.ownerName, compact(item.viewCount), duration(item.durationSeconds))
                 .filter(String::isNotBlank).joinToString(" · ")
-            // Keep the previous drawable visible until the replacement arrives.
-            // This matches PiliPlus's gaplessPlayback behavior and avoids white flashes.
+            // NativeImageLoader clears a reused holder when its cover URL changes;
+            // cached covers remain immediate and uncached covers show the neutral placeholder.
             val targetWidth = holder.cover.width.takeIf { it > 0 } ?: dp(180)
             imageLoader.load(item.cover, holder.cover, targetWidth)
             holder.itemView.setOnClickListener { onClick(item) }

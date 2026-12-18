@@ -91,7 +91,6 @@ class MainActivity : Activity() {
     private var hasLoaded = false
     private var lastLoadedAccountId: String? = null
     private val videos = ArrayList<VideoItem>()
-    private var pendingEnableDiagnosticLogs = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -457,23 +456,6 @@ class MainActivity : Activity() {
             onHistory = { Toast.makeText(this, "观看记录正在迁移", Toast.LENGTH_SHORT).show() },
             onSubscriptions = { Toast.makeText(this, "我的订阅正在迁移", Toast.LENGTH_SHORT).show() },
             onWatchLater = { Toast.makeText(this, "稍后再看正在迁移", Toast.LENGTH_SHORT).show() },
-            onDiagnosticsChanged = { enabled ->
-                if (enabled && !AppDiagnostics.canWriteDownloads(this)) {
-                    pendingEnableDiagnosticLogs = true
-                    minePageView?.setDiagnosticsEnabled(false)
-                    requestPermissions(
-                        arrayOf(android.Manifest.permission.WRITE_EXTERNAL_STORAGE),
-                        REQUEST_DIAGNOSTIC_STORAGE,
-                    )
-                } else {
-                    AppDiagnostics.setEnabled(this, enabled)
-                    Toast.makeText(
-                        this,
-                        if (enabled) "诊断日志已启用：Download/piliplus_logs" else "诊断日志已关闭",
-                        Toast.LENGTH_SHORT,
-                    ).show()
-                }
-            },
         ).also { minePageView = it }
     }
 
@@ -934,27 +916,6 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putInt("selected_tab", selectedTab)
         super.onSaveInstanceState(outState)
-    }
-
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray,
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQUEST_DIAGNOSTIC_STORAGE) {
-            val granted = grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED
-            val shouldEnable = pendingEnableDiagnosticLogs
-            pendingEnableDiagnosticLogs = false
-            if (granted && shouldEnable) {
-                AppDiagnostics.setEnabled(this, true)
-                minePageView?.setDiagnosticsEnabled(true)
-                Toast.makeText(this, "诊断日志已启用：Download/piliplus_logs", Toast.LENGTH_LONG).show()
-            } else {
-                minePageView?.setDiagnosticsEnabled(false)
-                Toast.makeText(this, "没有存储权限，无法写入 Download/piliplus_logs", Toast.LENGTH_LONG).show()
-            }
-        }
     }
 
     override fun onDestroy() {

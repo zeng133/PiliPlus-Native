@@ -13,7 +13,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -40,7 +39,6 @@ class MinePageView(
     private val onHistory: () -> Unit,
     private val onSubscriptions: () -> Unit,
     private val onWatchLater: () -> Unit,
-    private val onDiagnosticsChanged: (Boolean) -> Unit,
 ) : FrameLayout(context) {
 
     private val refresh = SwipeRefreshLayout(context)
@@ -58,7 +56,6 @@ class MinePageView(
     private val followerCount = TextView(context)
     private val favoriteAdapter = FavoritePreviewAdapter(context, onOpenFavorite)
     private val favoriteEmpty = TextView(context)
-    private val diagnosticSwitch = Switch(context)
     private val imageLoader = NativeImageLoader.get(context)
     private var currentUid: String? = null
 
@@ -81,7 +78,6 @@ class MinePageView(
         buildStats()
         buildShortcuts()
         buildFavorites()
-        buildDiagnostics()
     }
 
     private fun buildHeaderActions() {
@@ -332,31 +328,6 @@ class MinePageView(
         content.addView(separator())
     }
 
-    private fun buildDiagnostics() {
-        val row = LinearLayout(context).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(4), dp(12), dp(4), dp(6))
-        }
-        val description = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        description.addView(TextView(context).apply {
-            text = "诊断日志"
-            textSize = 14f
-            setTextColor(primary())
-        })
-        description.addView(TextView(context).apply {
-            text = "仅在启用时写入 Download/piliplus_logs；不会记录 Cookie"
-            textSize = 11f
-            setTextColor(secondary())
-            setPadding(0, dp(3), dp(4), 0)
-        })
-        row.addView(description, LinearLayout.LayoutParams(0, -2, 1f))
-        diagnosticSwitch.isChecked = false
-        diagnosticSwitch.setOnCheckedChangeListener { _, checked -> onDiagnosticsChanged(checked) }
-        row.addView(diagnosticSwitch)
-        content.addView(row)
-    }
-
     fun setProfile(summary: AccountSummary?, loggedIn: Boolean, loading: Boolean = false) {
         currentUid = summary?.profile?.mid ?: if (loggedIn) currentUid else null
         if (!loggedIn) {
@@ -415,12 +386,6 @@ class MinePageView(
     }
 
     fun setRefreshing(value: Boolean) { refresh.isRefreshing = value }
-
-    fun setDiagnosticsEnabled(value: Boolean) {
-        diagnosticSwitch.setOnCheckedChangeListener(null)
-        diagnosticSwitch.isChecked = value
-        diagnosticSwitch.setOnCheckedChangeListener { _, checked -> onDiagnosticsChanged(checked) }
-    }
 
     fun showError(message: String) {
         identity.text = message
