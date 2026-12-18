@@ -15,6 +15,7 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
+import com.zeng133.piliplus.nativeapp.nativeui.PiliPlusIconFont
 
 /**
  * Dedicated settings Activity following PiliPlus' category-first settings
@@ -104,49 +105,49 @@ class SettingsActivity : Activity() {
         // Original PiliPlus settings home begins with a compact search row,
         // then icon-led ListTiles; account actions sit just before About.
         addSearchItem()
-        addCategory("隐私设置", "账号、黑名单", "▣") {
+        addCategory("隐私设置", "账号、黑名单", 0xf3ed) {
             showPendingCategory("隐私设置")
         }
-        addCategory("推荐流设置", "首页默认栏目、热门入口", "⌖") {
+        addCategory("推荐流设置", "首页默认栏目、热门入口", 0xf14e) {
             showRecommendationSettings()
         }
-        addCategory("音视频设置", "画质、音质、解码、缓冲、音频输出等", "▷") {
+        addCategory("音视频设置", "画质、音质、解码、缓冲、音频输出等", 0xf03d) {
             showVideoSettings()
         }
-        addCategory("播放器设置", "双击/长按、全屏、后台播放、弹幕、字幕、底部进度条等", "☞") {
+        addCategory("播放器设置", "双击/长按、全屏、后台播放、弹幕、字幕、底部进度条等", 0xf25a) {
             showPlayerSettings()
         }
-        addCategory("弹幕设置", "弹幕字号、透明度、显示行数", "▤") {
+        addCategory("弹幕设置", "弹幕字号、透明度、显示行数", 0xf086) {
             showDanmakuSettings()
         }
-        addCategory("评论设置", "过滤、屏蔽、记录、默认展示等", "▧") {
+        addCategory("评论设置", "过滤、屏蔽、记录、默认展示等", 0xf086) {
             showPendingCategory("评论设置")
         }
-        addCategory("动态设置", "过滤、屏蔽、默认展示等", "✧") {
+        addCategory("动态设置", "过滤、屏蔽、默认展示等", 0xf0e7) {
             showPendingCategory("动态设置")
         }
-        addCategory("外观设置", "横屏适配、侧栏、主题、字号、图片、帧率等", "▦") {
+        addCategory("外观设置", "横屏适配、侧栏、主题、字号、图片、帧率等", 0xf53f) {
             showPendingCategory("外观设置")
         }
-        addCategory("其它设置", "震动、搜索、收藏、缓存、代理、更新检查等", "⊞") {
+        addCategory("其它设置", "震动、搜索、收藏、缓存、代理、更新检查等", 0xf12e) {
             showOtherSettings()
         }
-        addCategory("WebDAV 设置", "网络存储与备份", "▣") {
+        addCategory("WebDAV 设置", "网络存储与备份", 0xf1c0) {
             showPendingCategory("WebDAV 设置")
         }
 
         addCategory(
             "切换账号",
             sessions.activeAccountId()?.let { "当前账号 UID：$it" } ?: "登录或切换 Bilibili 账号",
-            "⇄",
+            0xf0c0,
         ) { showAccountSwitcher() }
         val activeId = sessions.activeAccountId()
         if (!activeId.isNullOrBlank()) {
-            addCategory("退出登录", "退出当前账号 UID：$activeId", "⇥") {
+            addCategory("退出登录", "退出当前账号 UID：$activeId", 0xf2f5) {
                 confirmLogout(activeId)
             }
         }
-        addCategory("关于", "版本信息与开源许可证", "ⓘ") {
+        addCategory("关于", "版本信息与开源许可证", 0xf05a) {
             startActivity(Intent(this, OpenSourceLicensesActivity::class.java))
         }
     }
@@ -383,8 +384,10 @@ class SettingsActivity : Activity() {
             background = selectableItemBackground()
         }
         row.addView(TextView(this).apply {
-            text = iconForSetting(title)
-            textSize = 20f
+            text = PiliPlusIconFont.glyph(iconForSetting(title))
+            typeface = PiliPlusIconFont.awesome(this@SettingsActivity)
+            textSize = 18f
+            includeFontPadding = false
             gravity = Gravity.CENTER
             setTextColor(accent)
         }, LinearLayout.LayoutParams(dp(36), dp(42)))
@@ -579,7 +582,7 @@ class SettingsActivity : Activity() {
     private fun addCategory(
         title: String,
         subtitle: String,
-        icon: String,
+        icon: Int,
         onClick: () -> Unit,
     ) {
         val row = LinearLayout(this).apply {
@@ -593,8 +596,10 @@ class SettingsActivity : Activity() {
             setOnClickListener { onClick() }
         }
         val leading = TextView(this).apply {
-            text = icon
-            textSize = 22f
+            text = PiliPlusIconFont.glyph(icon)
+            typeface = PiliPlusIconFont.awesome(this@SettingsActivity)
+            textSize = 20f
+            includeFontPadding = false
             gravity = Gravity.CENTER
             setTextColor(accent)
         }
@@ -624,17 +629,17 @@ class SettingsActivity : Activity() {
         page.addView(row, LinearLayout.LayoutParams(-1, -2))
     }
 
-    private fun iconForSetting(title: String): String = when {
-        "画质" in title || "音质" in title -> "▣"
-        "硬解" in title || "解码" in title -> "⚡"
-        "双击" in title -> "⇆"
-        "亮度" in title -> "☼"
-        "全屏" in title -> "⛶"
-        "时长" in title || "快进" in title -> "◷"
-        "音轨" in title || "音频" in title -> "♫"
-        "字幕" in title -> "▤"
-        "弹幕" in title -> "▧"
-        else -> "⚙"
+    private fun iconForSetting(title: String): Int = when {
+        "画质" in title || "音质" in title -> 0xf03d
+        "硬解" in title || "解码" in title -> 0xf0e7
+        "双击" in title -> 0xf04b
+        "亮度" in title -> 0xf185
+        "全屏" in title -> 0xf065
+        "时长" in title || "快进" in title -> 0xf017
+        "音轨" in title || "音频" in title -> 0xf028
+        "字幕" in title -> 0xf086
+        "弹幕" in title -> 0xf075
+        else -> 0xf013
     }
 
     private fun addSection(title: String) {
@@ -665,11 +670,16 @@ class SettingsActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(68)
+            isClickable = true
+            isFocusable = true
+            background = selectableItemBackground()
             setPadding(dp(4), dp(10), dp(2), dp(10))
         }
         row.addView(TextView(this).apply {
-            text = iconForSetting(title)
-            textSize = 20f
+            text = PiliPlusIconFont.glyph(iconForSetting(title))
+            typeface = PiliPlusIconFont.awesome(this@SettingsActivity)
+            textSize = 18f
+            includeFontPadding = false
             gravity = Gravity.CENTER
             setTextColor(accent)
         }, LinearLayout.LayoutParams(dp(36), dp(42)))
@@ -719,8 +729,10 @@ class SettingsActivity : Activity() {
             background = selectableItemBackground()
         }
         row.addView(TextView(this).apply {
-            text = iconForSetting(title)
-            textSize = 20f
+            text = PiliPlusIconFont.glyph(iconForSetting(title))
+            typeface = PiliPlusIconFont.awesome(this@SettingsActivity)
+            textSize = 18f
+            includeFontPadding = false
             gravity = Gravity.CENTER
             setTextColor(accent)
         }, LinearLayout.LayoutParams(dp(36), dp(42)))
