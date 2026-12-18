@@ -289,8 +289,6 @@ class VideoDetailActivity : FragmentActivity() {
         detailTabLayout = TabLayout(this).apply {
             tabMode = TabLayout.MODE_SCROLLABLE
             tabGravity = TabLayout.GRAVITY_START
-            setTabMinWidth(dp(96))
-            setTabMaxWidth(dp(96))
             setTabTextColors(secondaryColor(), textColor())
             setSelectedTabIndicatorColor(0xff00a1d6.toInt())
             setSelectedTabIndicatorHeight(dp(2))
@@ -417,6 +415,15 @@ class VideoDetailActivity : FragmentActivity() {
                 else -> ""
             }
         }.attach()
+        detailTabLayout.post {
+            val strip = detailTabLayout.getChildAt(0) as? ViewGroup ?: return@post
+            for (index in 0 until strip.childCount) {
+                val tabView = strip.getChildAt(index)
+                tabView.layoutParams = tabView.layoutParams.apply {
+                    width = dp(96)
+                }
+            }
+        }
 
         // Keep vertical nested scrolling for CoordinatorLayout, while the
         // pager's horizontal gesture uses Android's paging touch slop.
