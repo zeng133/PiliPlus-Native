@@ -58,6 +58,10 @@ class PlayerSettingsStore(context: Context) {
         get() = preferences.getInt(KEY_DANMAKU_MAX_LANES, 7).coerceIn(3, 10)
         set(value) = preferences.edit().putInt(KEY_DANMAKU_MAX_LANES, value.coerceIn(3, 10)).apply()
 
+    var danmakuEnabled: Boolean
+        get() = preferences.getBoolean(KEY_DANMAKU_ENABLED, true)
+        set(value) = preferences.edit().putBoolean(KEY_DANMAKU_ENABLED, value).apply()
+
     fun asFlutterMap(): Map<String, Any> = mapOf(
         "defaultVideoQuality" to defaultVideoQuality,
         "enableQuickDouble" to enableQuickDouble,
@@ -70,6 +74,7 @@ class PlayerSettingsStore(context: Context) {
         "danmakuFontScalePercent" to danmakuFontScalePercent,
         "danmakuOpacityPercent" to danmakuOpacityPercent,
         "danmakuMaxLanes" to danmakuMaxLanes,
+        "danmakuEnabled" to danmakuEnabled,
     )
 
     companion object {
@@ -86,5 +91,6 @@ class PlayerSettingsStore(context: Context) {
         private const val KEY_DANMAKU_FONT_SCALE = "danmaku_font_scale_percent"
         private const val KEY_DANMAKU_OPACITY = "danmaku_opacity_percent"
         private const val KEY_DANMAKU_MAX_LANES = "danmaku_max_lanes"
+        private const val KEY_DANMAKU_ENABLED = "danmaku_enabled"
     }
 }

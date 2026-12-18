@@ -71,6 +71,7 @@ class VideoDetailActivity : FragmentActivity() {
     private lateinit var actionRepository: VideoActionRepository
     private lateinit var sessions: AccountSessionStore
     private lateinit var http: BiliHttpClient
+    private lateinit var playerSettingsStore: PlayerSettingsStore
     private lateinit var playerView: FlutterPlaybackView
     private lateinit var appBarLayout: AppBarLayout
     private lateinit var playerContainer: FrameLayout
@@ -169,7 +170,9 @@ class VideoDetailActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppDiagnostics.initialize(this)
-        selectedQuality = PlayerSettingsStore(this).defaultVideoQuality
+        playerSettingsStore = PlayerSettingsStore(this)
+        selectedQuality = playerSettingsStore.defaultVideoQuality
+        danmakuEnabled = playerSettingsStore.danmakuEnabled
         AppDiagnostics.log("DETAIL", "onCreate bvid=${intent.getStringExtra("bvid").orEmpty()} cid=${intent.getLongExtra("cid", 0L)} defaultQuality=$selectedQuality")
         sessions = AccountSessionStore(this)
         http = BiliHttpClient(sessions)
@@ -255,6 +258,9 @@ class VideoDetailActivity : FragmentActivity() {
                     detail?.let { showAllParts(it) } ?: toast("视频信息尚未加载")
                 }
             }
+            // Initialize the native overlay and Flutter control from the same
+            // persisted host preference before the Dart command loop starts.
+            setDanmakuEnabled(danmakuEnabled)
         }
         val density = resources.displayMetrics.density
         val widthDp = resources.displayMetrics.widthPixels / density
@@ -278,8 +284,8 @@ class VideoDetailActivity : FragmentActivity() {
         )
 
         // Native Material TabLayout is coupled to ViewPager2 using TabLayoutMediator.
-        // The source PiliPlus uses TabBar/TabBarView with spring page physics; the
-        // Android version uses the native pager's paging touch slop and elastic indicator.
+        // The source PiliPlus uses TabBar/TabBarView; the native version uses
+        // the stock Android ViewPager2 scroll physics and Material indicator.
         // Original PlayerTabBarLayout reserves a fixed 56dp send button and
         // a 38dp danmaku button at the right edge. Keep the tab strip anchored
         // left and cap it at 96dp per tab instead of appending actions after
@@ -558,6 +564,7 @@ class VideoDetailActivity : FragmentActivity() {
     /** Called by the detail-page switch; the player bridge propagates this to Flutter. */
     private fun setDanmakuEnabled(enabled: Boolean) {
         danmakuEnabled = enabled
+        if (::playerSettingsStore.isInitialized) playerSettingsStore.danmakuEnabled = enabled
         if (::playerView.isInitialized) playerView.setDanmakuEnabled(enabled)
         updateDanmakuToggleButton()
     }
@@ -565,6 +572,7 @@ class VideoDetailActivity : FragmentActivity() {
     /** Called when the Flutter player's own switch has already changed player state. */
     private fun syncDanmakuEnabledFromPlayer(enabled: Boolean) {
         danmakuEnabled = enabled
+        if (::playerSettingsStore.isInitialized) playerSettingsStore.danmakuEnabled = enabled
         updateDanmakuToggleButton()
     }
 

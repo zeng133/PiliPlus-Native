@@ -146,12 +146,13 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         _seekDurationSeconds = ((values['seekDurationSeconds'] as num?)?.toInt() ?? 90).clamp(25, 100).toInt();
         _reverseFullscreenGesture = values['reverseFullscreenGesture'] as bool? ?? false;
         _hardwareDecoding = values['hardwareDecoding'] as bool? ?? true;
+        _danmakuEnabled = values['danmakuEnabled'] as bool? ?? true;
       });
       _logDiagnostic(
         'PLAYER_SETTINGS loaded quickDouble=$_enableQuickDouble quickSeek=$_quickSeekSeconds '
         'sideGestures=$_enableSlideVolumeBrightness centerFullscreen=$_enableSlideFullscreen '
         'seekRange=$_seekDurationSeconds reverseFullscreen=$_reverseFullscreenGesture '
-        'hardwareDecoding=$_hardwareDecoding'
+        'hardwareDecoding=$_hardwareDecoding danmakuEnabled=$_danmakuEnabled'
       );
     } catch (error, stack) {
       _logDiagnostic('PLAYER_SETTINGS load failed: $error\\n$stack');
