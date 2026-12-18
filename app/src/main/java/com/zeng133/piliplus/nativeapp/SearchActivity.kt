@@ -384,6 +384,7 @@ class SearchActivity : Activity() {
             textSize = 12f
             setTextColor(secondaryText())
             setPadding(dp(8), dp(8), dp(4), dp(8))
+            foreground = selectableItemBackgroundBorderless()
             setOnClickListener {
                 if (isTrending) refreshTrending() else refreshDiscover()
             }
@@ -466,6 +467,7 @@ class SearchActivity : Activity() {
             textSize = 11f
             setTextColor(secondaryText())
             setPadding(dp(7), dp(7), dp(4), dp(7))
+            foreground = selectableItemBackgroundBorderless()
             setOnClickListener {
                 recordHistory = !recordHistory
                 getSharedPreferences("native_search", MODE_PRIVATE).edit()
@@ -480,6 +482,7 @@ class SearchActivity : Activity() {
             textSize = 12f
             setTextColor(secondaryText())
             setPadding(dp(8), dp(7), dp(4), dp(7))
+            foreground = selectableItemBackgroundBorderless()
             setOnClickListener {
                 AlertDialog.Builder(this@SearchActivity)
                     .setTitle("清空搜索历史")
@@ -786,6 +789,7 @@ class SearchActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             isClickable = true
             isFocusable = true
+            foreground = selectableItemBackground()
             setPadding(dp(4), 0, dp(8), 0)
             addView(TextView(this@SearchActivity).apply {
                 text = icon
@@ -832,6 +836,12 @@ class SearchActivity : Activity() {
             foreground = selectableItemBackground()
             setOnClickListener { onClick() }
         }
+
+    private fun selectableItemBackground(): android.graphics.drawable.Drawable? {
+        val value = android.util.TypedValue()
+        if (!theme.resolveAttribute(android.R.attr.selectableItemBackground, value, true)) return null
+        return getDrawable(value.resourceId)
+    }
 
     private fun selectableItemBackgroundBorderless(): android.graphics.drawable.Drawable? {
         val value = android.util.TypedValue()
