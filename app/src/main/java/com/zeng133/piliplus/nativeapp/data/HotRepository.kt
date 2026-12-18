@@ -43,6 +43,8 @@ class HotRepository(private val http: BiliHttpClient) {
                 viewCount = stat.optLong("view"),
                 likeCount = stat.optLong("like"),
                 reason = item.optString("tname").takeIf(String::isNotBlank),
+                danmakuCount = stat.optLong("danmaku", stat.optLong("danmu")),
+                isFollowed = item.optBoolean("is_followed", false),
             )
         }
         return result

@@ -26,19 +26,31 @@ import com.zeng133.piliplus.nativeapp.data.FavoriteRepository
 import com.zeng133.piliplus.nativeapp.model.FavoriteFolder
 import com.zeng133.piliplus.nativeapp.nativeui.FavoriteFoldersView
 import com.zeng133.piliplus.nativeapp.nativeui.MinePageView
+import com.zeng133.piliplus.nativeapp.nativeui.PiliPlusIconFont
 import com.zeng133.piliplus.nativeapp.model.VideoItem
 import com.zeng133.piliplus.nativeapp.nativeui.RecommendationFeedView
 import com.zeng133.piliplus.nativeapp.network.BiliHttpClient
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
-    private data class Tab(val title: String, val subtitle: String, val iconRes: Int)
+    private data class Tab(
+        val title: String,
+        val subtitle: String,
+        val normalGlyph: Int,
+        val selectedGlyph: Int,
+        val customFont: Boolean = false,
+    )
 
     // Original PiliPlus navigation: 首页、动态、我的. Favorites belong inside My.
     private val tabs = listOf(
-        Tab("首页", "推荐视频", R.drawable.ic_nav_home),
-        Tab("动态", "动态功能正在迁移", R.drawable.ic_nav_dynamic),
-        Tab("我的", "账户与个人中心", R.drawable.ic_nav_mine)
+        Tab("首页", "推荐视频", 0xf015, 0xf015),
+        Tab(
+            "动态", "动态功能正在迁移",
+            PiliPlusIconFont.MOTION_PHOTOS_ON_OUTLINED,
+            PiliPlusIconFont.MOTION_PHOTOS_ON,
+            customFont = true,
+        ),
+        Tab("我的", "账户与个人中心", 0xf2bd, 0xf007)
     )
 
     private lateinit var toolbarTitle: TextView
@@ -171,26 +183,42 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER
                 isFocusable = true
                 isClickable = true
+                foreground = selectableItemBackground()
                 setOnClickListener { selectTab(index) }
             }
             val iconContainer = FrameLayout(this).apply {
                 background = bottomTabPill(index == selectedTab)
             }
-            val icon = android.widget.ImageView(this).apply {
-                setImageResource(tab.iconRes)
-                imageTintList = android.content.res.ColorStateList.valueOf(
-                    getColorCompat(if (index == selectedTab) R.color.primary else R.color.text_secondary)
+            val icon = TextView(this).apply {
+                text = PiliPlusIconFont.glyph(
+                    if (index == selectedTab) tab.selectedGlyph else tab.normalGlyph
                 )
-                scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+                typeface = if (tab.customFont) {
+                    PiliPlusIconFont.custom(this@MainActivity)
+                } else {
+                    PiliPlusIconFont.awesome(this@MainActivity)
+                }
+                includeFontPadding = false
+                textSize = 23f
+                gravity = Gravity.CENTER
+                setTextColor(getColorCompat(
+                    if (index == selectedTab) R.color.primary else R.color.text_secondary
+                ))
             }
-            iconContainer.addView(icon, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER))
+            iconContainer.addView(icon, FrameLayout.LayoutParams(dp(28), dp(28), Gravity.CENTER))
             item.addView(iconContainer, LinearLayout.LayoutParams(dp(56), dp(34)))
             val label = TextView(this).apply {
                 text = tab.title
                 gravity = Gravity.CENTER
                 textSize = 12f
-                setTextColor(getColorCompat(if (index == selectedTab) R.color.text_primary else R.color.text_secondary))
-                typeface = if (index == selectedTab) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+                setTextColor(getColorCompat(
+                    if (index == selectedTab) R.color.text_primary else R.color.text_secondary
+                ))
+                typeface = if (index == selectedTab) {
+                    android.graphics.Typeface.DEFAULT_BOLD
+                } else {
+                    android.graphics.Typeface.DEFAULT
+                }
                 setPadding(0, dp(3), 0, 0)
             }
             item.addView(label, LinearLayout.LayoutParams(-1, dp(22)))
@@ -212,14 +240,36 @@ class MainActivity : Activity() {
             val item = bottomNavigation.getChildAt(index) as? LinearLayout ?: continue
             val selected = index == selectedTab
             val iconContainer = item.getChildAt(0) as? FrameLayout ?: continue
-            val icon = iconContainer.getChildAt(0) as? android.widget.ImageView ?: continue
+            val icon = iconContainer.getChildAt(0) as? TextView ?: continue
             val label = item.getChildAt(1) as? TextView ?: continue
+            val tab = tabs[index]
             iconContainer.background = bottomTabPill(selected)
-            icon.imageTintList = android.content.res.ColorStateList.valueOf(
-                getColorCompat(if (selected) R.color.primary else R.color.text_secondary)
-            )
-            label.setTextColor(getColorCompat(if (selected) R.color.text_primary else R.color.text_secondary))
-            label.typeface = if (selected) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+            icon.text = PiliPlusIconFont.glyph(if (selected) tab.selectedGlyph else tab.normalGlyph)
+            icon.typeface = if (tab.customFont) {
+                PiliPlusIconFont.custom(this)
+            } else {
+                PiliPlusIconFont.awesome(this)
+            }
+            icon.setTextColor(getColorCompat(
+                if (selected) R.color.primary else R.color.text_secondary
+            ))
+            label.setTextColor(getColorCompat(
+                if (selected) R.color.text_primary else R.color.text_secondary
+            ))
+            label.typeface = if (selected) {
+                android.graphics.Typeface.DEFAULT_BOLD
+            } else {
+                android.graphics.Typeface.DEFAULT
+            }
+        }
+    }
+
+    private fun selectableItemBackground(): android.graphics.drawable.Drawable? {
+        val attributes = obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
+        return try {
+            attributes.getDrawable(0)
+        } finally {
+            attributes.recycle()
         }
     }
 

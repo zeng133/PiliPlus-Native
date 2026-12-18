@@ -12,4 +12,6 @@ data class VideoItem(
     val viewCount: Long,
     val likeCount: Long,
     val reason: String?,
+    val danmakuCount: Long = 0L,
+    val isFollowed: Boolean = false,
 )
