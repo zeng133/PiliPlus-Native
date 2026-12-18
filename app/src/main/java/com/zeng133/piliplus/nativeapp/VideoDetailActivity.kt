@@ -294,6 +294,12 @@ class VideoDetailActivity : FragmentActivity() {
             setBackgroundColor(bgColor())
             clipChildren = false
         }
+        // Original PlayerTabBarLayout paints a subtle full-width baseline
+        // underneath the tab indicator and the two fixed action buttons.
+        tabsHost.addView(
+            View(this).apply { setBackgroundColor(0x22888888) },
+            FrameLayout.LayoutParams(-1, dp(1), Gravity.BOTTOM),
+        )
         detailTabsHostView = tabsHost
         detailTabLayout = TabLayout(this).apply {
             // PiliPlus limits the complete tab strip to 96dp per tab, but each
@@ -442,6 +448,16 @@ class VideoDetailActivity : FragmentActivity() {
                 else -> ""
             }
         }.attach()
+        detailTabLayout.post {
+            // The original TabBar has zero label padding. Remove Material's
+            // default minimum tab width/padding so the underline hugs the text.
+            val strip = detailTabLayout.getChildAt(0) as? ViewGroup ?: return@post
+            for (index in 0 until strip.childCount) {
+                val tabView = strip.getChildAt(index)
+                tabView.minimumWidth = 0
+                tabView.setPadding(0, tabView.paddingTop, 0, tabView.paddingBottom)
+            }
+        }
         // Do not install a PageTransformer or replace the internal RecyclerView
         // scroll physics. This is the same stock ViewPager2 gesture/animation
         // stack used by the native multi-page login screen.
