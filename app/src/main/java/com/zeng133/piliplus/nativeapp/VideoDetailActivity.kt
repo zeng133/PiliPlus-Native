@@ -292,8 +292,6 @@ class VideoDetailActivity : FragmentActivity() {
             // The indicator follows the label bounds like Flutter TabBar.
             tabMode = TabLayout.MODE_SCROLLABLE
             tabGravity = TabLayout.GRAVITY_START
-            setTabMinWidth(0)
-            setTabPadding(0)
             setTabTextColors(secondaryColor(), textColor())
             setSelectedTabIndicatorColor(0xff00a1d6.toInt())
             setSelectedTabIndicatorHeight(dp(2))
