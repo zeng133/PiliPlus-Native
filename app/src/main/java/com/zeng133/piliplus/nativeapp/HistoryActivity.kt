@@ -22,6 +22,7 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
+import com.zeng133.piliplus.nativeapp.account.LoginActivity
 import com.zeng133.piliplus.nativeapp.data.HistoryRepository
 import com.zeng133.piliplus.nativeapp.data.HistorySettingsStore
 import com.zeng133.piliplus.nativeapp.data.WatchHistoryItem
