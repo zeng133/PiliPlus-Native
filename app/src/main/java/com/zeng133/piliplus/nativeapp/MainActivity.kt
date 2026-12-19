@@ -99,6 +99,7 @@ class MainActivity : Activity() {
     private var favoriteRequestGeneration = 0
     private var selectedTab = 0
     private var nextFreshIndex = 0
+    private var recommendationRequestGeneration = 0
     private var isLoading = false
     private var hasLoaded = false
     private var lastLoadedAccountId: String? = null
@@ -336,6 +337,8 @@ class MainActivity : Activity() {
         val signature = homeSettings.filterSignature()
         if (signature == appliedHomeFilterSignature) return
         appliedHomeFilterSignature = signature
+        recommendationRequestGeneration++
+        isLoading = false
         hasLoaded = false
         lastLoadedAccountId = null
         nextFreshIndex = 0
@@ -792,6 +795,8 @@ class MainActivity : Activity() {
         isLoading = true
         val requestedIndex = if (refresh) 0 else nextFreshIndex
         val requestedAccountId = sessions.activeAccountId()
+        val requestGeneration = ++recommendationRequestGeneration
+        val requestedSource = homeSettings.recommendationSource
         feedView?.setLoading(true)
         if (refresh) feedView?.setRefreshing(true)
 
@@ -801,11 +806,12 @@ class MainActivity : Activity() {
                     freshIndex = requestedIndex,
                     pageSize = 20,
                     accountId = requestedAccountId,
-                    source = homeSettings.recommendationSource,
+                    source = requestedSource,
                 )
             }
             mainHandler.post {
                 if (isFinishing || isDestroyed) return@post
+                if (requestGeneration != recommendationRequestGeneration) return@post
                 isLoading = false
                 feedView?.setRefreshing(false)
                 result.onSuccess { page ->
