@@ -1890,9 +1890,41 @@ class VideoDetailActivity : FragmentActivity() {
         column.addView(head)
         column.addView(label(comment.message, 13f, false, textColor()).apply {
             setPadding(dp(38), dp(4), 0, dp(2))
-            setTextIsSelectable(true)
+            setTextIsSelectable(false)
+            setOnClickListener { openCommentThread(comment) }
+        })
+        column.addView(label(
+            if (comment.replyCount > 0L) {
+                "回复 · 查看全部 ${compact(comment.replyCount)} 条回复"
+            } else {
+                "回复"
+            },
+            11f,
+            true,
+            0xff00a1d6.toInt(),
+        ).apply {
+            setPadding(dp(38), dp(7), 0, dp(2))
+            setOnClickListener { openCommentThread(comment) }
         })
         return column
+    }
+
+    private fun openCommentThread(comment: VideoComment) {
+        val video = detail ?: return
+        startActivity(
+            Intent(this, ReplyDetailActivity::class.java).apply {
+                putExtra(ReplyDetailActivity.EXTRA_AID, video.aid)
+                putExtra(ReplyDetailActivity.EXTRA_BVID, video.bvid)
+                putExtra(ReplyDetailActivity.EXTRA_OWNER_MID, video.ownerMid)
+                putExtra(ReplyDetailActivity.EXTRA_ROOT_ID, comment.id)
+                putExtra(ReplyDetailActivity.EXTRA_USERNAME, comment.username)
+                putExtra(ReplyDetailActivity.EXTRA_AVATAR, comment.avatar)
+                putExtra(ReplyDetailActivity.EXTRA_MESSAGE, comment.message)
+                putExtra(ReplyDetailActivity.EXTRA_PUBLISH_TIME, comment.publishTime)
+                putExtra(ReplyDetailActivity.EXTRA_REPLY_COUNT, comment.replyCount)
+                putExtra(ReplyDetailActivity.EXTRA_IS_UP, comment.isUp)
+            }
+        )
     }
 
     private fun resetPlaybackForNewRequest() {
