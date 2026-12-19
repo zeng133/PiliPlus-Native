@@ -1864,7 +1864,7 @@ class VideoDetailActivity : FragmentActivity() {
         val contentIndent = if (wideLayout) dp(45) else 0
         val textColor = textColor()
         val secondary = secondaryColor()
-        val hasReplyPreview = comment.replyCount > 0L
+        val hasReplyPreview = comment.replyCount > 0L || comment.previewReplies.isNotEmpty()
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(14), 0, if (hasReplyPreview) 0 else dp(5))
@@ -1906,9 +1906,7 @@ class VideoDetailActivity : FragmentActivity() {
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
             setTextColor(secondary)
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0f).apply {
-            weight = 1f
-        })
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         if (comment.isUp) {
             nameLine.addView(TextView(this).apply {
                 text = "UP"
@@ -1922,7 +1920,7 @@ class VideoDetailActivity : FragmentActivity() {
                 }
             }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
         }
-        identity.addView(nameLine)
+        identity.addView(nameLine, LinearLayout.LayoutParams(-1, -2))
         identity.addView(TextView(this).apply {
             text = if (comment.publishTime > 0L) {
                 SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
