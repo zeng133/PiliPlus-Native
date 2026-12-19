@@ -36,6 +36,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
+import com.zeng133.piliplus.nativeapp.data.HistorySettingsStore
 import com.zeng133.piliplus.nativeapp.data.VideoRepository
 import com.zeng133.piliplus.nativeapp.data.VideoActionRepository
 import com.zeng133.piliplus.nativeapp.model.PlayStream
@@ -65,6 +66,7 @@ class VideoDetailActivity : FragmentActivity() {
     private val io = Executors.newSingleThreadExecutor()
     // Playback URL retrieval must not wait behind comments/danmaku network work.
     private val playbackIo = Executors.newSingleThreadExecutor()
+    private val historyHeartbeatIo = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val destroyed = AtomicBoolean(false)
     private lateinit var repository: VideoRepository
@@ -92,6 +94,12 @@ class VideoDetailActivity : FragmentActivity() {
     private var playerIsPlaying = false
     private var selectedDetailTab = 0
     private var currentPositionMs = 0L
+    private var pendingHistoryResumeMs = 0L
+    private var historyResumeApplied = false
+    private var historyHeartbeatCid = 0L
+    private var lastHistoryHeartbeatSeconds = 0L
+    private var lastPlayerWasActive = false
+    private var historyCompletionReported = false
     private lateinit var status: TextView
     private lateinit var titleView: TextView
     private lateinit var introView: TextView
@@ -173,7 +181,8 @@ class VideoDetailActivity : FragmentActivity() {
         playerSettingsStore = PlayerSettingsStore(this)
         selectedQuality = playerSettingsStore.defaultVideoQuality
         danmakuEnabled = playerSettingsStore.danmakuEnabled
-        AppDiagnostics.log("DETAIL", "onCreate bvid=${intent.getStringExtra("bvid").orEmpty()} cid=${intent.getLongExtra("cid", 0L)} defaultQuality=$selectedQuality")
+        pendingHistoryResumeMs = intent.getLongExtra(HistoryActivity.EXTRA_START_POSITION_MS, 0L).coerceAtLeast(0L)
+        AppDiagnostics.log("DETAIL", "onCreate bvid=${intent.getStringExtra("bvid").orEmpty()} cid=${intent.getLongExtra("cid", 0L)} resumeMs=$pendingHistoryResumeMs defaultQuality=$selectedQuality")
         sessions = AccountSessionStore(this)
         http = BiliHttpClient(sessions)
         repository = VideoRepository(http)
@@ -197,6 +206,8 @@ class VideoDetailActivity : FragmentActivity() {
                 ) {
                     if (!canUpdateUi()) return
                     currentPositionMs = positionMs
+                    applyHistoryResumeIfNeeded(positionMs, durationMs)
+                    maybeReportHistoryProgress(paused, buffering, positionMs, durationMs)
                     val activelyPlaying = !paused
                     if (playerIsPlaying != activelyPlaying) {
                         updatePlayerPlaybackPinning(activelyPlaying)
@@ -1364,6 +1375,7 @@ class VideoDetailActivity : FragmentActivity() {
 
     private fun selectPart(video: VideoDetail, cid: Long) {
         if (cid <= 0L || cid == selectedCid) return
+        flushHistoryProgress()
         selectedCid = cid
         resetPlaybackForNewRequest()
         renderDetail(video)
@@ -1945,6 +1957,104 @@ class VideoDetailActivity : FragmentActivity() {
         }
     }
 
+    private fun applyHistoryResumeIfNeeded(positionMs: Long, durationMs: Long) {
+        if (historyResumeApplied || pendingHistoryResumeMs <= 0L || durationMs <= 0L) return
+        if (positionMs > 1_000L) return
+        val target = pendingHistoryResumeMs.coerceAtMost((durationMs - 1_000L).coerceAtLeast(0L))
+        pendingHistoryResumeMs = 0L
+        if (target <= 0L) {
+            historyResumeApplied = true
+            return
+        }
+        historyResumeApplied = true
+        AppDiagnostics.log("HISTORY", "resume playback positionMs=$target durationMs=$durationMs")
+        playerView.postDelayed({
+            if (canUpdateUi() && !destroyed.get()) playerView.seekTo(target)
+        }, 350L)
+    }
+
+    private fun maybeReportHistoryProgress(
+        paused: Boolean,
+        buffering: Boolean,
+        positionMs: Long,
+        durationMs: Long,
+        force: Boolean = false,
+    ) {
+        if (selectedCid <= 0L || positionMs <= 0L) return
+        if (historyHeartbeatCid != selectedCid) {
+            historyHeartbeatCid = selectedCid
+            lastHistoryHeartbeatSeconds = 0L
+            lastPlayerWasActive = false
+            historyCompletionReported = false
+        }
+        if (HistorySettingsStore(this).paused) {
+            lastPlayerWasActive = false
+            return
+        }
+        val accountId = sessions.activeAccountId() ?: return
+        val session = sessions.get(accountId)
+        if (!session.loggedIn || session.cookies["SESSDATA"].isNullOrBlank()) return
+        if ((session.csrf ?: session.cookies["bili_jct"]).isNullOrBlank()) return
+        val bvid = detail?.bvid ?: intent.getStringExtra("bvid").orEmpty()
+        if (bvid.isBlank()) return
+
+        val progressSeconds = (positionMs / 1000L).coerceAtLeast(0L)
+        if (progressSeconds <= 0L) return
+        val advanced = progressSeconds - lastHistoryHeartbeatSeconds
+        val completed = durationMs > 0L &&
+            positionMs >= (durationMs - 1_000L).coerceAtLeast(0L) &&
+            !buffering && !historyCompletionReported
+        val shouldSend = when {
+            completed -> true
+            force -> advanced >= 1L
+            paused -> lastPlayerWasActive && advanced >= 2L
+            !buffering -> advanced >= 5L
+            else -> false
+        }
+        lastPlayerWasActive = !paused && !buffering
+        if (!shouldSend) return
+
+        val playedTime = if (completed) -1L else progressSeconds
+        lastHistoryHeartbeatSeconds = progressSeconds
+        if (completed) historyCompletionReported = true
+        AppDiagnostics.log(
+            "HISTORY",
+            "heartbeat queued cid=$selectedCid playedTime=$playedTime positionMs=$positionMs paused=$paused force=$force"
+        )
+        runCatching {
+            historyHeartbeatIo.execute {
+                runCatching {
+                    actionRepository.reportPlaybackProgress(
+                        bvid = bvid,
+                        cid = selectedCid,
+                        playedTimeSeconds = playedTime,
+                        accountId = accountId,
+                    )
+                }.onSuccess {
+                    AppDiagnostics.log("HISTORY", "heartbeat success cid=$selectedCid playedTime=$playedTime")
+                }.onFailure {
+                    AppDiagnostics.log("HISTORY", "heartbeat failed cid=$selectedCid playedTime=$playedTime", it)
+                }
+            }
+        }.onFailure {
+            AppDiagnostics.log("HISTORY", "heartbeat executor rejected request", it)
+        }
+    }
+
+    private fun flushHistoryProgress() {
+        if (!::playerView.isInitialized || selectedCid <= 0L || currentPositionMs <= 0L) return
+        val durationMs = detail?.pages?.firstOrNull { it.cid == selectedCid }?.durationSeconds
+            ?.takeIf { it > 0 }?.toLong()?.times(1000L)
+            ?: (detail?.durationSeconds?.toLong()?.times(1000L) ?: 0L)
+        maybeReportHistoryProgress(
+            paused = true,
+            buffering = false,
+            positionMs = currentPositionMs,
+            durationMs = durationMs,
+            force = true,
+        )
+    }
+
     private fun loadDanmakuForPosition(positionMs: Long) {
         val cid = selectedCid
         if (cid <= 0L || danmakuCid != cid || destroyed.get()) return
@@ -2395,6 +2505,7 @@ class VideoDetailActivity : FragmentActivity() {
         val index = video.pages.indexOfFirst { it.cid == selectedCid }
         val target = video.pages.getOrNull(index + offset) ?: return
         if (target.cid == selectedCid) return
+        flushHistoryProgress()
         selectedCid = target.cid
         resetPlaybackForNewRequest()
         renderDetail(video)
@@ -2514,12 +2625,15 @@ class VideoDetailActivity : FragmentActivity() {
 
     override fun onStop() {
         AppDiagnostics.log("DETAIL", "onStop")
+        flushHistoryProgress()
         runCatching { if (::playerView.isInitialized) playerView.pause() }
         super.onStop()
     }
 
     override fun onDestroy() {
         AppDiagnostics.log("DETAIL", "onDestroy")
+        flushHistoryProgress()
+        historyHeartbeatIo.shutdown()
         destroyed.set(true)
         requestGeneration++
         main.removeCallbacksAndMessages(null)
@@ -2528,6 +2642,8 @@ class VideoDetailActivity : FragmentActivity() {
         runCatching { if (::playerView.isInitialized) playerView.release() }
         Thread({
             runCatching { io.awaitTermination(2, TimeUnit.SECONDS) }
+            runCatching { playbackIo.awaitTermination(2, TimeUnit.SECONDS) }
+            runCatching { historyHeartbeatIo.awaitTermination(3, TimeUnit.SECONDS) }
             runCatching { http.close() }
         }, "detail-http-cleanup").start()
         super.onDestroy()
