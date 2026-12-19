@@ -286,10 +286,9 @@ class VideoDetailActivity : FragmentActivity() {
         // Native Material TabLayout is coupled to ViewPager2 using TabLayoutMediator.
         // The source PiliPlus uses TabBar/TabBarView; the native version uses
         // the stock Android ViewPager2 scroll physics and Material indicator.
-        // Original PlayerTabBarLayout reserves a fixed 56dp send button and
-        // a 38dp danmaku button at the right edge. Keep the tab strip anchored
-        // left and cap it at 96dp per tab instead of appending actions after
-        // the variable-width tab labels.
+        // Original PlayerTabBarLayout reserves 56dp + 38dp + 14dp for
+        // the right-side actions. The remaining tab strip is capped at
+        // 96dp per tab and uses equal-width cells, matching Flutter TabBar.
         val tabsHost = FrameLayout(this).apply {
             setBackgroundColor(bgColor())
             clipChildren = false
@@ -302,15 +301,16 @@ class VideoDetailActivity : FragmentActivity() {
         )
         detailTabsHostView = tabsHost
         detailTabLayout = TabLayout(this).apply {
-            // PiliPlus limits the complete tab strip to 96dp per tab, but each
-            // tab itself is measured from its label (not forced to 96dp).
-            // The indicator follows the label bounds like Flutter TabBar.
-            tabMode = TabLayout.MODE_SCROLLABLE
-            tabGravity = TabLayout.GRAVITY_START
+            // PiliPlus' original TabBar uses a non-scrollable, evenly divided
+            // strip constrained to at most 96dp per tab. The tabs fill this
+            // strip instead of shrinking to the natural width of their labels.
+            tabMode = TabLayout.MODE_FIXED
+            tabGravity = TabLayout.GRAVITY_FILL
             setTabTextColors(secondaryColor(), textColor())
             setSelectedTabIndicatorColor(0xff00a1d6.toInt())
             setSelectedTabIndicatorHeight(dp(2))
-            setTabIndicatorFullWidth(false)
+            // The original Flutter TabBar indicator spans the full tab cell.
+            setTabIndicatorFullWidth(true)
             setTabIndicatorAnimationMode(TabLayout.INDICATOR_ANIMATION_MODE_ELASTIC)
             setTabRippleColor(android.content.res.ColorStateList.valueOf(0x2600a1d6))
             setBackgroundColor(bgColor())
@@ -330,7 +330,9 @@ class VideoDetailActivity : FragmentActivity() {
             textSize = 12f
             gravity = Gravity.CENTER
             setTextColor(secondaryColor())
-            setPadding(dp(10), 0, dp(4), 0)
+            // Original TextButton uses zero horizontal padding inside a
+            // fixed 56dp action slot.
+            setPadding(0, 0, 0, 0)
             background = selectableItemBackgroundBorderless()
             isClickable = true
             isFocusable = true
@@ -449,13 +451,23 @@ class VideoDetailActivity : FragmentActivity() {
             }
         }.attach()
         detailTabLayout.post {
-            // The original TabBar has zero label padding. Remove Material's
-            // default minimum tab width/padding so the underline hugs the text.
+            // Original TabBar uses zero label padding and 13sp labels. Keep
+            // Material's tab cells equal-width while removing its default
+            // internal padding and typography difference.
             val strip = detailTabLayout.getChildAt(0) as? ViewGroup ?: return@post
+            fun applyOriginalTabStyle(view: View) {
+                if (view is TextView) view.setTextSize(13f)
+                if (view is ViewGroup) {
+                    for (childIndex in 0 until view.childCount) {
+                        applyOriginalTabStyle(view.getChildAt(childIndex))
+                    }
+                }
+            }
             for (index in 0 until strip.childCount) {
                 val tabView = strip.getChildAt(index)
                 tabView.minimumWidth = 0
                 tabView.setPadding(0, tabView.paddingTop, 0, tabView.paddingBottom)
+                applyOriginalTabStyle(tabView)
             }
         }
         // Do not install a PageTransformer or replace the internal RecyclerView
