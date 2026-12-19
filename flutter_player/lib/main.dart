@@ -1108,35 +1108,30 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                SliderTheme(
-                  data: SliderTheme.of(context).copyWith(
-                    trackHeight: 2.6,
-                    activeTrackColor: const Color(0xff8dd5b7),
-                    inactiveTrackColor: const Color(0x66ffffff),
-                    secondaryActiveTrackColor: const Color(0x998dd5b7),
-                    thumbColor: const Color(0xff8dd5b7),
-                    overlayColor: const Color(0x338dd5b7),
-                    thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-                    overlayShape: const RoundSliderOverlayShape(overlayRadius: 10),
-                    trackShape: const RoundedRectSliderTrackShape(),
-                  ),
-                  child: SizedBox(
-                    height: 20,
-                    child: Slider(
-                      min: 0,
-                      max: duration.toDouble(),
-                      value: position,
-                      onChangeStart: (_) => _seeking = true,
-                      onChanged: _durationMs <= 0
-                          ? null
-                          : (value) => setState(() => _positionMs = value.round()),
-                      onChangeEnd: (value) {
-                        _seeking = false;
-                        _positionMs = value.round();
-                        _player?.seek(Duration(milliseconds: value.round()));
-                        if (_playing) _hideControlsSoon();
-                      },
-                    ),
+                Padding(
+                  // Match the original PiliPlus bottom control: the seek bar
+                  // is inset from the video edges rather than stretching edge-to-edge.
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: _PiliProgressBar(
+                    positionMs: _positionMs,
+                    durationMs: _durationMs,
+                    onSeekStart: () {
+                      _seeking = true;
+                      _hideControlsTimer?.cancel();
+                    },
+                    onSeekChanged: (value) {
+                      if (mounted) setState(() => _positionMs = value);
+                    },
+                    onSeekEnd: () {
+                      _seeking = false;
+                      _player?.seek(Duration(milliseconds: _positionMs));
+                      if (_playing) _hideControlsSoon();
+                    },
+                    onTapSeek: (value) {
+                      setState(() => _positionMs = value);
+                      _player?.seek(Duration(milliseconds: value));
+                      _showControls();
+                    },
                   ),
                 ),
                 Row(
@@ -1425,4 +1420,115 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       ),
     );
   }
+
+/// Compact seek bar ported from PiliPlus' custom ProgressBar.
+/// Keeps the track inside the player margins and avoids Material Slider's
+/// oversized intrinsic hit/paint width.
+class _PiliProgressBar extends StatelessWidget {
+  const _PiliProgressBar({
+    required this.positionMs,
+    required this.durationMs,
+    required this.onSeekStart,
+    required this.onSeekChanged,
+    required this.onSeekEnd,
+    required this.onTapSeek,
+  });
+
+  final int positionMs;
+  final int durationMs;
+  final VoidCallback onSeekStart;
+  final ValueChanged<int> onSeekChanged;
+  final VoidCallback onSeekEnd;
+  final ValueChanged<int> onTapSeek;
+
+  int _positionFor(Offset localPosition, double width) {
+    if (width <= 0 || durationMs <= 0) return 0;
+    final fraction = (localPosition.dx / width).clamp(0.0, 1.0);
+    return (fraction * durationMs).round().clamp(0, durationMs);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = durationMs > 0 ? durationMs : 1;
+    final value = positionMs.clamp(0, duration);
+    return SizedBox(
+      height: 24,
+      width: double.infinity,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final width = constraints.maxWidth;
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: durationMs <= 0
+                ? null
+                : (details) => onTapSeek(_positionFor(details.localPosition, width)),
+            onHorizontalDragStart: durationMs <= 0
+                ? null
+                : (details) {
+                    onSeekStart();
+                    onSeekChanged(_positionFor(details.localPosition, width));
+                  },
+            onHorizontalDragUpdate: durationMs <= 0
+                ? null
+                : (details) => onSeekChanged(
+                      _positionFor(details.localPosition, width),
+                    ),
+            onHorizontalDragEnd: durationMs <= 0 ? null : (_) => onSeekEnd(),
+            onHorizontalDragCancel: durationMs <= 0 ? null : onSeekEnd,
+            child: CustomPaint(
+              painter: _PiliProgressPainter(
+                progress: value / duration,
+              ),
+              size: Size(width, 24),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _PiliProgressPainter extends CustomPainter {
+  const _PiliProgressPainter({required this.progress});
+
+  final double progress;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final trackHeight = 3.5;
+    final y = (size.height - trackHeight) / 2;
+    final track = RRect.fromRectAndRadius(
+      Rect.fromLTWH(0, y, size.width, trackHeight),
+      const Radius.circular(1.75),
+    );
+    final p = progress.clamp(0.0, 1.0);
+    final playedWidth = size.width * p;
+    final basePaint = Paint()
+      ..color = const Color(0x66ffffff)
+      ..isAntiAlias = true;
+    final playedPaint = Paint()
+      ..color = const Color(0xff8dd5b7)
+      ..isAntiAlias = true;
+    canvas.drawRRect(track, basePaint);
+    if (playedWidth > 0) {
+      canvas.save();
+      canvas.clipRRect(track);
+      canvas.drawRect(
+        Rect.fromLTWH(0, y, playedWidth, trackHeight),
+        playedPaint,
+      );
+      canvas.restore();
+      canvas.drawCircle(
+        Offset(playedWidth, size.height / 2),
+        4.5,
+        playedPaint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _PiliProgressPainter oldDelegate) =>
+      oldDelegate.progress != progress;
+}
+
 }
