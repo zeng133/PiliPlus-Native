@@ -1,7 +1,10 @@
 package com.zeng133.piliplus.nativeapp
 
+import androidx.activity.OnBackPressedCallback
 import androidx.fragment.app.FragmentActivity
 import androidx.coordinatorlayout.widget.CoordinatorLayout
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.widget.NestedScrollView
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
@@ -15,6 +18,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.graphics.Canvas
 import android.graphics.Color
 import android.net.Uri
@@ -137,6 +141,7 @@ class VideoDetailActivity : FragmentActivity() {
     private var finishingPage = false
     private var fullscreen = false
     private var savedSystemUiVisibility = 0
+    private var requestedOrientationBeforeFullscreen: Int? = null
     private var normalPlayerHeight = 0
     private var minPlayerHeight = 0
     private var commentsAid = 0L
@@ -179,6 +184,11 @@ class VideoDetailActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                closeDetailPage()
+            }
+        })
         AppDiagnostics.initialize(this)
         playerSettingsStore = PlayerSettingsStore(this)
         selectedQuality = playerSettingsStore.defaultVideoQuality
@@ -251,10 +261,12 @@ class VideoDetailActivity : FragmentActivity() {
                 override fun onPrevious() = switchPart(-1)
                 override fun onNext() = switchPart(1)
                 override fun onSettings() = showPlaybackSettings()
-                override fun onFullscreen() = toggleFullscreen()
-                override fun onFullscreenRequest(enter: Boolean) = setFullscreen(enter)
+                override fun onFullscreen(isVerticalVideo: Boolean) = toggleFullscreen(isVerticalVideo)
+                override fun onFullscreenRequest(enter: Boolean, isVerticalVideo: Boolean) =
+                    setFullscreen(enter, isVerticalVideo)
                 override fun onBack() = closeDetailPage()
                 override fun onHome() {
+                    if (fullscreen) exitFullscreen()
                     startActivity(
                         Intent(this@VideoDetailActivity, MainActivity::class.java).apply {
                             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
@@ -2481,17 +2493,21 @@ class VideoDetailActivity : FragmentActivity() {
         }
     }
 
-    private fun toggleFullscreen() = setFullscreen(!fullscreen)
+    private fun toggleFullscreen(isVerticalVideo: Boolean) =
+        setFullscreen(!fullscreen, isVerticalVideo)
 
-    private fun setFullscreen(enter: Boolean) {
+    private fun setFullscreen(enter: Boolean, isVerticalVideo: Boolean = false) {
         if (!::playerView.isInitialized || enter == fullscreen) return
         if (!enter) {
             exitFullscreen()
             return
         }
+
         val decor = window.decorView
         fullscreen = true
         savedSystemUiVisibility = decor.systemUiVisibility
+        requestedOrientationBeforeFullscreen = requestedOrientation
+
         detailTabsHostView.visibility = View.GONE
         detailPager.visibility = View.GONE
         commentFab.visibility = View.GONE
@@ -2502,6 +2518,8 @@ class VideoDetailActivity : FragmentActivity() {
         }
         appBarLayout.layoutParams = CoordinatorLayout.LayoutParams(-1, ViewGroup.LayoutParams.MATCH_PARENT)
         appBarLayout.setExpanded(true, false)
+
+        @Suppress("DEPRECATION")
         decor.systemUiVisibility = (
             View.SYSTEM_UI_FLAG_FULLSCREEN
                 or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
@@ -2510,7 +2528,45 @@ class VideoDetailActivity : FragmentActivity() {
                 or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                 or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
             )
+        val insetsController = WindowInsetsControllerCompat(window, decor)
+        insetsController.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        insetsController.hide(WindowInsetsCompat.Type.systemBars())
+
+        requestedOrientation = if (isVerticalVideo) {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        }
+        AppDiagnostics.log(
+            "PLAYER_FULLSCREEN",
+            "enter vertical=$isVerticalVideo orientation=$requestedOrientation"
+        )
+        playerView.notifyFullscreenChanged(true)
         playerView.requestLayout()
+    }
+
+    private fun restoreFullscreenOrientation() {
+        val previous = requestedOrientationBeforeFullscreen ?: return
+        requestedOrientationBeforeFullscreen = null
+        requestedOrientation = previous
+    }
+
+    private fun restoreFullscreenSystemBars() {
+        val decor = window.decorView
+        @Suppress("DEPRECATION")
+        decor.systemUiVisibility = savedSystemUiVisibility
+        val controller = WindowInsetsControllerCompat(window, decor)
+        if ((savedSystemUiVisibility and View.SYSTEM_UI_FLAG_FULLSCREEN) != 0) {
+            controller.hide(WindowInsetsCompat.Type.statusBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.statusBars())
+        }
+        if ((savedSystemUiVisibility and View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) != 0) {
+            controller.hide(WindowInsetsCompat.Type.navigationBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.navigationBars())
+        }
     }
 
     private fun exitFullscreen() {
@@ -2531,8 +2587,12 @@ class VideoDetailActivity : FragmentActivity() {
         }
         appBarLayout.layoutParams = CoordinatorLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT)
         appBarLayout.setExpanded(true, false)
-        window.decorView.systemUiVisibility = savedSystemUiVisibility
+        restoreFullscreenSystemBars()
+        restoreFullscreenOrientation()
+        AppDiagnostics.log("PLAYER_FULLSCREEN", "exit orientationRestored=$requestedOrientation")
+        playerView.notifyFullscreenChanged(false)
         playerContainer.requestLayout()
+        playerView.requestLayout()
     }
 
     private fun switchPart(offset: Int) {
@@ -2655,8 +2715,12 @@ class VideoDetailActivity : FragmentActivity() {
         finish()
     }
 
-    @Deprecated("Deprecated in Android API")
-    override fun onBackPressed() { closeDetailPage() }
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (::appBarLayout.isInitialized) appBarLayout.requestLayout()
+        if (::playerContainer.isInitialized) playerContainer.requestLayout()
+        if (::playerView.isInitialized) playerView.requestLayout()
+    }
 
     override fun onStop() {
         AppDiagnostics.log("DETAIL", "onStop")
@@ -2667,6 +2731,11 @@ class VideoDetailActivity : FragmentActivity() {
 
     override fun onDestroy() {
         AppDiagnostics.log("DETAIL", "onDestroy")
+        if (fullscreen) {
+            fullscreen = false
+            restoreFullscreenSystemBars()
+            restoreFullscreenOrientation()
+        }
         flushHistoryProgress()
         historyHeartbeatIo.shutdown()
         destroyed.set(true)
