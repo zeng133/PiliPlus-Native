@@ -178,7 +178,9 @@ class VideoActionRepository(
         removeIds: List<Long>,
         accountId: String?,
     ) {
-        val csrf = requireLogin(accountId).csrf
+        val session = requireLogin(accountId)
+        val csrf = session.csrf?.takeIf(String::isNotBlank)
+            ?: session.cookies["bili_jct"]?.takeIf(String::isNotBlank)
             ?: throw IOException("账号 Cookie 缺少 bili_jct，请重新登录")
         val response = http.postForm(
             "/x/v3/fav/resource/batch-deal",
