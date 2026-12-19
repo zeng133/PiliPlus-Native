@@ -221,7 +221,8 @@ class HistoryActivity : Activity() {
         if (refresh) records.clear()
         val existing = records.mapNotNull { it.deleteKey }.toHashSet()
         page.items.forEach { item ->
-            if (item.deleteKey == null || existing.add(item.deleteKey)) records.add(item)
+            val key = item.deleteKey
+            if (key == null || existing.add(key)) records.add(item)
         }
         val last = page.items.lastOrNull()
         if (last == null || last.aid <= 0L || last.viewAt <= 0L) {
