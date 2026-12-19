@@ -124,7 +124,7 @@ class MainActivity : Activity() {
         homeSubTab = homeSettings.defaultHomeTab.coerceIn(0, if (homeSettings.showHotTab) 1 else 0)
         http = BiliHttpClient(sessions)
         accountRepository = AccountRepository(sessions, http)
-        recommendationRepository = RecommendationRepository(http)
+        recommendationRepository = RecommendationRepository(http, sessions)
         hotRepository = HotRepository(http)
         favoriteRepository = FavoriteRepository(http)
 
