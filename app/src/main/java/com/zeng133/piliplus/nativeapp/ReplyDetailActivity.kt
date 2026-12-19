@@ -135,16 +135,22 @@ class ReplyDetailActivity : Activity() {
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(14), 0, dp(14), 0)
+            setPadding(dp(12), 0, dp(8), 0)
         }
         content.addView(buildRootComment(textColor, secondary))
+        content.addView(View(this).apply {
+            setBackgroundColor(if (isNightMode()) 0xff484848.toInt() else 0xffeeeeee.toInt())
+        }, LinearLayout.LayoutParams(-1, dp(6)).apply {
+            topMargin = dp(10)
+            bottomMargin = dp(10)
+        })
         val heading = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(16), 0, dp(10))
+            setPadding(0, dp(2), 0, dp(2))
         }
         countLabel = TextView(this).apply {
-            text = "共 ${rootReplyCount} 条回复"
+            text = "相关回复共${rootReplyCount}条"
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(textColor)
@@ -156,9 +162,6 @@ class ReplyDetailActivity : Activity() {
             setTextColor(secondary)
         })
         content.addView(heading)
-        content.addView(View(this).apply {
-            setBackgroundColor(resolveColor(android.R.attr.colorControlHighlight, 0x22888888))
-        }, LinearLayout.LayoutParams(-1, dp(1)))
 
         status = TextView(this).apply {
             textSize = 13f
@@ -227,14 +230,9 @@ class ReplyDetailActivity : Activity() {
     }
 
     private fun buildRootComment(textColor: Int, secondary: Int): View {
-        val card = LinearLayout(this).apply {
+        val row = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(12), dp(12), dp(12))
-            background = roundedBackground(
-                resolveColor(com.google.android.material.R.attr.colorSurface, resolveColor(android.R.attr.colorBackground, Color.WHITE)),
-                0x00000000,
-                dp(10).toFloat(),
-            )
+            setPadding(0, dp(14), 0, dp(5))
             isClickable = true
             isFocusable = true
             setOnClickListener { setReplyTarget(rootId, rootUsername) }
@@ -248,44 +246,55 @@ class ReplyDetailActivity : Activity() {
         if (rootAvatar.isNotBlank()) NativeImageLoader.get(this).load(rootAvatar, avatar, dp(34))
         val identity = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(9), 0, 0, 0)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, dp(6), 0)
         }
         identity.addView(TextView(this).apply {
-            text = if (rootIsUp) "$rootUsername · UP主" else rootUsername
+            text = rootUsername + if (rootIsUp) "  UP" else ""
             textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(textColor)
+            includeFontPadding = false
+            setTextColor(secondary)
         })
         identity.addView(TextView(this).apply {
             text = formatTime(rootPublishTime)
             textSize = 11f
+            includeFontPadding = false
             setTextColor(secondary)
         })
-        header.addView(identity, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(TextView(this).apply {
-            text = "楼主"
-            textSize = 11f
-            setTextColor(COLOR_ACCENT)
-        })
-        card.addView(header)
-        card.addView(TextView(this).apply {
+        header.addView(identity, LinearLayout.LayoutParams(0, dp(34), 1f))
+        row.addView(header)
+
+        row.addView(TextView(this).apply {
             text = rootMessage
             textSize = 14f
             setTextColor(textColor)
-            setPadding(dp(43), dp(9), 0, dp(4))
+            setLineSpacing(dp(7), 1f)
+            setOnClickListener { setReplyTarget(rootId, rootUsername) }
+        }, LinearLayout.LayoutParams(-1, -2).apply {
+            leftMargin = dp(45)
+            topMargin = dp(10)
         })
-        card.addView(TextView(this).apply {
-            text = "回复楼主"
-            textSize = 12f
-            setTextColor(COLOR_ACCENT)
-            setPadding(dp(43), dp(6), 0, 0)
+        row.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(this@ReplyDetailActivity).apply {
+                text = "↩  回复"
+                textSize = 12f
+                includeFontPadding = false
+                setTextColor(secondary)
+                setOnClickListener { setReplyTarget(rootId, rootUsername) }
+            }, LinearLayout.LayoutParams(-2, dp(32)))
+            addView(View(this@ReplyDetailActivity), LinearLayout.LayoutParams(0, 1, 1f))
+        }, LinearLayout.LayoutParams(-1, dp(32)).apply {
+            leftMargin = dp(38)
+            topMargin = dp(4)
         })
-        return card
+        return row
     }
 
     private fun renderReplies() {
         replyList.removeAllViews()
-        countLabel.text = "共 ${totalCount.takeIf { it > 0L } ?: rootReplyCount} 条回复"
+        countLabel.text = "相关回复共${totalCount.takeIf { it > 0L } ?: rootReplyCount}条"
 
         if (replies.isEmpty() && !loading && !errorMessage.isNullOrBlank()) {
             showStatus(errorMessage.orEmpty(), clickable = true) { loadReplies(refresh = true) }
@@ -296,16 +305,8 @@ class ReplyDetailActivity : Activity() {
             return
         }
         status.visibility = View.GONE
-        replies.forEachIndexed { index, reply ->
+        replies.forEach { reply ->
             replyList.addView(replyView(reply))
-            if (index != replies.lastIndex) {
-                replyList.addView(View(this).apply {
-                    setBackgroundColor(0x22888888)
-                }, LinearLayout.LayoutParams(-1, dp(1)).apply {
-                    topMargin = dp(10)
-                    bottomMargin = dp(10)
-                })
-            }
         }
         when {
             loading -> showStatus("正在加载更多回复…", clickable = false)
@@ -332,52 +333,80 @@ class ReplyDetailActivity : Activity() {
         val secondary = resolveColor(android.R.attr.textColorSecondary, 0xff777777.toInt())
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(2), dp(10), dp(2), dp(2))
+            setPadding(0, dp(14), 0, dp(5))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { setReplyTarget(reply.id, reply.username) }
         }
         val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val avatar = avatarView(dp(30))
-        header.addView(avatar, LinearLayout.LayoutParams(dp(30), dp(30)))
-        if (reply.avatar.isNotBlank()) NativeImageLoader.get(this).load(reply.avatar, avatar, dp(30))
+        val avatar = avatarView(dp(34))
+        header.addView(avatar, LinearLayout.LayoutParams(dp(34), dp(34)))
+        if (reply.avatar.isNotBlank()) NativeImageLoader.get(this).load(reply.avatar, avatar, dp(34))
         val identity = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), 0, 0, 0)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, dp(6), 0)
         }
         identity.addView(TextView(this).apply {
-            text = if (reply.isUp) "${reply.username} · UP主" else reply.username
-            textSize = 12f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(textColor)
+            text = reply.username + if (reply.isUp) "  UP" else ""
+            textSize = 13f
+            includeFontPadding = false
+            setTextColor(secondary)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
         })
         identity.addView(TextView(this).apply {
             text = formatTime(reply.publishTime)
-            textSize = 10f
+            textSize = 11f
+            includeFontPadding = false
             setTextColor(secondary)
         })
-        header.addView(identity, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(TextView(this).apply {
-            text = "回复"
-            textSize = 11f
-            setTextColor(COLOR_ACCENT)
-            setPadding(dp(8), dp(6), dp(4), dp(6))
-            setOnClickListener { setReplyTarget(reply.id, reply.username) }
-        })
+        header.addView(identity, LinearLayout.LayoutParams(0, dp(34), 1f))
         row.addView(header)
+
         row.addView(TextView(this).apply {
             text = reply.message
-            textSize = 13f
+            textSize = 14f
             setTextColor(textColor)
-            setPadding(dp(38), dp(5), dp(2), dp(4))
+            setLineSpacing(dp(7), 1f)
             setOnClickListener { setReplyTarget(reply.id, reply.username) }
+        }, LinearLayout.LayoutParams(-1, -2).apply {
+            leftMargin = dp(45)
+            topMargin = dp(10)
         })
-        row.addView(TextView(this).apply {
-            text = if (reply.likeCount > 0L) "♡ ${reply.likeCount}    ·    回复" else "回复"
-            textSize = 11f
-            setTextColor(secondary)
-            setPadding(dp(38), dp(3), 0, dp(3))
-            setOnClickListener { setReplyTarget(reply.id, reply.username) }
+
+        row.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(this@ReplyDetailActivity).apply {
+                text = "↩  回复"
+                textSize = 12f
+                includeFontPadding = false
+                setTextColor(secondary)
+                setOnClickListener { setReplyTarget(reply.id, reply.username) }
+            }, LinearLayout.LayoutParams(-2, dp(32)))
+            addView(View(this@ReplyDetailActivity), LinearLayout.LayoutParams(0, 1, 1f))
+            if (reply.likeCount > 0L) {
+                addView(TextView(this@ReplyDetailActivity).apply {
+                    text = "♡ ${reply.likeCount}"
+                    textSize = 12f
+                    includeFontPadding = false
+                    setTextColor(secondary)
+                    gravity = Gravity.CENTER_VERTICAL
+                }, LinearLayout.LayoutParams(-2, dp(32)))
+            }
+        }, LinearLayout.LayoutParams(-1, dp(32)).apply {
+            leftMargin = dp(38)
+            topMargin = dp(4)
+        })
+
+        row.addView(View(this).apply {
+            setBackgroundColor(if (isNightMode()) 0x33414141 else 0x22e8e8e8)
+        }, LinearLayout.LayoutParams(-1, 1).apply {
+            leftMargin = dp(45)
         })
         return row
     }
@@ -510,6 +539,9 @@ class ReplyDetailActivity : Activity() {
         return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
             .format(Date(timestamp * 1000L))
     }
+
+    private fun isNightMode(): Boolean =
+        (resources.configuration.uiMode and 0x30) == 0x20
 
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density + 0.5f).toInt()
