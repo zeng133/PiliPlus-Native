@@ -28,6 +28,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -327,10 +330,11 @@ class VideoDetailActivity : FragmentActivity() {
         )
         detailTabsHostView = tabsHost
         detailTabLayout = TabLayout(this).apply {
-            // Original PiliPlus tabs are measured by their labels. Fixed
-            // 96dp cells make the underline unnecessarily wide.
-            tabMode = TabLayout.MODE_SCROLLABLE
-            tabGravity = TabLayout.GRAVITY_START
+            // Original PiliPlus buildTabBar constrains the strip to at most
+            // 96dp per tab; the two labels therefore occupy separate,
+            // equal-width cells instead of collapsing together.
+            tabMode = TabLayout.MODE_FIXED
+            tabGravity = TabLayout.GRAVITY_FILL
             setTabTextColors(secondaryColor(), textColor())
             setSelectedTabIndicatorColor(0xff00a1d6.toInt())
             setSelectedTabIndicatorHeight(dp(2))
@@ -341,10 +345,14 @@ class VideoDetailActivity : FragmentActivity() {
             setBackgroundColor(bgColor())
             setPadding(0, 0, 0, 0)
         }
+        val tabStripWidthPx = minOf(
+            dp(96 * 2),
+            (resources.displayMetrics.widthPixels - dp(56 + 38 + 14)).coerceAtLeast(0),
+        )
         tabsHost.addView(
             detailTabLayout,
             FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT,
+                tabStripWidthPx,
                 dp(45),
                 Gravity.START or Gravity.CENTER_VERTICAL,
             ),
@@ -478,9 +486,8 @@ class VideoDetailActivity : FragmentActivity() {
             }
         }.attach()
         detailTabLayout.post {
-            // Original TabBar uses zero label padding and 13sp labels. Keep
-            // Material's tab cells equal-width while removing its default
-            // internal padding and typography difference.
+            // Original TabBar uses zero label padding and 13sp labels.
+            // The host already constrains each of the two cells to 96dp.
             val strip = detailTabLayout.getChildAt(0) as? ViewGroup ?: return@post
             fun applyOriginalTabStyle(view: View) {
                 if (view is TextView) view.setTextSize(13f)
@@ -1692,7 +1699,6 @@ class VideoDetailActivity : FragmentActivity() {
         } else {
             comments.forEach { comment ->
                 container.addView(commentView(comment))
-                container.addView(divider())
             }
         }
         if (commentsLoading) {
@@ -1847,12 +1853,27 @@ class VideoDetailActivity : FragmentActivity() {
         }
     }
 
+    /**
+     * Mirrors PiliPlus ReplyItemGrpc + ReplyLayout for the main comment floor:
+     * 12dp outer inset, 34dp avatar, 12dp identity gap, 10dp header/content
+     * gap, 14sp body, a separate 32dp action row and an inset reply preview.
+     */
     private fun commentView(comment: VideoComment): View {
+        val wideLayout = resources.displayMetrics.widthPixels /
+            resources.displayMetrics.density > 360f
+        val contentIndent = if (wideLayout) dp(45) else 0
+        val textColor = textColor()
+        val secondary = secondaryColor()
+        val hasReplyPreview = comment.replyCount > 0L
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(8), 0, dp(8))
+            setPadding(0, dp(14), 0, if (hasReplyPreview) 0 else dp(5))
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { openCommentThread(comment) }
         }
-        val head = LinearLayout(this).apply {
+
+        val header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
@@ -1864,47 +1885,181 @@ class VideoDetailActivity : FragmentActivity() {
             }
             clipToOutline = true
         }
-        head.addView(avatar, LinearLayout.LayoutParams(dp(30), dp(30)))
-        if (comment.avatar.isNotBlank()) NativeImageLoader.get(this).load(comment.avatar, avatar, dp(30))
+        header.addView(avatar, LinearLayout.LayoutParams(dp(34), dp(34)))
+        if (comment.avatar.isNotBlank()) {
+            NativeImageLoader.get(this).load(comment.avatar, avatar, dp(34))
+        }
+
         val identity = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(8), 0, dp(6), 0)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, dp(6), 0)
         }
-        identity.addView(label(
-            if (comment.isUp) "${comment.username} · UP主" else comment.username,
-            12f,
-            true,
-            secondaryColor(),
-        ))
-        identity.addView(label(formatDate(comment.publishTime), 10f, false, secondaryColor()))
-        head.addView(identity, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val meta = buildString {
-            if (comment.likeCount > 0) append("♡ ${compact(comment.likeCount)}")
-            if (comment.replyCount > 0) {
-                if (isNotEmpty()) append("  ·  ")
-                append("${compact(comment.replyCount)} 条回复")
-            }
+        val nameLine = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        if (meta.isNotBlank()) head.addView(label(meta, 10f, false, secondaryColor()))
-        column.addView(head)
-        column.addView(label(comment.message, 13f, false, textColor()).apply {
-            setPadding(dp(38), dp(4), 0, dp(2))
-            setTextIsSelectable(false)
-            setOnClickListener { openCommentThread(comment) }
+        nameLine.addView(TextView(this).apply {
+            text = comment.username
+            textSize = 13f
+            includeFontPadding = false
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setTextColor(secondary)
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0f).apply {
+            weight = 1f
         })
-        column.addView(label(
-            if (comment.replyCount > 0L) {
-                "回复 · 查看全部 ${compact(comment.replyCount)} 条回复"
-            } else {
-                "回复"
+        if (comment.isUp) {
+            nameLine.addView(TextView(this).apply {
+                text = "UP"
+                textSize = 9f
+                includeFontPadding = false
+                setTextColor(0xff00a1d6.toInt())
+                setPadding(dp(3), dp(1), dp(3), dp(1))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(2).toFloat()
+                    setStroke(dp(1), 0xff00a1d6.toInt())
+                }
+            }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(4) })
+        }
+        identity.addView(nameLine)
+        identity.addView(TextView(this).apply {
+            text = if (comment.publishTime > 0L) {
+                SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                    .format(Date(comment.publishTime * 1000L))
+            } else ""
+            textSize = 11f
+            includeFontPadding = false
+            setTextColor(secondary)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
+        header.addView(
+            identity,
+            LinearLayout.LayoutParams(0, dp(34), 1f),
+        )
+        column.addView(header)
+
+        val message = TextView(this).apply {
+            text = comment.message
+            textSize = 14f
+            setTextColor(textColor)
+            setLineSpacing(dp(7), 1f)
+            maxLines = 6
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setOnClickListener { openCommentThread(comment) }
+        }
+        column.addView(
+            message,
+            LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                leftMargin = contentIndent
+                topMargin = dp(10)
             },
-            11f,
-            true,
-            0xff00a1d6.toInt(),
-        ).apply {
-            setPadding(dp(38), dp(7), 0, dp(2))
+        )
+
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        actions.addView(TextView(this).apply {
+            text = "↩  回复"
+            textSize = 12f
+            includeFontPadding = false
+            setTextColor(secondary)
+            gravity = Gravity.CENTER_VERTICAL
             setOnClickListener { openCommentThread(comment) }
-        })
+        }, LinearLayout.LayoutParams(-2, dp(32)))
+        actions.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        if (comment.likeCount > 0L) {
+            actions.addView(TextView(this).apply {
+                text = "♡  ${compact(comment.likeCount)}"
+                textSize = 12f
+                includeFontPadding = false
+                setTextColor(secondary)
+                gravity = Gravity.CENTER_VERTICAL
+            }, LinearLayout.LayoutParams(-2, dp(32)))
+        }
+        column.addView(
+            actions,
+            LinearLayout.LayoutParams(-1, dp(32)).apply {
+                leftMargin = dp(38)
+                topMargin = dp(4)
+            },
+        )
+
+        if (hasReplyPreview) {
+            val previewPanel = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(6).toFloat()
+                    setColor(cardColor())
+                }
+            }
+            comment.previewReplies.take(3).forEachIndexed { index, preview ->
+                val row = TextView(this).apply {
+                    val content = SpannableStringBuilder()
+                    val nameStart = content.length
+                    content.append(preview.username)
+                    content.setSpan(
+                        ForegroundColorSpan(0xff00a1d6.toInt()),
+                        nameStart,
+                        content.length,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                    )
+                    if (preview.isUp) {
+                        content.append(" · UP")
+                    }
+                    content.append(if (preview.parentId == preview.rootId) ": " else " ")
+                    content.append(preview.message)
+                    text = content
+                    textSize = 14f
+                    setTextColor(textColor)
+                    setLineSpacing(dp(4), 1f)
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setPadding(
+                        dp(8),
+                        if (index == 0) dp(8) else dp(4),
+                        dp(8),
+                        dp(4),
+                    )
+                    setOnClickListener { openCommentThread(comment) }
+                }
+                previewPanel.addView(row, LinearLayout.LayoutParams(-1, -2))
+            }
+            if (comment.previewReplies.size < comment.replyCount) {
+                previewPanel.addView(TextView(this).apply {
+                    text = buildString {
+                        if (comment.previewReplies.any { it.isUp }) append("UP主等人 ")
+                        append("共${comment.replyCount}条回复")
+                    }
+                    textSize = 12f
+                    includeFontPadding = false
+                    setTextColor(0xff00a1d6.toInt())
+                    setPadding(dp(8), dp(6), dp(8), dp(8))
+                    setOnClickListener { openCommentThread(comment) }
+                }, LinearLayout.LayoutParams(-1, -2))
+            }
+            column.addView(
+                previewPanel,
+                LinearLayout.LayoutParams(-1, -2).apply {
+                    leftMargin = contentIndent
+                    rightMargin = dp(6)
+                    topMargin = dp(5)
+                    bottomMargin = dp(12)
+                },
+            )
+        }
+
+        val divider = View(this).apply {
+            setBackgroundColor(if (isNight()) 0x33414141 else 0x22e8e8e8)
+        }
+        column.addView(
+            divider,
+            LinearLayout.LayoutParams(-1, (resources.displayMetrics.density * 0.3f + 0.5f).toInt().coerceAtLeast(1)).apply {
+                leftMargin = contentIndent
+            },
+        )
         return column
     }
 
