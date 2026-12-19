@@ -7,6 +7,7 @@ import com.zeng133.piliplus.nativeapp.model.PlayQuality
 import com.zeng133.piliplus.nativeapp.model.PlayStream
 import com.zeng133.piliplus.nativeapp.model.VideoDetail
 import com.zeng133.piliplus.nativeapp.model.VideoComment
+import com.zeng133.piliplus.nativeapp.model.VideoCommentPreviewReply
 import com.zeng133.piliplus.nativeapp.model.VideoCommentPage
 import com.zeng133.piliplus.nativeapp.model.DanmakuItem
 import com.zeng133.piliplus.nativeapp.model.DanmakuProtoParser
