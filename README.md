@@ -5,7 +5,7 @@ Native Android implementation derived from [PiliPlus](https://github.com/bggRGjQ
 - Main pages, search, account/login and video detail data remain Kotlin + Android Views.
 - The video playback surface is an embedded Flutter module using the original PiliPlus media_kit fork.
 - Flutter is embedded through FlutterFragment and generated Maven AARs; only the playback surface is Flutter-rendered.
-- Build target ABI: `arm64-v8a`.
+- Build target ABI: `armeabi-v7a`.
 - Minimum Android version: API 24 (Android 7.0).
 
 ## Build
