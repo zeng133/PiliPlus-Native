@@ -54,6 +54,16 @@ class HistoryActivity : Activity() {
     private var viewAtCursor: Long? = null
     private var pauseStateLoaded = false
     private var historyPaused = false
+    private var hasEnteredForeground = false
+
+    override fun onResume() {
+        super.onResume()
+        if (hasEnteredForeground && accountId.isNotBlank()) {
+            loadPauseStatus()
+            loadHistory(refresh = true)
+        }
+        hasEnteredForeground = true
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
