@@ -230,13 +230,12 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       _logDiagnostic('MPV_CREATE VideoController.create completed totalElapsedMs=${overall.elapsedMilliseconds}');
       player.setMediaHeader(userAgent: _userAgent, referer: _referer);
 
-      _subscriptions.add(player.stream.width.listen((value) {
-        _videoWidth = value;
-        _logDiagnostic('MPV_VIDEO_SIZE width=$value height=$_videoHeight');
-      }));
-      _subscriptions.add(player.stream.height.listen((value) {
-        _videoHeight = value;
-        _logDiagnostic('MPV_VIDEO_SIZE width=$_videoWidth height=$value');
+      // The pinned media_kit fork exposes the oriented video dimensions
+      // through PlayerStream.size rather than separate width/height streams.
+      _subscriptions.add(player.stream.size.listen((value) {
+        _videoWidth = value.$1;
+        _videoHeight = value.$2;
+        _logDiagnostic('MPV_VIDEO_SIZE width=$_videoWidth height=$_videoHeight');
       }));
       _subscriptions.add(player.stream.playing.listen((value) {
         _logDiagnostic('MPV_STATE playing=$value');
