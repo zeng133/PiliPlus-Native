@@ -1944,7 +1944,7 @@ class VideoDetailActivity : FragmentActivity() {
             text = comment.message
             textSize = 14f
             setTextColor(textColor)
-            setLineSpacing(dp(7), 1f)
+            setLineSpacing(dp(7).toFloat(), 1f)
             maxLines = 6
             ellipsize = android.text.TextUtils.TruncateAt.END
             setOnClickListener { openCommentThread(comment) }
@@ -2014,7 +2014,7 @@ class VideoDetailActivity : FragmentActivity() {
                     text = content
                     textSize = 14f
                     setTextColor(textColor)
-                    setLineSpacing(dp(4), 1f)
+                    setLineSpacing(dp(4).toFloat(), 1f)
                     maxLines = 2
                     ellipsize = android.text.TextUtils.TruncateAt.END
                     setPadding(
@@ -2027,7 +2027,7 @@ class VideoDetailActivity : FragmentActivity() {
                 }
                 previewPanel.addView(row, LinearLayout.LayoutParams(-1, -2))
             }
-            if (comment.previewReplies.size < comment.replyCount) {
+            if (comment.previewReplies.size.toLong() < comment.replyCount) {
                 previewPanel.addView(TextView(this).apply {
                     text = buildString {
                         if (comment.previewReplies.any { it.isUp }) append("UP主等人 ")
