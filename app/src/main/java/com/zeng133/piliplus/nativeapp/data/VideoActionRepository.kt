@@ -215,6 +215,33 @@ class VideoActionRepository(
         ensureSuccess(response, if (isCurrentlyAdded) "移出稍后再看失败" else "已加入稍后再看失败")
     }
 
+    /**
+     * Reports UGC playback progress using the same web heartbeat endpoint as PiliPlus.
+     * playedTimeSeconds is measured in seconds; -1 marks a completed video.
+     */
+    fun reportPlaybackProgress(
+        bvid: String,
+        cid: Long,
+        playedTimeSeconds: Long,
+        accountId: String?,
+    ) {
+        if (playedTimeSeconds == 0L || bvid.isBlank() || cid <= 0L) return
+        val csrf = requireLogin(accountId).csrf
+            ?: throw IOException("账号 Cookie 缺少 bili_jct，请重新登录")
+        val response = http.postForm(
+            "/x/click-interface/web/heartbeat",
+            accountId,
+            form = mapOf(
+                "bvid" to bvid,
+                "cid" to cid.toString(),
+                "type" to "3",
+                "played_time" to playedTimeSeconds.toString(),
+                "csrf" to csrf,
+            ),
+        )
+        ensureSuccess(response, "观看进度上报失败")
+    }
+
     fun sendDanmaku(
         cid: Long,
         bvid: String,
