@@ -272,6 +272,6 @@ class RecommendationRepository(
         private const val TRACE_ID = "11111111111111111111111111111111:1111111111111111:0:0"
         private const val APP_USER_AGENT =
             "Mozilla/5.0 BiliDroid/2.0.1 (bbcallen@gmail.com) os/android model/android_hd mobi_app/android_hd build/2001100 channel/master innerVer/2001100 osVer/15 network/2"
-        private val COUNT_REGEX = Regex("""([0-9]+(?:\\.[0-9]+)?)\\s*(亿|万|千)?""")
+        private val COUNT_REGEX = Regex("""([0-9]+(?:\.[0-9]+)?)\s*(亿|万|千)?""")
     }
 }
