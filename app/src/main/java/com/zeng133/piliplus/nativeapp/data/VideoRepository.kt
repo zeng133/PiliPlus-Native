@@ -431,6 +431,30 @@ class VideoRepository(private val http: BiliHttpClient) {
                     val item = replies.optJSONObject(index) ?: continue
                     val member = item.optJSONObject("member") ?: JSONObject()
                     val content = item.optJSONObject("content") ?: JSONObject()
+                    val previewArray = item.optJSONArray("replies")
+                    val previewReplies = buildList {
+                        if (previewArray != null) {
+                            for (previewIndex in 0 until previewArray.length()) {
+                                val preview = previewArray.optJSONObject(previewIndex) ?: continue
+                                val previewMember = preview.optJSONObject("member") ?: JSONObject()
+                                val previewContent = preview.optJSONObject("content") ?: JSONObject()
+                                val previewMid = preview.optLong("mid", previewMember.optLong("mid"))
+                                val previewMessage = previewContent.optString("message")
+                                if (previewMessage.isBlank()) continue
+                                add(
+                                    VideoCommentPreviewReply(
+                                        id = preview.optLong("rpid"),
+                                        parentId = preview.optLong("parent", item.optLong("rpid")),
+                                        rootId = preview.optLong("root", item.optLong("rpid")),
+                                        username = previewMember.optString("uname", "用户"),
+                                        message = previewMessage,
+                                        mid = previewMid,
+                                        isUp = ownerMid > 0L && previewMid == ownerMid,
+                                    )
+                                )
+                            }
+                        }
+                    }
                     add(
                         VideoComment(
                             id = item.optLong("rpid"),
@@ -443,6 +467,7 @@ class VideoRepository(private val http: BiliHttpClient) {
                             mid = member.optLong("mid"),
                             floor = item.optLong("floor"),
                             isUp = ownerMid > 0L && member.optLong("mid") == ownerMid,
+                            previewReplies = previewReplies,
                         )
                     )
                 }
