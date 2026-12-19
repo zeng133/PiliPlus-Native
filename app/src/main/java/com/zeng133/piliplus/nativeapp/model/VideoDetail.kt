@@ -99,6 +99,17 @@ data class VideoCommentPage(
     val totalCount: Long,
 )
 
+data class VideoCommentPreviewReply(
+    val id: Long,
+    val parentId: Long,
+    val rootId: Long,
+    val username: String,
+    val message: String,
+    val mid: Long,
+    val isUp: Boolean = false,
+    val previewReplies: List<VideoCommentPreviewReply> = emptyList(),
+)
+
 data class VideoComment(
     val id: Long,
     val username: String,
