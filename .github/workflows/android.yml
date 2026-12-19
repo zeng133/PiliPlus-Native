@@ -289,9 +289,9 @@ jobs:
                           + plugin_marker.decode("ascii")
                       )
                   print(f"Flutter plugin class retained: {plugin_marker.decode('ascii')}")
-              if abis != {"arm64-v8a"}:
+              if abis != {"armeabi-v7a"}:
                   raise SystemExit(f"Unexpected ABI set: {sorted(abis)}")
-              abi = "arm64-v8a"
+              abi = "armeabi-v7a"
               if f"lib/{abi}/libflutter.so" not in names:
                   raise SystemExit(f"Release APK is missing libflutter.so for {abi}")
               if f"lib/{abi}/libapp.so" not in names:
@@ -311,7 +311,7 @@ jobs:
         if: ${{ always() && hashFiles('app/build/outputs/apk/release/*.apk') != '' }}
         uses: actions/upload-artifact@v4
         with:
-          name: piliplus-native-release-arm64-v8a
+          name: piliplus-native-release-armeabi-v7a
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
