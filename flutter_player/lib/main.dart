@@ -794,12 +794,11 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     return width != null && height != null && width > 0 && height > width;
   }
 
-  void _requestFullscreen(bool enter) {
-    unawaited(_channel.invokeMethod<void>('fullscreenRequest', <String, Object?>{
-      'enter': enter,
-      'isVertical': _isVerticalVideo,
-    }));
-  }
+  Future<void> _requestFullscreen(bool enter) =>
+      _channel.invokeMethod<void>('fullscreenRequest', <String, Object?>{
+        'enter': enter,
+        'isVertical': _isVerticalVideo,
+      });
 
   void _onPlayerPanUpdate(DragUpdateDetails details) {
     final startPoint = _playerGestureStartPoint;
