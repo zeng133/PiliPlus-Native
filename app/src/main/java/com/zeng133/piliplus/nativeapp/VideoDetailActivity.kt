@@ -1959,10 +1959,9 @@ class VideoDetailActivity : FragmentActivity() {
 
     private fun applyHistoryResumeIfNeeded(positionMs: Long, durationMs: Long) {
         if (historyResumeApplied || pendingHistoryResumeMs <= 0L || durationMs <= 0L) return
-        if (positionMs > 1_000L) return
         val target = pendingHistoryResumeMs.coerceAtMost((durationMs - 1_000L).coerceAtLeast(0L))
-        pendingHistoryResumeMs = 0L
-        if (target <= 0L) {
+        if (target <= 0L || positionMs >= (target - 2_000L).coerceAtLeast(0L)) {
+            pendingHistoryResumeMs = 0L
             historyResumeApplied = true
             return
         }
@@ -2015,25 +2014,26 @@ class VideoDetailActivity : FragmentActivity() {
         if (!shouldSend) return
 
         val playedTime = if (completed) -1L else progressSeconds
+        val reportCid = selectedCid
         lastHistoryHeartbeatSeconds = progressSeconds
         if (completed) historyCompletionReported = true
         AppDiagnostics.log(
             "HISTORY",
-            "heartbeat queued cid=$selectedCid playedTime=$playedTime positionMs=$positionMs paused=$paused force=$force"
+            "heartbeat queued cid=$reportCid playedTime=$playedTime positionMs=$positionMs paused=$paused force=$force"
         )
         runCatching {
             historyHeartbeatIo.execute {
                 runCatching {
                     actionRepository.reportPlaybackProgress(
                         bvid = bvid,
-                        cid = selectedCid,
+                        cid = reportCid,
                         playedTimeSeconds = playedTime,
                         accountId = accountId,
                     )
                 }.onSuccess {
-                    AppDiagnostics.log("HISTORY", "heartbeat success cid=$selectedCid playedTime=$playedTime")
+                    AppDiagnostics.log("HISTORY", "heartbeat success cid=$reportCid playedTime=$playedTime")
                 }.onFailure {
-                    AppDiagnostics.log("HISTORY", "heartbeat failed cid=$selectedCid playedTime=$playedTime", it)
+                    AppDiagnostics.log("HISTORY", "heartbeat failed cid=$reportCid playedTime=$playedTime", it)
                 }
             }
         }.onFailure {
