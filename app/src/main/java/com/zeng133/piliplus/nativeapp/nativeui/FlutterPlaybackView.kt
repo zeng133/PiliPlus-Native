@@ -49,8 +49,8 @@ class FlutterPlaybackView @JvmOverloads constructor(
         fun onPrevious() {}
         fun onNext() {}
         fun onSettings() {}
-        fun onFullscreen() {}
-        fun onFullscreenRequest(enter: Boolean) {}
+        fun onFullscreen(isVerticalVideo: Boolean) {}
+        fun onFullscreenRequest(enter: Boolean, isVerticalVideo: Boolean) {}
         fun onBack() {}
         fun onHome() {}
         fun onAudioTracks() {}
@@ -371,9 +371,18 @@ class FlutterPlaybackView @JvmOverloads constructor(
             "previous" -> { listener?.onPrevious(); result.success(null) }
             "next" -> { listener?.onNext(); result.success(null) }
             "settings" -> { listener?.onSettings(); result.success(null) }
-            "fullscreen" -> { listener?.onFullscreen(); result.success(null) }
+            "fullscreen" -> {
+                val args = call.arguments as? Map<*, *>
+                listener?.onFullscreen(args?.get("isVertical") as? Boolean ?: false)
+                result.success(null)
+            }
             "fullscreenRequest" -> {
-                listener?.onFullscreenRequest(call.arguments as? Boolean ?: false)
+                val args = call.arguments as? Map<*, *>
+                val enter = args?.get("enter") as? Boolean
+                    ?: call.arguments as? Boolean
+                    ?: false
+                val isVerticalVideo = args?.get("isVertical") as? Boolean ?: false
+                listener?.onFullscreenRequest(enter, isVerticalVideo)
                 result.success(null)
             }
             "navigateBack" -> { listener?.onBack(); result.success(null) }
@@ -576,6 +585,10 @@ class FlutterPlaybackView @JvmOverloads constructor(
     fun pause() { if (!released.get()) sendToFlutter("hostPause") }
     fun play() { if (!released.get()) sendToFlutter("hostResume") }
     fun setPlaybackSpeed(speed: Double) = sendToFlutter("hostSetSpeed", speed)
+
+    fun notifyFullscreenChanged(isFullscreen: Boolean) {
+        sendToFlutter("hostSetFullscreen", isFullscreen)
+    }
 
     fun getTracks(): List<Track> = tracks.values.flatten()
 
