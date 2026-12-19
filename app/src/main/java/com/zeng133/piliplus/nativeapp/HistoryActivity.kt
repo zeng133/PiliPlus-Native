@@ -94,10 +94,18 @@ class HistoryActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), 0, dp(8), 0)
         }
-        toolbar.addView(
-            NativeBackButton(this) { finish() },
-            LinearLayout.LayoutParams(dp(44), dp(52)),
-        )
+        val back = TextView(this).apply {
+            text = "‹"
+            textSize = 34f
+            gravity = Gravity.CENTER
+            setTextColor(primaryText())
+            background = selectableBackground()
+            isClickable = true
+            isFocusable = true
+            contentDescription = "返回"
+            setOnClickListener { finish() }
+        }
+        toolbar.addView(back, LinearLayout.LayoutParams(dp(44), dp(52)))
         toolbar.addView(TextView(this).apply {
             text = "观看记录"
             textSize = 18f
