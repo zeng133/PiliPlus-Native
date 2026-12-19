@@ -36,6 +36,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
+import com.zeng133.piliplus.nativeapp.data.HistoryRepository
 import com.zeng133.piliplus.nativeapp.data.HistorySettingsStore
 import com.zeng133.piliplus.nativeapp.data.VideoRepository
 import com.zeng133.piliplus.nativeapp.data.VideoActionRepository
@@ -100,6 +101,7 @@ class VideoDetailActivity : FragmentActivity() {
     private var lastHistoryHeartbeatSeconds = 0L
     private var lastPlayerWasActive = false
     private var historyCompletionReported = false
+    @Volatile private var historyPauseStatusReady = false
     private lateinit var status: TextView
     private lateinit var titleView: TextView
     private lateinit var introView: TextView
@@ -187,6 +189,7 @@ class VideoDetailActivity : FragmentActivity() {
         http = BiliHttpClient(sessions)
         repository = VideoRepository(http)
         actionRepository = VideoActionRepository(http, sessions)
+        syncHistoryPauseStatus()
 
         val root = CoordinatorLayout(this).apply {
             setBackgroundColor(bgColor())
@@ -1959,6 +1962,35 @@ class VideoDetailActivity : FragmentActivity() {
         }
     }
 
+    private fun syncHistoryPauseStatus() {
+        val accountId = sessions.activeAccountId()
+        if (accountId.isNullOrBlank() || !sessions.get(accountId).loggedIn) {
+            historyPauseStatusReady = true
+            return
+        }
+        // Queue before heartbeat submissions on the same serial executor so a
+        // server-side paused state is known before any progress report is sent.
+        runCatching {
+            historyHeartbeatIo.execute {
+                val result = runCatching {
+                    HistoryRepository(http, sessions).pauseStatus(accountId)
+                }
+                result.onSuccess { paused ->
+                    HistorySettingsStore(this).paused = paused
+                    AppDiagnostics.log("HISTORY", "pause status synchronized paused=$paused")
+                }.onFailure {
+                    AppDiagnostics.log("HISTORY", "pause status sync failed; using cached value", it)
+                }
+                main.post {
+                    if (!destroyed.get()) historyPauseStatusReady = true
+                }
+            }
+        }.onFailure {
+            AppDiagnostics.log("HISTORY", "pause status request could not be queued", it)
+            historyPauseStatusReady = true
+        }
+    }
+
     private fun applyHistoryResumeIfNeeded(positionMs: Long, durationMs: Long) {
         if (historyResumeApplied || pendingHistoryResumeMs <= 0L || durationMs <= 0L) return
         val target = pendingHistoryResumeMs.coerceAtMost((durationMs - 1_000L).coerceAtLeast(0L))
@@ -1988,6 +2020,7 @@ class VideoDetailActivity : FragmentActivity() {
             lastPlayerWasActive = false
             historyCompletionReported = false
         }
+        if (!historyPauseStatusReady) return
         if (HistorySettingsStore(this).paused) {
             lastPlayerWasActive = false
             return
