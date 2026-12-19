@@ -311,7 +311,7 @@ class VideoDetailActivity : FragmentActivity() {
             setSelectedTabIndicatorHeight(dp(2))
             // The original Flutter TabBar indicator spans the full tab cell.
             setTabIndicatorFullWidth(true)
-            setTabIndicatorAnimationMode(TabLayout.INDICATOR_ANIMATION_MODE_ELASTIC)
+            setTabIndicatorAnimationMode(TabLayout.INDICATOR_ANIMATION_MODE_LINEAR)
             setTabRippleColor(android.content.res.ColorStateList.valueOf(0x2600a1d6))
             setBackgroundColor(bgColor())
             setPadding(0, 0, 0, 0)
@@ -439,10 +439,12 @@ class VideoDetailActivity : FragmentActivity() {
             )
             registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
                 override fun onPageSelected(position: Int) {
+                    AppDiagnostics.log("DETAIL_PAGER_PAGE", "selected=${position}")
                     applyDetailTabState(position)
                 }
             })
         }
+        installDetailPagerDiagnostics(detailPager)
         TabLayoutMediator(detailTabLayout, detailPager) { tab, position ->
             tab.text = when (position) {
                 0 -> "简介"
@@ -1465,6 +1467,99 @@ class VideoDetailActivity : FragmentActivity() {
         danmakuDisabledMark.visibility = if (danmakuEnabled) View.GONE else View.VISIBLE
         danmakuDisabledMark.setTextColor(secondaryColor())
         danmakuToggleButton.contentDescription = if (danmakuEnabled) "关闭弹幕" else "开启弹幕"
+    }
+
+    /**
+     * Observe ViewPager2's internal RecyclerView without taking ownership of
+     * touch events. One compact record is written per gesture only when the
+     * app's diagnostic logging switch is enabled.
+     */
+    private fun installDetailPagerDiagnostics(pager: ViewPager2) {
+        val recycler = pager.getChildAt(0) as? RecyclerView ?: run {
+            AppDiagnostics.log("DETAIL_PAGER_INIT", "internal RecyclerView unavailable")
+            return
+        }
+        val touchSlop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+        AppDiagnostics.log(
+            "DETAIL_PAGER_INIT",
+            "orientation=horizontal pages=2 touchSlop=${touchSlop} " +
+                "nestedIntro=${introScrollView.isNestedScrollingEnabled} " +
+                "nestedComments=${commentsScrollView.isNestedScrollingEnabled}"
+        )
+
+        var recordGesture = false
+        var downX = 0f
+        var downY = 0f
+        var downTime = 0L
+        var maxDx = 0f
+        var maxDy = 0f
+
+        recycler.addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
+            override fun onInterceptTouchEvent(
+                rv: RecyclerView,
+                event: android.view.MotionEvent,
+            ): Boolean {
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        recordGesture = AppDiagnostics.isEnabled()
+                        if (recordGesture) {
+                            downX = event.x
+                            downY = event.y
+                            downTime = event.eventTime
+                            maxDx = 0f
+                            maxDy = 0f
+                        }
+                    }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        if (recordGesture) {
+                            maxDx = maxOf(maxDx, kotlin.math.abs(event.x - downX))
+                            maxDy = maxOf(maxDy, kotlin.math.abs(event.y - downY))
+                        }
+                    }
+                    android.view.MotionEvent.ACTION_UP,
+                    android.view.MotionEvent.ACTION_CANCEL -> {
+                        if (recordGesture) {
+                            val dx = event.x - downX
+                            val dy = event.y - downY
+                            val direction = when {
+                                maxDx <= touchSlop && maxDy <= touchSlop -> "tap"
+                                maxDx > maxDy -> "horizontal"
+                                else -> "vertical"
+                            }
+                            AppDiagnostics.log(
+                                "DETAIL_PAGER_GESTURE",
+                                "direction=${direction} dx=${"%.1f".format(Locale.US, dx)} " +
+                                    "dy=${"%.1f".format(Locale.US, dy)} " +
+                                    "maxDx=${"%.1f".format(Locale.US, maxDx)} " +
+                                    "maxDy=${"%.1f".format(Locale.US, maxDy)} " +
+                                    "durationMs=${event.eventTime - downTime} " +
+                                    "cancelled=${event.actionMasked == android.view.MotionEvent.ACTION_CANCEL} " +
+                                    "page=${pager.currentItem} scrollState=${pager.scrollState}"
+                            )
+                        }
+                        recordGesture = false
+                    }
+                }
+                // Diagnostics must never intercept or consume the gesture.
+                return false
+            }
+        })
+
+        recycler.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrollStateChanged(rv: RecyclerView, newState: Int) {
+                if (!AppDiagnostics.isEnabled()) return
+                val state = when (newState) {
+                    RecyclerView.SCROLL_STATE_IDLE -> "idle"
+                    RecyclerView.SCROLL_STATE_DRAGGING -> "dragging"
+                    RecyclerView.SCROLL_STATE_SETTLING -> "settling"
+                    else -> "unknown"
+                }
+                AppDiagnostics.log(
+                    "DETAIL_PAGER_STATE",
+                    "state=${state} page=${pager.currentItem}"
+                )
+            }
+        })
     }
 
     private fun setDetailTab(index: Int) {
