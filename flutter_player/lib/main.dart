@@ -42,6 +42,9 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   final List<StreamSubscription<dynamic>> _subscriptions = <StreamSubscription<dynamic>>[];
   bool _ready = false;
   bool _playing = false;
+  bool _isFullscreen = false;
+  int? _videoWidth;
+  int? _videoHeight;
   bool _buffering = false;
   bool _controlsVisible = true;
   bool _seeking = false;
@@ -94,6 +97,14 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   @override
   void initState() {
     super.initState();
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'hostSetFullscreen') {
+        final value = call.arguments as bool? ?? false;
+        if (mounted && value != _isFullscreen) {
+          setState(() => _isFullscreen = value);
+        }
+      }
+    });
     // Native playback commands are received through the dedicated
     // background-task-queue long-poll channel, not this UI channel.
     unawaited(_loadSystemLevels());
@@ -227,6 +238,14 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       _logDiagnostic('MPV_CREATE VideoController.create completed totalElapsedMs=${overall.elapsedMilliseconds}');
       player.setMediaHeader(userAgent: _userAgent, referer: _referer);
 
+      _subscriptions.add(player.stream.width.listen((value) {
+        _videoWidth = value;
+        _logDiagnostic('MPV_VIDEO_SIZE width=$value height=$_videoHeight');
+      }));
+      _subscriptions.add(player.stream.height.listen((value) {
+        _videoHeight = value;
+        _logDiagnostic('MPV_VIDEO_SIZE width=$_videoWidth height=$value');
+      }));
       _subscriptions.add(player.stream.playing.listen((value) {
         _logDiagnostic('MPV_STATE playing=$value');
         _playing = value;
@@ -530,6 +549,8 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     _playing = false;
     _positionMs = 0;
     _durationMs = 0;
+    _videoWidth = null;
+    _videoHeight = null;
     _showControls();
     _publishState(force: true);
 
@@ -767,6 +788,19 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     _verticalGestureLabel = null;
   }
 
+  bool get _isVerticalVideo {
+    final width = _videoWidth;
+    final height = _videoHeight;
+    return width != null && height != null && width > 0 && height > width;
+  }
+
+  void _requestFullscreen(bool enter) {
+    unawaited(_channel.invokeMethod<void>('fullscreenRequest', <String, Object?>{
+      'enter': enter,
+      'isVertical': _isVerticalVideo,
+    }));
+  }
+
   void _onPlayerPanUpdate(DragUpdateDetails details) {
     final startPoint = _playerGestureStartPoint;
     if (startPoint == null) return;
@@ -870,12 +904,12 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       if (enterFullscreen) {
         _playerGestureType = 'fullscreen-enter';
         _verticalGestureLabel = '进入全屏';
-        unawaited(_channel.invokeMethod<void>('fullscreenRequest', true));
+        unawaited(_requestFullscreen(true));
         if (mounted) setState(() {});
       } else if (exitFullscreen) {
         _playerGestureType = 'fullscreen-exit';
         _verticalGestureLabel = '退出全屏';
-        unawaited(_channel.invokeMethod<void>('fullscreenRequest', false));
+        unawaited(_requestFullscreen(false));
         if (mounted) setState(() {});
       }
     }
@@ -1200,9 +1234,14 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
                       ),
                     ),
                     _playerIconButton(
-                      icon: Icons.fullscreen_rounded,
-                      tooltip: '全屏',
-                      onPressed: () => _channel.invokeMethod<void>('fullscreen'),
+                      icon: _isFullscreen
+                          ? Icons.fullscreen_exit_rounded
+                          : Icons.fullscreen_rounded,
+                      tooltip: _isFullscreen ? '退出全屏' : '全屏',
+                      onPressed: () => _channel.invokeMethod<void>(
+                        'fullscreen',
+                        <String, Object?>{'isVertical': _isVerticalVideo},
+                      ),
                     ),
                   ],
                 ),
