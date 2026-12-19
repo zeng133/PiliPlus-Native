@@ -327,28 +327,29 @@ class VideoDetailActivity : FragmentActivity() {
         )
         detailTabsHostView = tabsHost
         detailTabLayout = TabLayout(this).apply {
-            // PiliPlus' original TabBar uses a non-scrollable, evenly divided
-            // strip constrained to at most 96dp per tab. The tabs fill this
-            // strip instead of shrinking to the natural width of their labels.
-            tabMode = TabLayout.MODE_FIXED
-            tabGravity = TabLayout.GRAVITY_FILL
+            // Original PiliPlus tabs are measured by their labels. Fixed
+            // 96dp cells make the underline unnecessarily wide.
+            tabMode = TabLayout.MODE_SCROLLABLE
+            tabGravity = TabLayout.GRAVITY_START
+            setTabPaddingStart(0)
+            setTabPaddingEnd(0)
             setTabTextColors(secondaryColor(), textColor())
             setSelectedTabIndicatorColor(0xff00a1d6.toInt())
             setSelectedTabIndicatorHeight(dp(2))
-            // The original Flutter TabBar indicator spans the full tab cell.
-            setTabIndicatorFullWidth(true)
+            // Fit the indicator to the label rather than the whole tab cell.
+            setTabIndicatorFullWidth(false)
             setTabIndicatorAnimationMode(TabLayout.INDICATOR_ANIMATION_MODE_LINEAR)
             setTabRippleColor(android.content.res.ColorStateList.valueOf(0x2600a1d6))
             setBackgroundColor(bgColor())
             setPadding(0, 0, 0, 0)
         }
-        val tabStripWidth = minOf(
-            dp(96 * 2),
-            (resources.displayMetrics.widthPixels - dp(108)).coerceAtLeast(0),
-        )
         tabsHost.addView(
             detailTabLayout,
-            FrameLayout.LayoutParams(tabStripWidth, dp(45), Gravity.START or Gravity.CENTER_VERTICAL),
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                dp(45),
+                Gravity.START or Gravity.CENTER_VERTICAL,
+            ),
         )
 
         val shootDanmaku = TextView(this).apply {
