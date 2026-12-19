@@ -1881,6 +1881,8 @@ class VideoDetailActivity : FragmentActivity() {
     }
 
     private fun resetPlaybackForNewRequest() {
+        // Persist the last position before the player is reset (part or quality change).
+        flushHistoryProgress()
         // Prevent a delayed response for the previous P from replacing the current P.
         requestGeneration++
         currentPositionMs = 0L
