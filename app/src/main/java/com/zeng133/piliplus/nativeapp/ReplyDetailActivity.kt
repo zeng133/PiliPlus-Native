@@ -195,7 +195,7 @@ class ReplyDetailActivity : Activity() {
         }
         replyInput = EditText(this).apply {
             textSize = 14f
-            singleLine = true
+            isSingleLine = true
             filters = arrayOf(InputFilter.LengthFilter(1000))
             hint = "回复 @${rootUsername}"
             setTextColor(textColor)
