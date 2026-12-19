@@ -173,7 +173,7 @@ class RecommendationRepository(
             val aid = playerArgs.optLong("aid").takeIf { it > 0L }
                 ?: item.optString("param").toLongOrNull()
                 ?: continue
-            val bvid = item.optString("bvid").takeIf(String::isNotBlank) ?: continue
+            val bvid = item.optString("bvid").takeIf(String::isNotBlank) ?: avToBv(aid)
             val cid = playerArgs.optLong("cid")
             val reasonRaw = item.optString("rcmd_reason").takeUnless {
                 it.isBlank() || it == "null" || it == "竖屏"
@@ -235,6 +235,24 @@ class RecommendationRepository(
         is String -> value.split(":").mapNotNull(String::toIntOrNull)
             .fold(0) { total, part -> total * 60 + part }
         else -> 0
+    }
+
+    private fun avToBv(aid: Long): String {
+        val data = "FcwAPNKTMug3GV5Lj7EJnHpWsx4tb8haYeviqBz6rkCy12mUSDQX9RdoZf"
+        val bytes = "BV1000000000".toCharArray()
+        var value = ((1L shl 51) or aid) xor 23442827791579L
+        var index = bytes.lastIndex
+        while (value > 0L && index >= 3) {
+            bytes[index--] = data[(value % 58L).toInt()]
+            value /= 58L
+        }
+        val first = bytes[3]
+        bytes[3] = bytes[9]
+        bytes[9] = first
+        val second = bytes[4]
+        bytes[4] = bytes[7]
+        bytes[7] = second
+        return String(bytes)
     }
 
     private fun parseCount(raw: String): Long {
