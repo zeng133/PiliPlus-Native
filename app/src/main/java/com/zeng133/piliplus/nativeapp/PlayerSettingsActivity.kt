@@ -276,6 +276,15 @@ class SettingsActivity : Activity() {
                 homeSettings.defaultHomeTab,
             ) { homeSettings.defaultHomeTab = it }
 
+            addChoice(
+                "首页推荐来源",
+                "切换官方 App、Web 或桌面端推荐接口",
+                homeSettings.recommendationSource.label,
+                arrayOf("App 端", "Web 端", "桌面端 / PC"),
+                intArrayOf(0, 1, 2),
+                homeSettings.recommendationSource.index,
+            ) { homeSettings.recommendationSource = RecommendationSource.fromIndex(it) }
+
             addSwitch(
                 "显示热门栏目",
                 "关闭后首页只保留推荐内容",
