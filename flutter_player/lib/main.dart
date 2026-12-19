@@ -97,14 +97,6 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   @override
   void initState() {
     super.initState();
-    _channel.setMethodCallHandler((call) async {
-      if (call.method == 'hostSetFullscreen') {
-        final value = call.arguments as bool? ?? false;
-        if (mounted && value != _isFullscreen) {
-          setState(() => _isFullscreen = value);
-        }
-      }
-    });
     // Native playback commands are received through the dedicated
     // background-task-queue long-poll channel, not this UI channel.
     unawaited(_loadSystemLevels());
@@ -402,6 +394,12 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         final enabled = call.arguments as bool? ?? true;
         if (mounted && enabled != _danmakuEnabled) {
           setState(() => _danmakuEnabled = enabled);
+        }
+        break;
+      case 'hostSetFullscreen':
+        final fullscreen = call.arguments as bool? ?? false;
+        if (mounted && fullscreen != _isFullscreen) {
+          setState(() => _isFullscreen = fullscreen);
         }
         break;
       case 'hostPlay':
