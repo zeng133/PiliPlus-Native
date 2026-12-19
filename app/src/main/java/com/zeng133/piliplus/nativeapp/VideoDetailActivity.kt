@@ -331,8 +331,6 @@ class VideoDetailActivity : FragmentActivity() {
             // 96dp cells make the underline unnecessarily wide.
             tabMode = TabLayout.MODE_SCROLLABLE
             tabGravity = TabLayout.GRAVITY_START
-            setTabPaddingStart(0)
-            setTabPaddingEnd(0)
             setTabTextColors(secondaryColor(), textColor())
             setSelectedTabIndicatorColor(0xff00a1d6.toInt())
             setSelectedTabIndicatorHeight(dp(2))
