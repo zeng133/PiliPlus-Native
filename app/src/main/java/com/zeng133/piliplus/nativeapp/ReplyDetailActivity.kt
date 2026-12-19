@@ -268,7 +268,7 @@ class ReplyDetailActivity : Activity() {
             text = rootMessage
             textSize = 14f
             setTextColor(textColor)
-            setLineSpacing(dp(7), 1f)
+            setLineSpacing(dp(7).toFloat(), 1f)
             setOnClickListener { setReplyTarget(rootId, rootUsername) }
         }, LinearLayout.LayoutParams(-1, -2).apply {
             leftMargin = dp(45)
@@ -371,7 +371,7 @@ class ReplyDetailActivity : Activity() {
             text = reply.message
             textSize = 14f
             setTextColor(textColor)
-            setLineSpacing(dp(7), 1f)
+            setLineSpacing(dp(7).toFloat(), 1f)
             setOnClickListener { setReplyTarget(reply.id, reply.username) }
         }, LinearLayout.LayoutParams(-1, -2).apply {
             leftMargin = dp(45)
