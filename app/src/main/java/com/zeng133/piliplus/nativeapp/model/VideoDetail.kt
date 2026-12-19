@@ -107,7 +107,6 @@ data class VideoCommentPreviewReply(
     val message: String,
     val mid: Long,
     val isUp: Boolean = false,
-    val previewReplies: List<VideoCommentPreviewReply> = emptyList(),
 )
 
 data class VideoComment(
@@ -121,4 +120,5 @@ data class VideoComment(
     val mid: Long = 0L,
     val floor: Long = 0L,
     val isUp: Boolean = false,
+    val previewReplies: List<VideoCommentPreviewReply> = emptyList(),
 )
