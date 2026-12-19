@@ -139,6 +139,7 @@ class MainActivity : Activity() {
 
         when (selectedTab) {
             0 -> {
+                refreshHomeFilterState()
                 if (!homeSettings.showHotTab && homeSubTab == 1) homeSubTab = 0
                 if (homeRoot != null && homeTabs.size != (if (homeSettings.showHotTab) 2 else 1)) {
                     val oldRoot = homeRoot
@@ -503,7 +504,14 @@ class MainActivity : Activity() {
             onSettings = { startActivity(Intent(this, SettingsActivity::class.java)) },
             onShowAllFavorites = { showAllFavorites() },
             onOpenFavorite = { folder -> openFavoriteFolder(folder) },
-            onHistory = { Toast.makeText(this, "观看记录正在迁移", Toast.LENGTH_SHORT).show() },
+            onHistory = {
+                val id = sessions.activeAccountId()
+                if (id.isNullOrBlank() || !sessions.get(id).loggedIn) {
+                    startActivity(Intent(this, LoginActivity::class.java))
+                } else {
+                    startActivity(Intent(this, HistoryActivity::class.java))
+                }
+            },
             onSubscriptions = { Toast.makeText(this, "我的订阅正在迁移", Toast.LENGTH_SHORT).show() },
             onWatchLater = { Toast.makeText(this, "稍后再看正在迁移", Toast.LENGTH_SHORT).show() },
         ).also { minePageView = it }
@@ -792,7 +800,8 @@ class MainActivity : Activity() {
                 recommendationRepository.load(
                     freshIndex = requestedIndex,
                     pageSize = 20,
-                    accountId = requestedAccountId
+                    accountId = requestedAccountId,
+                    source = homeSettings.recommendationSource,
                 )
             }
             mainHandler.post {
