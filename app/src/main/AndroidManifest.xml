@@ -28,7 +28,10 @@
                 android:supportsPictureInPicture="true"
                 android:resizeableActivity="true"
                 android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation" />
-            <activity android:name=".ReplyComposerActivity" android:exported="false" />
+            <activity
+                android:name=".ReplyComposerActivity"
+                android:exported="false"
+                android:theme="@style/ReplyComposerTheme" />
             <activity android:name=".account.LoginActivity" android:exported="false" />
             <activity android:name=".account.PasswordSmsLoginActivity" android:exported="false" />
     </application>
