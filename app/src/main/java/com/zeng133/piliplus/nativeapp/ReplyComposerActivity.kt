@@ -226,7 +226,7 @@ class ReplyComposerActivity : Activity() {
         val text = editor.text ?: return
         val start = editor.selectionStart.coerceAtLeast(0)
         val end = editor.selectionEnd.coerceAtLeast(start)
-        val token = "$$"
+        val token = "\$\$"
         text.replace(start, end, token)
         editor.setSelection((start + 1).coerceAtMost(editor.length()))
     }
