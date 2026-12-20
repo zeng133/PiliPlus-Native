@@ -2110,10 +2110,29 @@ class VideoDetailActivity : FragmentActivity() {
             })
         }
 
-        // The original screenshot occupies roughly 88% of the Scaffold's
-        // available height. Measure against the Activity content area, not
-        // displayMetrics.heightPixels (which includes system-bar space).
-        val targetHeight = (host.height * 0.88f).toInt().coerceAtLeast(dp(360))
+        // Original MiniScaffold is the body of ExtendedNestedScrollView.
+        // BottomSheetLayout sizes the sheet from that body's actual viewport
+        // and pins it to the viewport bottom. Here the equivalent viewport
+        // begins at the current tab-strip top, immediately below the visible
+        // portion of VideoHeader. Use the live view position, not a percentage
+        // of the Activity or device screen height.
+        val hostLocation = IntArray(2)
+        val tabsLocation = IntArray(2)
+        host.getLocationOnScreen(hostLocation)
+        detailTabsHostView.getLocationOnScreen(tabsLocation)
+        val bodyTop = (tabsLocation[1] - hostLocation[1]).coerceIn(0, host.height)
+        val targetHeight = host.height - bodyTop
+        if (targetHeight <= 0) {
+            AppDiagnostics.log(
+                "COMMENT_SHEET_LAYOUT",
+                "invalid viewport hostHeight=${host.height} tabsTop=$bodyTop",
+            )
+            return
+        }
+        AppDiagnostics.log(
+            "COMMENT_SHEET_LAYOUT",
+            "hostHeight=${host.height} tabsTop=$bodyTop sheetHeight=$targetHeight",
+        )
         val layoutParams = CoordinatorLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             targetHeight,
