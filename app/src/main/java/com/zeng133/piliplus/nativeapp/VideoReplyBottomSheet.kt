@@ -1,16 +1,15 @@
 package com.zeng133.piliplus.nativeapp
 
+import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.text.InputFilter
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.inputmethod.InputMethodManager
 import android.content.Context
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -20,7 +19,6 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.coordinatorlayout.widget.CoordinatorLayout
-import androidx.core.content.getSystemService
 import androidx.fragment.app.Fragment
 import androidx.core.widget.NestedScrollView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
@@ -51,8 +49,11 @@ class VideoReplyBottomSheet : Fragment() {
     private lateinit var replyList: LinearLayout
     private lateinit var status: TextView
     private lateinit var countLabel: TextView
-    private lateinit var replyInput: EditText
-    private lateinit var sendButton: TextView
+    private lateinit var stickyCountLabel: TextView
+    private lateinit var titleLabel: TextView
+    private lateinit var rootHeaderBlock: LinearLayout
+    private lateinit var originalSortHeader: LinearLayout
+    private lateinit var stickySortHeader: LinearLayout
     private var aid = 0L
     private var ownerMid = 0L
     private var rootId = 0L
@@ -63,6 +64,13 @@ class VideoReplyBottomSheet : Fragment() {
     private var rootPublishTime = 0L
     private var rootReplyCount = 0L
     private var rootIsUp = false
+    private var rootLikeCount = 0L
+    private var initialReplyId = 0L
+    private var selectedReplyId = 0L
+    private var dialogId = 0L
+    private var dialogMinFloor = 0L
+    private var dialogueMode = false
+    private var targetJumpDone = false
     private var targetParentId = 0L
     private var currentPage = 0
     private var totalCount = 0L
@@ -85,12 +93,21 @@ class VideoReplyBottomSheet : Fragment() {
         rootPublishTime = a.getLong(ARG_PUBLISH_TIME)
         rootReplyCount = a.getLong(ARG_REPLY_COUNT)
         rootIsUp = a.getBoolean(ARG_IS_UP)
+        rootLikeCount = a.getLong(ARG_LIKE_COUNT)
+        initialReplyId = a.getLong(ARG_INITIAL_REPLY_ID)
+        selectedReplyId = initialReplyId
+        dialogId = a.getLong(ARG_DIALOG_ID)
+        dialogueMode = dialogId > 0L
         targetParentId = rootId
         sessions = AccountSessionStore(requireContext())
         repository = ReplyRepository(BiliHttpClient(sessions), sessions)
     }
 
-    override fun onCreateView(inflater: android.view.LayoutInflater, container: ViewGroup?, state: Bundle?): View {
+    override fun onCreateView(
+        inflater: android.view.LayoutInflater,
+        container: ViewGroup?,
+        state: Bundle?,
+    ): View {
         val ctx = requireContext()
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -101,13 +118,14 @@ class VideoReplyBottomSheet : Fragment() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(16), 0, dp(14), 0)
         }
-        top.addView(TextView(ctx).apply {
-            text = "评论详情"
+        titleLabel = TextView(ctx).apply {
+            text = if (dialogueMode) "对话列表" else "评论详情"
             textSize = 16f
             typeface = Typeface.DEFAULT_BOLD
             setTextColor(textColor())
             gravity = Gravity.CENTER_VERTICAL
-        }, LinearLayout.LayoutParams(0, dp(45), 1f))
+        }
+        top.addView(titleLabel, LinearLayout.LayoutParams(0, dp(45), 1f))
         top.addView(TextView(ctx).apply {
             text = "关闭"
             textSize = 14f
@@ -117,7 +135,10 @@ class VideoReplyBottomSheet : Fragment() {
             setOnClickListener { closePanel() }
         }, LinearLayout.LayoutParams(-2, dp(45)))
         root.addView(top, LinearLayout.LayoutParams(-1, dp(45)))
-        root.addView(View(ctx).apply { setBackgroundColor(dividerColor()) }, LinearLayout.LayoutParams(-1, dp(1)))
+        root.addView(
+            View(ctx).apply { setBackgroundColor(dividerColor()) },
+            LinearLayout.LayoutParams(-1, dp(1)),
+        )
 
         swipe = SwipeRefreshLayout(ctx).apply {
             setColorSchemeColors(ACCENT)
@@ -133,23 +154,22 @@ class VideoReplyBottomSheet : Fragment() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), 0, dp(12), 0)
         }
-        content.addView(rootComment())
-        content.addView(View(ctx).apply { setBackgroundColor(if (isNight()) 0xff484848.toInt() else 0xffeeeeee.toInt()) },
-            LinearLayout.LayoutParams(-1, dp(6)).apply { topMargin = dp(10); bottomMargin = dp(10) })
-        val heading = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        countLabel = TextView(ctx).apply {
-            text = "相关回复共${rootReplyCount}条"
-            textSize = 13f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(textColor())
+        rootHeaderBlock = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(rootComment())
+            addView(
+                View(ctx).apply {
+                    setBackgroundColor(if (isNight()) 0xff484848.toInt() else 0xffeeeeee.toInt())
+                },
+                LinearLayout.LayoutParams(-1, dp(6)).apply {
+                    topMargin = dp(10)
+                    bottomMargin = dp(10)
+                },
+            )
         }
-        heading.addView(countLabel, LinearLayout.LayoutParams(0, -2, 1f))
-        heading.addView(TextView(ctx).apply {
-            text = "按时间排序"
-            textSize = 12f
-            setTextColor(secondaryColor())
-        })
-        content.addView(heading)
+        content.addView(rootHeaderBlock)
+        originalSortHeader = createSortHeader(ctx, pinned = false)
+        content.addView(originalSortHeader)
         status = TextView(ctx).apply {
             textSize = 13f
             gravity = Gravity.CENTER
@@ -161,42 +181,60 @@ class VideoReplyBottomSheet : Fragment() {
         replyList = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         content.addView(replyList)
         scroll.addView(content, ViewGroup.LayoutParams(-1, -2))
-        scroll.setOnScrollChangeListener { v: NestedScrollView, _, y, _, _ ->
-            val child = v.getChildAt(0) ?: return@setOnScrollChangeListener
-            if (y + v.height >= child.height - dp(180)) loadReplies(false)
-        }
-        swipe.addView(scroll, ViewGroup.LayoutParams(-1, -1))
-        root.addView(swipe, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        val composer = LinearLayout(ctx).apply {
+        val scrollFrame = FrameLayout(ctx)
+        swipe.addView(scroll, ViewGroup.LayoutParams(-1, -1))
+        scrollFrame.addView(swipe, FrameLayout.LayoutParams(-1, -1))
+        stickySortHeader = createSortHeader(ctx, pinned = true).apply {
+            visibility = View.GONE
+            elevation = dp(3).toFloat()
+        }
+        scrollFrame.addView(
+            stickySortHeader,
+            FrameLayout.LayoutParams(-1, dp(38), Gravity.TOP),
+        )
+        root.addView(scrollFrame, LinearLayout.LayoutParams(-1, 0, 1f))
+        scroll.setOnScrollChangeListener { v: NestedScrollView, _, y, _, _ ->
+            val contentView = v.getChildAt(0) ?: return@setOnScrollChangeListener
+            if (!dialogueMode && originalSortHeader.top > 0) {
+                stickySortHeader.visibility =
+                    if (y >= originalSortHeader.top) View.VISIBLE else View.GONE
+            }
+            if (y + v.height >= contentView.height - dp(180)) loadReplies(false)
+        }
+        applyModeUi()
+        return root
+    }
+
+    private fun createSortHeader(ctx: Context, pinned: Boolean): LinearLayout {
+        val header = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setPadding(dp(12), dp(2), dp(6), dp(2))
+            setBackgroundColor(backgroundColor())
         }
-        replyInput = EditText(ctx).apply {
-            textSize = 14f
-            maxLines = 1
-            filters = arrayOf(InputFilter.LengthFilter(1000))
-            hint = "回复 @${rootUsername}"
-            setTextColor(textColor())
-            setHintTextColor(secondaryColor())
-            setPadding(dp(12), 0, dp(12), 0)
-            background = rounded(resolveColor(com.google.android.material.R.attr.colorSurface, backgroundColor()), ACCENT, dp(8).toFloat())
-        }
-        composer.addView(replyInput, LinearLayout.LayoutParams(0, dp(42), 1f))
-        sendButton = TextView(ctx).apply {
-            text = "发送"
-            textSize = 14f
+        val count = TextView(ctx).apply {
+            text = "相关回复共" + rootReplyCount + "条"
+            textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = rounded(ACCENT, ACCENT, dp(18).toFloat())
-            setPadding(dp(16), 0, dp(16), 0)
-            setOnClickListener { sendReply() }
+            setTextColor(textColor())
         }
-        composer.addView(sendButton, LinearLayout.LayoutParams(-2, dp(38)).apply { leftMargin = dp(8) })
-        root.addView(composer, LinearLayout.LayoutParams(-1, -2))
-        return root
+        if (pinned) stickyCountLabel = count else countLabel = count
+        header.addView(count, LinearLayout.LayoutParams(0, dp(34), 1f))
+        header.addView(TextView(ctx).apply {
+            text = "按时间排序"
+            textSize = 12f
+            setTextColor(secondaryColor())
+        }, LinearLayout.LayoutParams(-2, dp(34)))
+        return header
+    }
+
+    private fun applyModeUi() {
+        if (!::titleLabel.isInitialized) return
+        titleLabel.text = if (dialogueMode) "对话列表" else "评论详情"
+        rootHeaderBlock.visibility = if (dialogueMode) View.GONE else View.VISIBLE
+        originalSortHeader.visibility = if (dialogueMode) View.GONE else View.VISIBLE
+        stickySortHeader.visibility = View.GONE
     }
 
     override fun onViewCreated(view: View, state: Bundle?) {
@@ -209,6 +247,7 @@ class VideoReplyBottomSheet : Fragment() {
                 }
             },
         )
+        applyModeUi()
         loadReplies(true)
     }
 
@@ -230,72 +269,183 @@ class VideoReplyBottomSheet : Fragment() {
         }
     }
 
-    private fun rootComment(): View {
+    private fun rootComment(): View = commentItem(
+        id = rootId,
+        parentId = rootId,
+        dialogId = 0L,
+        username = rootUsername,
+        avatarUrl = rootAvatar,
+        message = rootMessage,
+        publishTime = rootPublishTime,
+        likeCount = rootLikeCount,
+        isUp = rootIsUp,
+        isRoot = true,
+    )
+
+    private fun replyView(item: CommentReplyItem): View = commentItem(
+        id = item.id,
+        parentId = item.parentId,
+        dialogId = item.dialogId,
+        username = item.username,
+        avatarUrl = item.avatar,
+        message = item.message,
+        publishTime = item.publishTime,
+        likeCount = item.likeCount,
+        isUp = item.isUp,
+        isRoot = false,
+    )
+
+    /**
+     * One shared comment-row renderer for the floor comment and its replies.
+     * This replaces the former two unrelated simplified row layouts.
+     */
+    private fun commentItem(
+        id: Long,
+        parentId: Long,
+        dialogId: Long,
+        username: String,
+        avatarUrl: String,
+        message: String,
+        publishTime: Long,
+        likeCount: Long,
+        isUp: Boolean,
+        isRoot: Boolean,
+    ): View {
         val ctx = requireContext()
-        val row = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(14), 0, dp(5)) }
-        val header = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val avatar = avatar()
-        header.addView(avatar, LinearLayout.LayoutParams(dp(34), dp(34)))
-        if (rootAvatar.isNotBlank()) NativeImageLoader.get(ctx).load(rootAvatar, avatar, dp(34))
-        val identity = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), 0, dp(6), 0) }
-        identity.addView(TextView(ctx).apply { text = rootUsername + if (rootIsUp) "  UP" else ""; textSize = 13f; includeFontPadding = false; setTextColor(secondaryColor()) })
-        identity.addView(TextView(ctx).apply { text = formatTime(rootPublishTime); textSize = 11f; includeFontPadding = false; setTextColor(secondaryColor()) })
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, if (isRoot) dp(14) else dp(12), 0, dp(5))
+            tag = id
+        }
+        val header = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val face = avatar()
+        header.addView(face, LinearLayout.LayoutParams(dp(34), dp(34)))
+        if (avatarUrl.isNotBlank()) NativeImageLoader.get(ctx).load(avatarUrl, face, dp(34))
+        val identity = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, dp(6), 0)
+        }
+        identity.addView(TextView(ctx).apply {
+            text = username + if (isUp) "  UP" else ""
+            textSize = 13f
+            includeFontPadding = false
+            setTextColor(secondaryColor())
+            maxLines = 1
+        })
+        identity.addView(TextView(ctx).apply {
+            text = formatTime(publishTime)
+            textSize = 11f
+            includeFontPadding = false
+            setTextColor(secondaryColor())
+            maxLines = 1
+        })
         header.addView(identity, LinearLayout.LayoutParams(0, dp(34), 1f))
         row.addView(header)
-        row.addView(TextView(ctx).apply {
-            text = rootMessage; textSize = 14f; setTextColor(textColor()); setLineSpacing(dp(7).toFloat(), 1f)
-            setOnClickListener { setReplyTarget(rootId, rootUsername) }
-        }, LinearLayout.LayoutParams(-1, -2).apply { leftMargin = dp(45); topMargin = dp(10) })
-        row.addView(TextView(ctx).apply {
-            text = "↩  回复"; textSize = 12f; includeFontPadding = false; setTextColor(secondaryColor())
-            setOnClickListener { setReplyTarget(rootId, rootUsername) }
-        }, LinearLayout.LayoutParams(-1, dp(32)).apply { leftMargin = dp(38); topMargin = dp(4) })
-        return row
-    }
 
-    private fun replyView(item: CommentReplyItem): View {
-        val ctx = requireContext()
-        val row = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(12), 0, dp(5)) }
-        val header = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        val avatar = avatar()
-        header.addView(avatar, LinearLayout.LayoutParams(dp(30), dp(30)))
-        if (item.avatar.isNotBlank()) NativeImageLoader.get(ctx).load(item.avatar, avatar, dp(30))
-        val identity = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(10), 0, dp(6), 0) }
-        identity.addView(TextView(ctx).apply { text = item.username + if (item.isUp) "  UP" else ""; textSize = 13f; includeFontPadding = false; setTextColor(secondaryColor()); maxLines = 1 })
-        identity.addView(TextView(ctx).apply { text = formatTime(item.publishTime); textSize = 11f; includeFontPadding = false; setTextColor(secondaryColor()) })
-        header.addView(identity, LinearLayout.LayoutParams(0, dp(30), 1f))
-        row.addView(header)
         row.addView(TextView(ctx).apply {
-            text = item.message; textSize = 14f; setTextColor(textColor()); setLineSpacing(dp(6).toFloat(), 1f)
-            setOnClickListener { setReplyTarget(item.id, item.username) }
-        }, LinearLayout.LayoutParams(-1, -2).apply { leftMargin = dp(40); topMargin = dp(8) })
-        val actions = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+            text = message
+            textSize = 14f
+            setTextColor(textColor())
+            setLineSpacing(dp(7).toFloat(), 1f)
+            setOnClickListener { setReplyTarget(id, username) }
+        }, LinearLayout.LayoutParams(-1, -2).apply {
+            leftMargin = dp(45)
+            topMargin = dp(10)
+        })
+
+        val actions = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
         actions.addView(TextView(ctx).apply {
-            text = "↩  回复"; textSize = 12f; includeFontPadding = false; setTextColor(secondaryColor())
-            setOnClickListener { setReplyTarget(item.id, item.username) }
-        }, LinearLayout.LayoutParams(-2, dp(30)))
-        actions.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
-        if (item.likeCount > 0) actions.addView(TextView(ctx).apply {
-            text = "♡  ${item.likeCount}"; textSize = 12f; includeFontPadding = false; setTextColor(secondaryColor())
-        }, LinearLayout.LayoutParams(-2, dp(30)))
-        row.addView(actions, LinearLayout.LayoutParams(-1, dp(30)).apply { leftMargin = dp(34) })
-        row.addView(View(ctx).apply { setBackgroundColor(dividerColor()) }, LinearLayout.LayoutParams(-1, 1).apply { leftMargin = dp(40) })
+            text = "↩  回复"
+            textSize = 12f
+            includeFontPadding = false
+            setTextColor(secondaryColor())
+            setOnClickListener { setReplyTarget(id, username) }
+        }, LinearLayout.LayoutParams(-2, dp(32)))
+        if (!isRoot && !dialogueMode && dialogId > 0L && id != dialogId) {
+            actions.addView(TextView(ctx).apply {
+                text = "查看对话"
+                textSize = 12f
+                includeFontPadding = false
+                setTextColor(secondaryColor())
+                setPadding(dp(8), 0, dp(8), 0)
+                setOnClickListener { openDialog(dialogId) }
+            }, LinearLayout.LayoutParams(-2, dp(32)))
+        } else if (!isRoot && dialogueMode && parentId > 0L && parentId != rootId) {
+            actions.addView(TextView(ctx).apply {
+                text = "跳转回复"
+                textSize = 12f
+                includeFontPadding = false
+                setTextColor(secondaryColor())
+                setPadding(dp(8), 0, dp(8), 0)
+                setOnClickListener { jumpToReply(parentId) }
+            }, LinearLayout.LayoutParams(-2, dp(32)))
+        }
+        actions.addView(View(ctx), LinearLayout.LayoutParams(0, 1f, 1f))
+        if (likeCount > 0L) {
+            actions.addView(TextView(ctx).apply {
+                text = "♡  " + likeCount
+                textSize = 12f
+                includeFontPadding = false
+                setTextColor(secondaryColor())
+            }, LinearLayout.LayoutParams(-2, dp(32)))
+        }
+        row.addView(actions, LinearLayout.LayoutParams(-1, dp(32)).apply {
+            leftMargin = dp(38)
+            topMargin = dp(4)
+        })
+        if (!isRoot) {
+            row.addView(
+                View(ctx).apply { setBackgroundColor(dividerColor()) },
+                LinearLayout.LayoutParams(-1, 1).apply { leftMargin = dp(45) },
+            )
+        }
         return row
     }
 
     private fun renderReplies() {
         if (!::replyList.isInitialized) return
         replyList.removeAllViews()
-        countLabel.text = "相关回复共${totalCount.takeIf { it > 0 } ?: rootReplyCount}条"
+        if (!dialogueMode) {
+            val countText = "相关回复共" + (totalCount.takeIf { it > 0 } ?: rootReplyCount) + "条"
+            countLabel.text = countText
+            stickyCountLabel.text = countText
+        }
         status.visibility = View.GONE
-        replies.forEach { replyList.addView(replyView(it)) }
+        replies.forEach { item ->
+            val row = replyView(item)
+            replyList.addView(row)
+            if (item.id == selectedReplyId && !targetJumpDone) {
+                targetJumpDone = true
+                row.post {
+                    if (!isAdded || view == null) return@post
+                    scroll.smoothScrollTo(0, row.top + replyList.top)
+                    row.setBackgroundColor(if (isNight()) 0x55e66b9a else 0x33e66b9a)
+                    row.postDelayed({
+                        if (row.isAttachedToWindow) row.setBackgroundColor(Color.TRANSPARENT)
+                    }, 1100L)
+                }
+            }
+        }
         when {
-            replies.isEmpty() && !loading && !errorMessage.isNullOrBlank() -> showStatus(errorMessage!!, true) { loadReplies(true) }
-            replies.isEmpty() && !loading -> showStatus("还没有人回复，来抢沙发吧", false)
-            loading -> showStatus("正在加载更多回复…", false)
-            !errorMessage.isNullOrBlank() -> showStatus("加载失败，点击重试", true) { loadReplies(false) }
-            hasMore -> showStatus("加载更多回复", true) { loadReplies(false) }
-            else -> showStatus("没有更多回复了", false)
+            replies.isEmpty() && !loading && !errorMessage.isNullOrBlank() ->
+                showStatus(errorMessage!!, true) { loadReplies(true) }
+            replies.isEmpty() && !loading ->
+                showStatus(if (dialogueMode) "暂无对话内容" else "还没有人回复，来抢沙发吧", false)
+            loading ->
+                showStatus(if (dialogueMode) "正在加载更多对话…" else "正在加载更多回复…", false)
+            !errorMessage.isNullOrBlank() ->
+                showStatus("加载失败，点击重试", true) { loadReplies(false) }
+            hasMore ->
+                showStatus(if (dialogueMode) "加载更多对话" else "加载更多回复", true) { loadReplies(false) }
+            else ->
+                showStatus(if (dialogueMode) "没有更多对话了" else "没有更多回复了", false)
         }
     }
 
@@ -307,65 +457,204 @@ class VideoReplyBottomSheet : Fragment() {
         status.setOnClickListener { action?.invoke() }
     }
 
+    private data class LoadedReplyPage(
+        val items: List<CommentReplyItem>,
+        val page: Int,
+        val totalCount: Long,
+        val hasMore: Boolean,
+        val targetFound: Boolean,
+        val nextMinFloor: Long,
+    )
+
     private fun loadReplies(refresh: Boolean) {
         if (!::swipe.isInitialized || loading || (!refresh && !hasMore)) return
         loading = true
         errorMessage = null
-        if (refresh) { currentPage = 0; replies.clear(); hasMore = true; totalCount = rootReplyCount }
+        if (refresh) {
+            currentPage = 0
+            dialogMinFloor = 0L
+            replies.clear()
+            hasMore = true
+            totalCount = rootReplyCount
+            targetJumpDone = false
+        }
         val page = if (refresh) 1 else currentPage + 1
+        val requestedMinFloor = if (refresh) 0L else dialogMinFloor
+        val requestedTargetId = if (refresh && !dialogueMode) initialReplyId else 0L
         val generation = ++loadGeneration
         swipe.isRefreshing = refresh
-        if (replies.isEmpty()) showStatus("正在加载回复…", false) else renderReplies()
+        if (replies.isEmpty()) {
+            showStatus(if (dialogueMode) "正在加载对话…" else "正在加载回复…", false)
+        } else {
+            renderReplies()
+        }
         val accountId = sessions.activeAccountId()
         io.execute {
-            val result = runCatching { repository.loadReplies(aid, rootId, page, accountId, ownerMid) }
+            val result = runCatching {
+                if (dialogueMode) {
+                    val response = repository.loadDialogReplies(
+                        aid = aid,
+                        rootId = rootId,
+                        dialogId = dialogId,
+                        minFloor = requestedMinFloor,
+                        accountId = accountId,
+                        ownerMid = ownerMid,
+                    )
+                    LoadedReplyPage(
+                        items = response.items,
+                        page = page,
+                        totalCount = response.items.size.toLong(),
+                        hasMore = response.hasMore,
+                        targetFound = false,
+                        nextMinFloor = response.nextMinFloor,
+                    )
+                } else {
+                    val response = repository.loadReplies(
+                        aid = aid,
+                        rootId = rootId,
+                        page = page,
+                        accountId = accountId,
+                        ownerMid = ownerMid,
+                        targetReplyId = requestedTargetId,
+                    )
+                    LoadedReplyPage(
+                        items = response.items,
+                        page = response.page,
+                        totalCount = response.totalCount,
+                        hasMore = response.hasMore,
+                        targetFound = response.targetFound,
+                        nextMinFloor = 0L,
+                    )
+                }
+            }
             main.post {
                 if (!isAdded || generation != loadGeneration || view == null) return@post
                 loading = false
                 swipe.isRefreshing = false
-                result.onSuccess {
+                result.onSuccess { response ->
                     if (refresh) replies.clear()
-                    replies.addAll(it.items)
-                    currentPage = it.page
-                    if (it.totalCount > 0) totalCount = it.totalCount
-                    hasMore = it.hasMore
+                    replies.addAll(response.items)
+                    currentPage = response.page
+                    if (!dialogueMode && response.totalCount > 0L) totalCount = response.totalCount
+                    hasMore = response.hasMore
+                    if (dialogueMode) {
+                        dialogMinFloor = response.nextMinFloor
+                    } else if (requestedTargetId > 0L && response.targetFound) {
+                        selectedReplyId = requestedTargetId
+                    }
                     errorMessage = null
-                }.onFailure { errorMessage = it.message ?: "回复加载失败" }
+                    if (requestedTargetId > 0L && !response.targetFound) {
+                        AppDiagnostics.log(
+                            "COMMENT_THREAD",
+                            "target reply not found root=" + rootId + " target=" + requestedTargetId,
+                        )
+                    }
+                }.onFailure {
+                    errorMessage = it.message ?: if (dialogueMode) "对话加载失败" else "回复加载失败"
+                }
                 renderReplies()
             }
         }
     }
 
     private fun setReplyTarget(parentId: Long, username: String) {
-        targetParentId = parentId.takeIf { it > 0 } ?: rootId
-        replyInput.hint = "回复 @${username.ifBlank { rootUsername }}"
-        replyInput.requestFocus()
-        requireContext().getSystemService<InputMethodManager>()?.showSoftInput(replyInput, InputMethodManager.SHOW_IMPLICIT)
+        showReplyComposer(parentId.takeIf { it > 0 } ?: rootId, username.ifBlank { rootUsername })
     }
 
-    private fun sendReply() {
+    private fun showReplyComposer(parentId: Long, username: String) {
         if (sending) return
-        val message = replyInput.text?.toString()?.trim().orEmpty()
-        if (message.isBlank()) { replyInput.error = "回复内容不能为空"; return }
         val accountId = sessions.activeAccountId()
-        if (accountId.isNullOrBlank()) { Toast.makeText(requireContext(), "请先登录 Bilibili 账号", Toast.LENGTH_SHORT).show(); return }
+        if (accountId.isNullOrBlank()) {
+            Toast.makeText(requireContext(), "请先登录 Bilibili 账号", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val input = EditText(requireContext()).apply {
+            textSize = 15f
+            maxLines = 5
+            hint = "回复 @" + username
+            setTextColor(textColor())
+            setHintTextColor(secondaryColor())
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(
+                resolveColor(com.google.android.material.R.attr.colorSurface, backgroundColor()),
+                ACCENT,
+                dp(8).toFloat(),
+            )
+        }
+        val dialog = AlertDialog.Builder(requireContext())
+            .setTitle("回复 @" + username)
+            .setView(input)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("发送", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val message = input.text?.toString()?.trim().orEmpty()
+                if (message.isBlank()) {
+                    input.error = "回复内容不能为空"
+                    return@setOnClickListener
+                }
+                sendReply(message, parentId, dialog)
+            }
+        }
+        dialog.show()
+        input.requestFocus()
+    }
+
+    private fun sendReply(message: String, parentId: Long, dialog: AlertDialog) {
+        if (sending) return
+        val accountId = sessions.activeAccountId()
+        if (accountId.isNullOrBlank()) {
+            Toast.makeText(requireContext(), "请先登录 Bilibili 账号", Toast.LENGTH_SHORT).show()
+            return
+        }
         sending = true
-        sendButton.isEnabled = false
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
         io.execute {
-            val result = runCatching { repository.addReply(aid, rootId, targetParentId, message, accountId, bvid) }
+            val result = runCatching { repository.addReply(aid, rootId, parentId, message, accountId, bvid) }
             main.post {
                 if (!isAdded || view == null) return@post
                 sending = false
-                sendButton.isEnabled = true
+                if (dialog.isShowing) dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
                 result.onSuccess {
-                    replyInput.text?.clear()
-                    targetParentId = rootId
-                    replyInput.hint = "回复 @${rootUsername}"
+                    if (dialog.isShowing) dialog.dismiss()
                     Toast.makeText(requireContext(), "回复成功", Toast.LENGTH_SHORT).show()
                     loadReplies(true)
-                }.onFailure { Toast.makeText(requireContext(), it.message ?: "回复发送失败", Toast.LENGTH_LONG).show() }
+                }.onFailure {
+                    Toast.makeText(requireContext(), it.message ?: "回复发送失败", Toast.LENGTH_LONG).show()
+                }
             }
         }
+    }
+
+    private fun openDialog(targetDialogId: Long) {
+        if (targetDialogId <= 0L || dialogueMode) return
+        dialogId = targetDialogId
+        dialogueMode = true
+        selectedReplyId = 0L
+        targetJumpDone = false
+        replies.clear()
+        currentPage = 0
+        dialogMinFloor = 0L
+        hasMore = true
+        applyModeUi()
+        loadReplies(true)
+    }
+
+    private fun jumpToReply(replyId: Long) {
+        if (replyId <= 0L) return
+        val target = (0 until replyList.childCount)
+            .map { replyList.getChildAt(it) }
+            .firstOrNull { (it.tag as? Long) == replyId }
+        if (target == null) {
+            Toast.makeText(requireContext(), "父回复不在当前对话页", Toast.LENGTH_SHORT).show()
+            return
+        }
+        scroll.smoothScrollTo(0, target.top + replyList.top)
+        target.setBackgroundColor(if (isNight()) 0x55e66b9a else 0x33e66b9a)
+        target.postDelayed({
+            if (target.isAttachedToWindow) target.setBackgroundColor(Color.TRANSPARENT)
+        }, 1100L)
     }
 
     private fun avatar() = ImageView(requireContext()).apply {
@@ -402,16 +691,40 @@ class VideoReplyBottomSheet : Fragment() {
         private const val ARG_PUBLISH_TIME = "publish_time"
         private const val ARG_REPLY_COUNT = "reply_count"
         private const val ARG_IS_UP = "is_up"
+        private const val ARG_LIKE_COUNT = "like_count"
+        private const val ARG_INITIAL_REPLY_ID = "initial_reply_id"
+        private const val ARG_DIALOG_ID = "dialog_id"
 
-        fun newInstance(aid: Long, bvid: String, ownerMid: Long, rootId: Long, username: String,
-                        avatar: String, message: String, publishTime: Long, replyCount: Long, isUp: Boolean) =
-            VideoReplyBottomSheet().apply {
-                arguments = Bundle().apply {
-                    putLong(ARG_AID, aid); putString(ARG_BVID, bvid); putLong(ARG_OWNER_MID, ownerMid)
-                    putLong(ARG_ROOT_ID, rootId); putString(ARG_USERNAME, username); putString(ARG_AVATAR, avatar)
-                    putString(ARG_MESSAGE, message); putLong(ARG_PUBLISH_TIME, publishTime)
-                    putLong(ARG_REPLY_COUNT, replyCount); putBoolean(ARG_IS_UP, isUp)
-                }
+        fun newInstance(
+            aid: Long,
+            bvid: String,
+            ownerMid: Long,
+            rootId: Long,
+            username: String,
+            avatar: String,
+            message: String,
+            publishTime: Long,
+            replyCount: Long,
+            isUp: Boolean,
+            likeCount: Long = 0L,
+            initialReplyId: Long = 0L,
+            dialogId: Long = 0L,
+        ) = VideoReplyBottomSheet().apply {
+            arguments = Bundle().apply {
+                putLong(ARG_AID, aid)
+                putString(ARG_BVID, bvid)
+                putLong(ARG_OWNER_MID, ownerMid)
+                putLong(ARG_ROOT_ID, rootId)
+                putString(ARG_USERNAME, username)
+                putString(ARG_AVATAR, avatar)
+                putString(ARG_MESSAGE, message)
+                putLong(ARG_PUBLISH_TIME, publishTime)
+                putLong(ARG_REPLY_COUNT, replyCount)
+                putBoolean(ARG_IS_UP, isUp)
+                putLong(ARG_LIKE_COUNT, likeCount)
+                putLong(ARG_INITIAL_REPLY_ID, initialReplyId)
+                putLong(ARG_DIALOG_ID, dialogId)
             }
+        }
     }
 }

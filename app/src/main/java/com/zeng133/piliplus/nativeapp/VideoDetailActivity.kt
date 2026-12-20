@@ -2154,6 +2154,7 @@ class VideoDetailActivity : FragmentActivity() {
             publishTime = comment.publishTime,
             replyCount = comment.replyCount,
             isUp = comment.isUp,
+            likeCount = comment.likeCount,
             initialReplyId = initialReplyId,
         )
         supportFragmentManager.beginTransaction()
