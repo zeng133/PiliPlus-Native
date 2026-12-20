@@ -2024,7 +2024,7 @@ class VideoDetailActivity : FragmentActivity() {
                         dp(8),
                         dp(4),
                     )
-                    setOnClickListener { openCommentThread(comment) }
+                    setOnClickListener { openCommentThread(comment, preview.id) }
                 }
                 previewPanel.addView(row, LinearLayout.LayoutParams(-1, -2))
             }
@@ -2064,7 +2064,7 @@ class VideoDetailActivity : FragmentActivity() {
         return column
     }
 
-    private fun openCommentThread(comment: VideoComment) {
+    private fun openCommentThread(comment: VideoComment, initialReplyId: Long = 0L) {
         val video = detail ?: return
         if (replySheetContainer != null ||
             supportFragmentManager.findFragmentByTag("video_reply_bottom_sheet") != null
@@ -2154,6 +2154,7 @@ class VideoDetailActivity : FragmentActivity() {
             publishTime = comment.publishTime,
             replyCount = comment.replyCount,
             isUp = comment.isUp,
+            initialReplyId = initialReplyId,
         )
         supportFragmentManager.beginTransaction()
             .setReorderingAllowed(true)
