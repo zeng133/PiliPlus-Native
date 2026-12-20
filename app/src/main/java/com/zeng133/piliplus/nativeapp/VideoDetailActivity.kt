@@ -2063,20 +2063,19 @@ class VideoDetailActivity : FragmentActivity() {
 
     private fun openCommentThread(comment: VideoComment) {
         val video = detail ?: return
-        startActivity(
-            Intent(this, ReplyDetailActivity::class.java).apply {
-                putExtra(ReplyDetailActivity.EXTRA_AID, video.aid)
-                putExtra(ReplyDetailActivity.EXTRA_BVID, video.bvid)
-                putExtra(ReplyDetailActivity.EXTRA_OWNER_MID, video.ownerMid)
-                putExtra(ReplyDetailActivity.EXTRA_ROOT_ID, comment.id)
-                putExtra(ReplyDetailActivity.EXTRA_USERNAME, comment.username)
-                putExtra(ReplyDetailActivity.EXTRA_AVATAR, comment.avatar)
-                putExtra(ReplyDetailActivity.EXTRA_MESSAGE, comment.message)
-                putExtra(ReplyDetailActivity.EXTRA_PUBLISH_TIME, comment.publishTime)
-                putExtra(ReplyDetailActivity.EXTRA_REPLY_COUNT, comment.replyCount)
-                putExtra(ReplyDetailActivity.EXTRA_IS_UP, comment.isUp)
-            }
-        )
+        if (supportFragmentManager.findFragmentByTag("video_reply_bottom_sheet") != null) return
+        VideoReplyBottomSheet.newInstance(
+            aid = video.aid,
+            bvid = video.bvid,
+            ownerMid = video.ownerMid,
+            rootId = comment.id,
+            username = comment.username,
+            avatar = comment.avatar,
+            message = comment.message,
+            publishTime = comment.publishTime,
+            replyCount = comment.replyCount,
+            isUp = comment.isUp,
+        ).show(supportFragmentManager, "video_reply_bottom_sheet")
     }
 
     private fun resetPlaybackForNewRequest() {
