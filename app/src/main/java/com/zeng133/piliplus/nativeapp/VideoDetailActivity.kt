@@ -5,6 +5,7 @@ import androidx.fragment.app.FragmentActivity
 import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.doOnLayout
 import androidx.core.widget.NestedScrollView
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
@@ -2142,8 +2143,11 @@ class VideoDetailActivity : FragmentActivity() {
 
         // Start from HIDDEN and let BottomSheetBehavior perform the same
         // bottom-to-top reveal as a persistent Flutter Scaffold bottom sheet.
-        sheetContainer.post {
+        sheetContainer.doOnLayout {
             if (sheetContainer.parent === host && replySheetContainer === sheetContainer) {
+                // Mark the opening transition before changing state so an
+                // immediate Back gesture during SETTLING still cleans up.
+                hasExpanded = true
                 behavior.state = BottomSheetBehavior.STATE_EXPANDED
             }
         }
