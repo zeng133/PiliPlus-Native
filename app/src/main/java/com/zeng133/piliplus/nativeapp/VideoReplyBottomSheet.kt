@@ -100,7 +100,9 @@ class VideoReplyBottomSheet : BottomSheetDialogFragment() {
                 behavior.isHideable = true
                 behavior.skipCollapsed = true
                 behavior.state = BottomSheetBehavior.STATE_EXPANDED
-                behavior.maxHeight = (resources.displayMetrics.heightPixels * 0.88f).toInt()
+                sheet.layoutParams = sheet.layoutParams.apply {
+                    height = (resources.displayMetrics.heightPixels * 0.88f).toInt()
+                }
             }
         }
     }
