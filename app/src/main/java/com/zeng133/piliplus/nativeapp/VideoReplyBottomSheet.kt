@@ -1,9 +1,10 @@
 package com.zeng133.piliplus.nativeapp
 
-import android.app.AlertDialog
+import android.app.Activity
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -18,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.fragment.app.Fragment
 import androidx.core.widget.NestedScrollView
@@ -79,6 +81,13 @@ class VideoReplyBottomSheet : Fragment() {
     private var sending = false
     private var loadGeneration = 0
     private var errorMessage: String? = null
+
+    private val replyComposerLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            if (result.resultCode == Activity.RESULT_OK && isAdded && view != null) {
+                loadReplies(true)
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -562,69 +571,19 @@ class VideoReplyBottomSheet : Fragment() {
     }
 
     private fun showReplyComposer(parentId: Long, username: String) {
-        if (sending) return
         val accountId = sessions.activeAccountId()
         if (accountId.isNullOrBlank()) {
             Toast.makeText(requireContext(), "请先登录 Bilibili 账号", Toast.LENGTH_SHORT).show()
             return
         }
-        val input = EditText(requireContext()).apply {
-            textSize = 15f
-            maxLines = 5
-            hint = "回复 @" + username
-            setTextColor(textColor())
-            setHintTextColor(secondaryColor())
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = rounded(
-                resolveColor(com.google.android.material.R.attr.colorSurface, backgroundColor()),
-                ACCENT,
-                dp(8).toFloat(),
-            )
+        val intent = Intent(requireContext(), ReplyComposerActivity::class.java).apply {
+            putExtra(ReplyComposerActivity.EXTRA_AID, aid)
+            putExtra(ReplyComposerActivity.EXTRA_BVID, bvid)
+            putExtra(ReplyComposerActivity.EXTRA_ROOT_ID, rootId)
+            putExtra(ReplyComposerActivity.EXTRA_PARENT_ID, parentId)
+            putExtra(ReplyComposerActivity.EXTRA_USERNAME, username)
         }
-        val dialog = AlertDialog.Builder(requireContext())
-            .setTitle("回复 @" + username)
-            .setView(input)
-            .setNegativeButton("取消", null)
-            .setPositiveButton("发送", null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val message = input.text?.toString()?.trim().orEmpty()
-                if (message.isBlank()) {
-                    input.error = "回复内容不能为空"
-                    return@setOnClickListener
-                }
-                sendReply(message, parentId, dialog)
-            }
-        }
-        dialog.show()
-        input.requestFocus()
-    }
-
-    private fun sendReply(message: String, parentId: Long, dialog: AlertDialog) {
-        if (sending) return
-        val accountId = sessions.activeAccountId()
-        if (accountId.isNullOrBlank()) {
-            Toast.makeText(requireContext(), "请先登录 Bilibili 账号", Toast.LENGTH_SHORT).show()
-            return
-        }
-        sending = true
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
-        io.execute {
-            val result = runCatching { repository.addReply(aid, rootId, parentId, message, accountId, bvid) }
-            main.post {
-                if (!isAdded || view == null) return@post
-                sending = false
-                if (dialog.isShowing) dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
-                result.onSuccess {
-                    if (dialog.isShowing) dialog.dismiss()
-                    Toast.makeText(requireContext(), "回复成功", Toast.LENGTH_SHORT).show()
-                    loadReplies(true)
-                }.onFailure {
-                    Toast.makeText(requireContext(), it.message ?: "回复发送失败", Toast.LENGTH_LONG).show()
-                }
-            }
-        }
+        replyComposerLauncher.launch(intent)
     }
 
     private fun openDialog(targetDialogId: Long) {
