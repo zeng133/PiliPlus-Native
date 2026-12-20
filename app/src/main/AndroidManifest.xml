@@ -21,10 +21,6 @@
             <activity android:name=".SearchActivity" android:exported="false" />
         <activity android:name=".FavoriteFolderActivity" android:exported="false" />
         <activity android:name=".HistoryActivity" android:exported="false" />
-        <activity
-            android:name=".ReplyDetailActivity"
-            android:exported="false"
-            android:theme="@style/VideoDetailTheme" />
             <activity
                 android:name=".VideoDetailActivity"
                 android:exported="false"
