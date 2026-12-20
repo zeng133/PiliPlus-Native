@@ -592,10 +592,17 @@ class VideoReplyBottomSheet : Fragment() {
         dialogueMode = true
         selectedReplyId = 0L
         targetJumpDone = false
+        // Invalidate an in-flight normal-thread request before changing the
+        // request mode; otherwise it could populate the dialog list or block
+        // the dialog request behind the loading guard.
+        loadGeneration++
+        loading = false
+        swipe.isRefreshing = false
         replies.clear()
         currentPage = 0
         dialogMinFloor = 0L
         hasMore = true
+        errorMessage = null
         applyModeUi()
         loadReplies(true)
     }
