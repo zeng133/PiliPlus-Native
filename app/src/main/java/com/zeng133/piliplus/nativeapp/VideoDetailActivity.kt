@@ -9,6 +9,7 @@ import androidx.core.widget.NestedScrollView
 import androidx.recyclerview.widget.RecyclerView
 import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.appbar.AppBarLayout
+import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.tabs.TabLayout
 import com.google.android.material.tabs.TabLayoutMediator
 import android.app.AlertDialog
@@ -159,6 +160,7 @@ class VideoDetailActivity : FragmentActivity() {
     private var commentsHeader: TextView? = null
     private var commentsSortButton: TextView? = null
     private var commentSubmitting = false
+    private var replySheetContainer: FrameLayout? = null
     private var playbackCandidates: List<Pair<MediaStream, MediaStream?>> = emptyList()
     private var playbackCandidateIndex = 0
     private var legacyPlaybackCandidates: List<List<MediaStream>> = emptyList()
@@ -2063,8 +2065,65 @@ class VideoDetailActivity : FragmentActivity() {
 
     private fun openCommentThread(comment: VideoComment) {
         val video = detail ?: return
-        if (supportFragmentManager.findFragmentByTag("video_reply_bottom_sheet") != null) return
-        VideoReplyBottomSheet.newInstance(
+        if (replySheetContainer != null ||
+            supportFragmentManager.findFragmentByTag("video_reply_bottom_sheet") != null
+        ) return
+
+        // Attach to the existing detail-page CoordinatorLayout, matching the
+        // original Scaffold.showBottomSheet() rather than opening a dialog.
+        val contentRoot = findViewById<ViewGroup>(android.R.id.content)
+        val host = contentRoot.getChildAt(0) as? CoordinatorLayout ?: return
+        val sheetContainer = FrameLayout(this).apply {
+            id = View.generateViewId()
+            isClickable = true
+            isFocusable = true
+            clipToPadding = false
+            elevation = dp(8).toFloat()
+        }
+
+        var hasExpanded = false
+        val behavior = BottomSheetBehavior<FrameLayout>().apply {
+            isHideable = true
+            isDraggable = true
+            skipCollapsed = true
+            peekHeight = 0
+            state = BottomSheetBehavior.STATE_HIDDEN
+            addBottomSheetCallback(object : BottomSheetBehavior.BottomSheetCallback() {
+                override fun onStateChanged(bottomSheet: View, newState: Int) {
+                    if (newState == BottomSheetBehavior.STATE_EXPANDED) {
+                        hasExpanded = true
+                    } else if (newState == BottomSheetBehavior.STATE_HIDDEN && hasExpanded) {
+                        supportFragmentManager.findFragmentByTag("video_reply_bottom_sheet")?.let {
+                            supportFragmentManager.beginTransaction()
+                                .remove(it)
+                                .commitNowAllowingStateLoss()
+                        }
+                        host.removeView(sheetContainer)
+                        if (replySheetContainer === sheetContainer) {
+                            replySheetContainer = null
+                        }
+                    }
+                }
+
+                override fun onSlide(bottomSheet: View, slideOffset: Float) = Unit
+            })
+        }
+
+        // The original screenshot occupies roughly 88% of the Scaffold's
+        // available height. Measure against the Activity content area, not
+        // displayMetrics.heightPixels (which includes system-bar space).
+        val targetHeight = (host.height * 0.88f).toInt().coerceAtLeast(dp(360))
+        val layoutParams = CoordinatorLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            targetHeight,
+        ).apply {
+            gravity = Gravity.BOTTOM
+            this.behavior = behavior
+        }
+        replySheetContainer = sheetContainer
+        host.addView(sheetContainer, layoutParams)
+
+        val panel = VideoReplyBottomSheet.newInstance(
             aid = video.aid,
             bvid = video.bvid,
             ownerMid = video.ownerMid,
@@ -2075,7 +2134,19 @@ class VideoDetailActivity : FragmentActivity() {
             publishTime = comment.publishTime,
             replyCount = comment.replyCount,
             isUp = comment.isUp,
-        ).show(supportFragmentManager, "video_reply_bottom_sheet")
+        )
+        supportFragmentManager.beginTransaction()
+            .setReorderingAllowed(true)
+            .add(sheetContainer.id, panel, "video_reply_bottom_sheet")
+            .commitNow()
+
+        // Start from HIDDEN and let BottomSheetBehavior perform the same
+        // bottom-to-top reveal as a persistent Flutter Scaffold bottom sheet.
+        sheetContainer.post {
+            if (sheetContainer.parent === host && replySheetContainer === sheetContainer) {
+                behavior.state = BottomSheetBehavior.STATE_EXPANDED
+            }
+        }
     }
 
     private fun resetPlaybackForNewRequest() {

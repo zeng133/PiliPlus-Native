@@ -18,12 +18,13 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.core.content.getSystemService
+import androidx.fragment.app.Fragment
 import androidx.core.widget.NestedScrollView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import com.google.android.material.bottomsheet.BottomSheetBehavior
-import com.google.android.material.bottomsheet.BottomSheetDialog
-import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
 import com.zeng133.piliplus.nativeapp.data.CommentReplyItem
 import com.zeng133.piliplus.nativeapp.data.ReplyRepository
@@ -36,10 +37,10 @@ import java.util.concurrent.Executors
 
 /**
  * In-detail reply sheet, ported from PiliPlus VideoReplyController.replyReply().
- * It is attached to VideoDetailActivity's FragmentManager and never navigates
- * away from or recreates the video detail Activity.
+ * It is rendered inside a BottomSheetBehavior container owned by
+ * VideoDetailActivity; it is deliberately not a modal DialogFragment.
  */
-class VideoReplyBottomSheet : BottomSheetDialogFragment() {
+class VideoReplyBottomSheet : Fragment() {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val replies = ArrayList<CommentReplyItem>()
@@ -87,24 +88,6 @@ class VideoReplyBottomSheet : BottomSheetDialogFragment() {
         targetParentId = rootId
         sessions = AccountSessionStore(requireContext())
         repository = ReplyRepository(BiliHttpClient(sessions), sessions)
-        isCancelable = true
-    }
-
-    override fun onCreateDialog(savedInstanceState: Bundle?): android.app.Dialog {
-        return (super.onCreateDialog(savedInstanceState) as BottomSheetDialog).also { dialog ->
-            dialog.setOnShowListener {
-                val sheet = dialog.findViewById<FrameLayout>(com.google.android.material.R.id.design_bottom_sheet)
-                    ?: return@setOnShowListener
-                sheet.setBackgroundColor(backgroundColor())
-                val behavior = BottomSheetBehavior.from(sheet)
-                behavior.isHideable = true
-                behavior.skipCollapsed = true
-                behavior.state = BottomSheetBehavior.STATE_EXPANDED
-                sheet.layoutParams = sheet.layoutParams.apply {
-                    height = (resources.displayMetrics.heightPixels * 0.88f).toInt()
-                }
-            }
-        }
     }
 
     override fun onCreateView(inflater: android.view.LayoutInflater, container: ViewGroup?, state: Bundle?): View {
@@ -131,7 +114,7 @@ class VideoReplyBottomSheet : BottomSheetDialogFragment() {
             setTextColor(secondaryColor())
             gravity = Gravity.CENTER
             setPadding(dp(12), 0, dp(4), 0)
-            setOnClickListener { dismiss() }
+            setOnClickListener { closePanel() }
         }, LinearLayout.LayoutParams(-2, dp(45)))
         root.addView(top, LinearLayout.LayoutParams(-1, dp(45)))
         root.addView(View(ctx).apply { setBackgroundColor(dividerColor()) }, LinearLayout.LayoutParams(-1, dp(1)))
@@ -218,7 +201,33 @@ class VideoReplyBottomSheet : BottomSheetDialogFragment() {
 
     override fun onViewCreated(view: View, state: Bundle?) {
         super.onViewCreated(view, state)
+        requireActivity().onBackPressedDispatcher.addCallback(
+            viewLifecycleOwner,
+            object : OnBackPressedCallback(true) {
+                override fun handleOnBackPressed() {
+                    closePanel()
+                }
+            },
+        )
         loadReplies(true)
+    }
+
+    /**
+     * This is a persistent bottom sheet hosted by VideoDetailActivity's
+     * CoordinatorLayout, not a modal dialog. Hiding it leaves the detail page
+     * fully visible and does not dim or recreate the content underneath.
+     */
+    private fun closePanel() {
+        val container = view?.parent as? View
+        val behavior = (container?.layoutParams as? CoordinatorLayout.LayoutParams)
+            ?.behavior as? BottomSheetBehavior<*>
+        if (behavior != null) {
+            behavior.state = BottomSheetBehavior.STATE_HIDDEN
+        } else {
+            parentFragmentManager.beginTransaction()
+                .remove(this)
+                .commitAllowingStateLoss()
+        }
     }
 
     private fun rootComment(): View {
