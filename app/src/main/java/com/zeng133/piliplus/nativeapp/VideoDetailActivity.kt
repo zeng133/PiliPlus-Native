@@ -2085,7 +2085,9 @@ class VideoDetailActivity : FragmentActivity() {
         var hasExpanded = false
         val behavior = BottomSheetBehavior<FrameLayout>().apply {
             isHideable = true
-            isDraggable = true
+            // Match PiliPlus BottomSheet_: drag begins only in the panel's
+            // 45dp title bar, handled by VideoReplyBottomSheet itself.
+            isDraggable = false
             skipCollapsed = true
             peekHeight = 0
             state = BottomSheetBehavior.STATE_HIDDEN
