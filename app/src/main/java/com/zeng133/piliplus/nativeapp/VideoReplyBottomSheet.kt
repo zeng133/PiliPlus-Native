@@ -284,6 +284,7 @@ class VideoReplyBottomSheet : Fragment() {
             },
         )
         applyModeUi()
+        bindHeaderDragHandle()
         loadReplies(true)
     }
 
@@ -292,6 +293,52 @@ class VideoReplyBottomSheet : Fragment() {
      * CoordinatorLayout, not a modal dialog. Hiding it leaves the detail page
      * fully visible and does not dim or recreate the content underneath.
      */
+    /**
+     * PiliPlus' BottomSheet_ accepts a vertical drag only when the pointer
+     * starts in the 45dp title-bar region. BottomSheetBehavior's default
+     * whole-surface dragging is intentionally disabled; reproduce the
+     * handle-only dismissal here without stealing gestures from the list.
+     */
+    private fun bindHeaderDragHandle() {
+        if (!::titleLabel.isInitialized) return
+        var startY = 0f
+        var dragDistance = 0f
+        titleLabel.setOnTouchListener { _, event ->
+            val sheetView = view?.parent as? View ?: return@setOnTouchListener false
+            val params = sheetView.layoutParams as? CoordinatorLayout.LayoutParams
+                ?: return@setOnTouchListener false
+            val behavior = params.behavior as? BottomSheetBehavior<*>
+                ?: return@setOnTouchListener false
+
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    startY = event.rawY
+                    dragDistance = 0f
+                    true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    dragDistance = (event.rawY - startY).coerceAtLeast(0f)
+                    sheetView.translationY = dragDistance
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP,
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    if (dragDistance >= dp(96)) {
+                        sheetView.translationY = 0f
+                        behavior.state = BottomSheetBehavior.STATE_HIDDEN
+                    } else {
+                        sheetView.animate()
+                            .translationY(0f)
+                            .setDuration(180L)
+                            .start()
+                    }
+                    true
+                }
+                else -> true
+            }
+        }
+    }
+
     private fun closePanel() {
         val container = view?.parent as? View
         val behavior = (container?.layoutParams as? CoordinatorLayout.LayoutParams)
@@ -633,7 +680,7 @@ class VideoReplyBottomSheet : Fragment() {
 
         val behavior = BottomSheetBehavior<FrameLayout>().apply {
             isHideable = true
-            isDraggable = true
+            isDraggable = false
             skipCollapsed = true
             peekHeight = 0
             state = BottomSheetBehavior.STATE_HIDDEN
