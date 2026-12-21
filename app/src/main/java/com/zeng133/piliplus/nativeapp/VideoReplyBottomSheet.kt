@@ -396,7 +396,7 @@ class VideoReplyBottomSheet : Fragment() {
                 setOnClickListener { jumpToReply(parentId) }
             }, LinearLayout.LayoutParams(-2, dp(32)))
         }
-        actions.addView(View(ctx), LinearLayout.LayoutParams(0, 1f, 1f))
+        actions.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
         if (likeCount > 0L) {
             actions.addView(TextView(ctx).apply {
                 text = "♡  " + likeCount
