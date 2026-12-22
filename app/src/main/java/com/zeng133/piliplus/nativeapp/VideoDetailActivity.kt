@@ -162,6 +162,7 @@ class VideoDetailActivity : FragmentActivity() {
     private var commentsSortButton: TextView? = null
     private var commentSubmitting = false
     private var replySheetContainer: FrameLayout? = null
+    private var replySheetOffsetListener: AppBarLayout.OnOffsetChangedListener? = null
     private var playbackCandidates: List<Pair<MediaStream, MediaStream?>> = emptyList()
     private var playbackCandidateIndex = 0
     private var legacyPlaybackCandidates: List<List<MediaStream>> = emptyList()
@@ -2101,6 +2102,12 @@ class VideoDetailActivity : FragmentActivity() {
                                 .remove(it)
                                 .commitNowAllowingStateLoss()
                         }
+                        replySheetOffsetListener?.let { listener ->
+                            if (::appBarLayout.isInitialized) {
+                                appBarLayout.removeOnOffsetChangedListener(listener)
+                            }
+                        }
+                        replySheetOffsetListener = null
                         host.removeView(sheetContainer)
                         if (replySheetContainer === sheetContainer) {
                             replySheetContainer = null
@@ -2145,6 +2152,43 @@ class VideoDetailActivity : FragmentActivity() {
         replySheetContainer = sheetContainer
         host.addView(sheetContainer, layoutParams)
 
+        // The original MiniScaffold is laid out inside the nested-scroll body.
+        // Its bottom sheet therefore follows the live tab/body viewport while
+        // the player AppBar collapses. This native sheet is hosted by the
+        // Activity CoordinatorLayout, so keep its top edge synchronized with
+        // the actual tab-strip position instead of freezing the opening offset.
+        val updateSheetViewport: () -> Unit = update@{
+            if (
+                sheetContainer.parent !== host ||
+                replySheetContainer !== sheetContainer ||
+                host.height <= 0
+            ) return@update
+
+            val currentHostLocation = IntArray(2)
+            val currentTabsLocation = IntArray(2)
+            host.getLocationOnScreen(currentHostLocation)
+            detailTabsHostView.getLocationOnScreen(currentTabsLocation)
+            val currentBodyTop = (currentTabsLocation[1] - currentHostLocation[1])
+                .coerceIn(0, host.height)
+            val currentHeight = (host.height - currentBodyTop).coerceAtLeast(1)
+            val currentParams = sheetContainer.layoutParams
+                as? CoordinatorLayout.LayoutParams ?: return@update
+
+            if (currentParams.height != currentHeight) {
+                currentParams.height = currentHeight
+                sheetContainer.layoutParams = currentParams
+                AppDiagnostics.log(
+                    "COMMENT_SHEET_LAYOUT",
+                    "viewport moved top=$currentBodyTop height=$currentHeight",
+                )
+            }
+        }
+        val offsetListener = AppBarLayout.OnOffsetChangedListener { _, _ ->
+            updateSheetViewport()
+        }
+        replySheetOffsetListener = offsetListener
+        appBarLayout.addOnOffsetChangedListener(offsetListener)
+
         val panel = VideoReplyBottomSheet.newInstance(
             aid = video.aid,
             bvid = video.bvid,
@@ -2168,6 +2212,9 @@ class VideoDetailActivity : FragmentActivity() {
         // bottom-to-top reveal as a persistent Flutter Scaffold bottom sheet.
         sheetContainer.doOnLayout {
             if (sheetContainer.parent === host && replySheetContainer === sheetContainer) {
+                // Re-read the tab strip after the first real measure, then
+                // keep the sheet's expanded top aligned to that live viewport.
+                updateSheetViewport()
                 // Mark the opening transition before changing state so an
                 // immediate Back gesture during SETTLING still cleans up.
                 hasExpanded = true
@@ -3011,6 +3058,10 @@ class VideoDetailActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
+        replySheetOffsetListener?.let { listener ->
+            if (::appBarLayout.isInitialized) appBarLayout.removeOnOffsetChangedListener(listener)
+        }
+        replySheetOffsetListener = null
         AppDiagnostics.log("DETAIL", "onDestroy")
         if (fullscreen) {
             fullscreen = false
