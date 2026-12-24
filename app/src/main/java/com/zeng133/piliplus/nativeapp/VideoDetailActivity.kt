@@ -88,6 +88,7 @@ class VideoDetailActivity : FragmentActivity() {
     private lateinit var appBarLayout: AppBarLayout
     private lateinit var playerContainer: FrameLayout
     private lateinit var detailTabsHostView: View
+    private lateinit var detailBodyHost: FrameLayout
     private lateinit var detailPager: ViewPager2
     private lateinit var detailTabLayout: TabLayout
     private lateinit var introScrollView: NestedScrollView
@@ -161,8 +162,7 @@ class VideoDetailActivity : FragmentActivity() {
     private var commentsHeader: TextView? = null
     private var commentsSortButton: TextView? = null
     private var commentSubmitting = false
-    private var replySheetContainer: FrameLayout? = null
-    private var replySheetOffsetListener: AppBarLayout.OnOffsetChangedListener? = null
+    private var replySheetContainer: ReplySheetContainer? = null
     private var playbackCandidates: List<Pair<MediaStream, MediaStream?>> = emptyList()
     private var playbackCandidateIndex = 0
     private var legacyPlaybackCandidates: List<List<MediaStream>> = emptyList()
@@ -418,7 +418,8 @@ class VideoDetailActivity : FragmentActivity() {
                 rightMargin = dp(14)
             },
         )
-        appBarLayout.addView(tabsHost, AppBarLayout.LayoutParams(-1, dp(45)))
+        // The collapsible header contains only the player. The tab strip belongs
+        // to the body viewport, just like MiniScaffold.body in the original app.
         root.addView(appBarLayout, CoordinatorLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         // Mirror the original PiliPlus TabBarView with Android's native
@@ -508,11 +509,27 @@ class VideoDetailActivity : FragmentActivity() {
                 applyOriginalTabStyle(tabView)
             }
         }
-        // Do not install a PageTransformer or replace the internal RecyclerView
-        // scroll physics. This is the same stock ViewPager2 gesture/animation
-        // stack used by the native multi-page login screen.
-        root.addView(
+        // One body host now owns the tab strip, pager and persistent reply sheet.
+        // AppBarLayout.ScrollingViewBehavior keeps this whole viewport below the
+        // shrinking player header; the reply sheet is overlaid inside this same
+        // viewport instead of being measured against Activity screen coordinates.
+        detailBodyHost = FrameLayout(this).apply {
+            setBackgroundColor(bgColor())
+            clipChildren = true
+            clipToPadding = true
+        }
+        detailBodyHost.addView(
+            tabsHost,
+            FrameLayout.LayoutParams(-1, dp(45), Gravity.TOP),
+        )
+        detailBodyHost.addView(
             detailPager,
+            FrameLayout.LayoutParams(-1, -1).apply {
+                topMargin = dp(45)
+            },
+        )
+        root.addView(
+            detailBodyHost,
             CoordinatorLayout.LayoutParams(-1, -1).apply {
                 behavior = AppBarLayout.ScrollingViewBehavior()
             },
@@ -531,10 +548,9 @@ class VideoDetailActivity : FragmentActivity() {
             contentDescription = "发表评论"
             setOnClickListener { detail?.let(::showCommentComposer) }
         }
-        root.addView(
+        detailBodyHost.addView(
             commentFab,
-            CoordinatorLayout.LayoutParams(dp(50), dp(50)).apply {
-                gravity = Gravity.BOTTOM or Gravity.END
+            FrameLayout.LayoutParams(dp(50), dp(50), Gravity.BOTTOM or Gravity.END).apply {
                 rightMargin = dp(20)
                 bottomMargin = dp(20)
             },
@@ -2071,123 +2087,39 @@ class VideoDetailActivity : FragmentActivity() {
             supportFragmentManager.findFragmentByTag("video_reply_bottom_sheet") != null
         ) return
 
-        // Attach to the existing detail-page CoordinatorLayout, matching the
-        // original Scaffold.showBottomSheet() rather than opening a dialog.
-        val contentRoot = findViewById<ViewGroup>(android.R.id.content)
-        val host = contentRoot.getChildAt(0) as? CoordinatorLayout ?: return
-        val sheetContainer = FrameLayout(this).apply {
+        // Match MiniScaffold: the sheet is a child of the detail body viewport,
+        // whose top follows the player AppBar as it collapses. Its bottom is
+        // therefore always the bottom of the same viewport as tabs and pager.
+        val host = detailBodyHost
+        if (host.width <= 0 || host.height <= 0) {
+            host.post { if (!isFinishing && replySheetContainer == null) openCommentThread(comment, initialReplyId) }
+            return
+        }
+
+        val sheetContainer = ReplySheetContainer(this).apply {
             id = View.generateViewId()
             isClickable = true
             isFocusable = true
-            clipToPadding = false
-            elevation = dp(8).toFloat()
-        }
-
-        var hasExpanded = false
-        val behavior = BottomSheetBehavior<FrameLayout>().apply {
-            isHideable = true
-            // Match PiliPlus BottomSheet_: drag begins only in the panel's
-            // 45dp title bar, handled by VideoReplyBottomSheet itself.
-            isDraggable = false
-            skipCollapsed = true
-            peekHeight = 0
-            state = BottomSheetBehavior.STATE_HIDDEN
-            addBottomSheetCallback(object : BottomSheetBehavior.BottomSheetCallback() {
-                override fun onStateChanged(bottomSheet: View, newState: Int) {
-                    if (newState == BottomSheetBehavior.STATE_EXPANDED) {
-                        hasExpanded = true
-                    } else if (newState == BottomSheetBehavior.STATE_HIDDEN && hasExpanded) {
-                        supportFragmentManager.findFragmentByTag("video_reply_bottom_sheet")?.let {
-                            supportFragmentManager.beginTransaction()
-                                .remove(it)
-                                .commitNowAllowingStateLoss()
-                        }
-                        replySheetOffsetListener?.let { listener ->
-                            if (::appBarLayout.isInitialized) {
-                                appBarLayout.removeOnOffsetChangedListener(listener)
-                            }
-                        }
-                        replySheetOffsetListener = null
-                        host.removeView(sheetContainer)
-                        if (replySheetContainer === sheetContainer) {
-                            replySheetContainer = null
-                        }
-                    }
-                }
-
-                override fun onSlide(bottomSheet: View, slideOffset: Float) = Unit
-            })
-        }
-
-        // Original MiniScaffold is the body of ExtendedNestedScrollView.
-        // BottomSheetLayout sizes the sheet from that body's actual viewport
-        // and pins it to the viewport bottom. Here the equivalent viewport
-        // begins at the current tab-strip top, immediately below the visible
-        // portion of VideoHeader. Use the live view position, not a percentage
-        // of the Activity or device screen height.
-        val hostLocation = IntArray(2)
-        val tabsLocation = IntArray(2)
-        host.getLocationOnScreen(hostLocation)
-        detailTabsHostView.getLocationOnScreen(tabsLocation)
-        val bodyTop = (tabsLocation[1] - hostLocation[1]).coerceIn(0, host.height)
-        val targetHeight = host.height - bodyTop
-        if (targetHeight <= 0) {
-            AppDiagnostics.log(
-                "COMMENT_SHEET_LAYOUT",
-                "invalid viewport hostHeight=${host.height} tabsTop=$bodyTop",
-            )
-            return
-        }
-        AppDiagnostics.log(
-            "COMMENT_SHEET_LAYOUT",
-            "hostHeight=${host.height} tabsTop=$bodyTop sheetHeight=$targetHeight",
-        )
-        val layoutParams = CoordinatorLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            targetHeight,
-        ).apply {
-            gravity = Gravity.BOTTOM
-            this.behavior = behavior
+            elevation = dp(12).toFloat()
+            setBackgroundColor(bgColor())
         }
         replySheetContainer = sheetContainer
-        host.addView(sheetContainer, layoutParams)
-
-        // The original MiniScaffold is laid out inside the nested-scroll body.
-        // Its bottom sheet therefore follows the live tab/body viewport while
-        // the player AppBar collapses. This native sheet is hosted by the
-        // Activity CoordinatorLayout, so keep its top edge synchronized with
-        // the actual tab-strip position instead of freezing the opening offset.
-        val updateSheetViewport: () -> Unit = update@{
-            if (
-                sheetContainer.parent !== host ||
-                replySheetContainer !== sheetContainer ||
-                host.height <= 0
-            ) return@update
-
-            val currentHostLocation = IntArray(2)
-            val currentTabsLocation = IntArray(2)
-            host.getLocationOnScreen(currentHostLocation)
-            detailTabsHostView.getLocationOnScreen(currentTabsLocation)
-            val currentBodyTop = (currentTabsLocation[1] - currentHostLocation[1])
-                .coerceIn(0, host.height)
-            val currentHeight = (host.height - currentBodyTop).coerceAtLeast(1)
-            val currentParams = sheetContainer.layoutParams
-                as? CoordinatorLayout.LayoutParams ?: return@update
-
-            if (currentParams.height != currentHeight) {
-                currentParams.height = currentHeight
-                sheetContainer.layoutParams = currentParams
-                AppDiagnostics.log(
-                    "COMMENT_SHEET_LAYOUT",
-                    "viewport moved top=$currentBodyTop height=$currentHeight",
-                )
+        sheetContainer.onDismissRequested = {
+            supportFragmentManager.findFragmentByTag("video_reply_bottom_sheet")?.let {
+                supportFragmentManager.beginTransaction()
+                    .remove(it)
+                    .commitNowAllowingStateLoss()
             }
+            if (sheetContainer.parent === host) host.removeView(sheetContainer)
+            if (replySheetContainer === sheetContainer) replySheetContainer = null
         }
-        val offsetListener = AppBarLayout.OnOffsetChangedListener { _, _ ->
-            updateSheetViewport()
-        }
-        replySheetOffsetListener = offsetListener
-        appBarLayout.addOnOffsetChangedListener(offsetListener)
+        host.addView(
+            sheetContainer,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
 
         val panel = VideoReplyBottomSheet.newInstance(
             aid = video.aid,
@@ -2208,17 +2140,11 @@ class VideoDetailActivity : FragmentActivity() {
             .add(sheetContainer.id, panel, "video_reply_bottom_sheet")
             .commitNow()
 
-        // Start from HIDDEN and let BottomSheetBehavior perform the same
-        // bottom-to-top reveal as a persistent Flutter Scaffold bottom sheet.
+        // Slide from the viewport bottom; no screen-location sampling or
+        // AppBar offset listener is needed because the host itself moves.
         sheetContainer.doOnLayout {
             if (sheetContainer.parent === host && replySheetContainer === sheetContainer) {
-                // Re-read the tab strip after the first real measure, then
-                // keep the sheet's expanded top aligned to that live viewport.
-                updateSheetViewport()
-                // Mark the opening transition before changing state so an
-                // immediate Back gesture during SETTLING still cleans up.
-                hasExpanded = true
-                behavior.state = BottomSheetBehavior.STATE_EXPANDED
+                sheetContainer.showFromBottom()
             }
         }
     }
@@ -2836,9 +2762,7 @@ class VideoDetailActivity : FragmentActivity() {
         savedSystemUiVisibility = decor.systemUiVisibility
         requestedOrientationBeforeFullscreen = requestedOrientation
 
-        detailTabsHostView.visibility = View.GONE
-        detailPager.visibility = View.GONE
-        commentFab.visibility = View.GONE
+        detailBodyHost.visibility = View.GONE
         if (::status.isInitialized) status.visibility = View.GONE
         playerContainer.minimumHeight = 0
         playerContainer.layoutParams = AppBarLayout.LayoutParams(-1, ViewGroup.LayoutParams.MATCH_PARENT).apply {
@@ -2900,8 +2824,7 @@ class VideoDetailActivity : FragmentActivity() {
     private fun exitFullscreen() {
         if (!fullscreen) return
         fullscreen = false
-        detailTabsHostView.visibility = View.VISIBLE
-        detailPager.visibility = View.VISIBLE
+        detailBodyHost.visibility = View.VISIBLE
         commentFab.visibility = if (selectedDetailTab == 1) View.VISIBLE else View.GONE
         if (::status.isInitialized) {
             status.visibility = if (status.text.isBlank()) View.GONE else View.VISIBLE
@@ -3058,10 +2981,6 @@ class VideoDetailActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
-        replySheetOffsetListener?.let { listener ->
-            if (::appBarLayout.isInitialized) appBarLayout.removeOnOffsetChangedListener(listener)
-        }
-        replySheetOffsetListener = null
         AppDiagnostics.log("DETAIL", "onDestroy")
         if (fullscreen) {
             fullscreen = false
@@ -3083,6 +3002,52 @@ class VideoDetailActivity : FragmentActivity() {
             runCatching { http.close() }
         }, "detail-http-cleanup").start()
         super.onDestroy()
+    }
+}
+
+/**
+ * Persistent reply-sheet host inside the detail body's moving viewport.
+ * Unlike BottomSheetBehavior, this container is not positioned relative to the
+ * Activity root; it is laid out by DetailBodyHost and slides from that host's
+ * own bottom edge.
+ */
+internal class ReplySheetContainer(context: Context) : FrameLayout(context) {
+    var onDismissRequested: (() -> Unit)? = null
+    private var dismissing = false
+
+    fun showFromBottom() {
+        animate().cancel()
+        dismissing = false
+        translationY = height.toFloat()
+        animate()
+            .translationY(0f)
+            .setDuration(260L)
+            .setInterpolator(android.view.animation.DecelerateInterpolator(1.5f))
+            .start()
+    }
+
+    fun restoreAfterDrag() {
+        dismissing = false
+        animate().cancel()
+        animate()
+            .translationY(0f)
+            .setDuration(180L)
+            .setInterpolator(android.view.animation.DecelerateInterpolator())
+            .start()
+    }
+
+    fun dismissPanel() {
+        if (dismissing) return
+        dismissing = true
+        animate().cancel()
+        animate()
+            .translationY(height.toFloat().coerceAtLeast(0f))
+            .setDuration(220L)
+            .setInterpolator(android.view.animation.AccelerateInterpolator())
+            .withEndAction {
+                if (isAttachedToWindow) onDismissRequested?.invoke()
+            }
+            .start()
     }
 }
 

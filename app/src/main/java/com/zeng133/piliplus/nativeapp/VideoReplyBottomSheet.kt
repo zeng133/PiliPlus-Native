@@ -305,10 +305,10 @@ class VideoReplyBottomSheet : Fragment() {
         var dragDistance = 0f
         titleLabel.setOnTouchListener { _, event ->
             val sheetView = view?.parent as? View ?: return@setOnTouchListener false
-            val params = sheetView.layoutParams as? CoordinatorLayout.LayoutParams
-                ?: return@setOnTouchListener false
-            val behavior = params.behavior as? BottomSheetBehavior<*>
-                ?: return@setOnTouchListener false
+            val persistentHost = sheetView as? ReplySheetContainer
+            val behavior = (sheetView.layoutParams as? CoordinatorLayout.LayoutParams)
+                ?.behavior as? BottomSheetBehavior<*>
+            if (persistentHost == null && behavior == null) return@setOnTouchListener false
 
             when (event.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
@@ -324,8 +324,14 @@ class VideoReplyBottomSheet : Fragment() {
                 android.view.MotionEvent.ACTION_UP,
                 android.view.MotionEvent.ACTION_CANCEL -> {
                     if (dragDistance >= dp(96)) {
-                        sheetView.translationY = 0f
-                        behavior.state = BottomSheetBehavior.STATE_HIDDEN
+                        if (persistentHost != null) {
+                            persistentHost.dismissPanel()
+                        } else {
+                            sheetView.translationY = 0f
+                            behavior?.state = BottomSheetBehavior.STATE_HIDDEN
+                        }
+                    } else if (persistentHost != null) {
+                        persistentHost.restoreAfterDrag()
                     } else {
                         sheetView.animate()
                             .translationY(0f)
@@ -341,6 +347,10 @@ class VideoReplyBottomSheet : Fragment() {
 
     private fun closePanel() {
         val container = view?.parent as? View
+        if (container is ReplySheetContainer) {
+            container.dismissPanel()
+            return
+        }
         val behavior = (container?.layoutParams as? CoordinatorLayout.LayoutParams)
             ?.behavior as? BottomSheetBehavior<*>
         if (behavior != null) {
