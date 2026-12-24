@@ -20,12 +20,10 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.fragment.app.Fragment
 import androidx.core.view.doOnLayout
 import androidx.core.widget.NestedScrollView
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
-import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
 import com.zeng133.piliplus.nativeapp.data.CommentReplyItem
 import com.zeng133.piliplus.nativeapp.data.ReplyRepository
@@ -83,13 +81,11 @@ class VideoReplyBottomSheet : Fragment() {
     private var loadGeneration = 0
     private var errorMessage: String? = null
 
-    // The original MiniScaffold inside VideoReplyReplyPanel owns a second
-    // persistent sheet. Keep its container/behavior separate so opening a
-    // dialog thread never mutates or clears this floor thread's state.
-    private var sheetCoordinator: CoordinatorLayout? = null
-    private var nestedDialogContainer: FrameLayout? = null
-    private var nestedDialogBehavior: BottomSheetBehavior<FrameLayout>? = null
-    private var nestedDialogHasExpanded = false
+    // The reply panel is a plain FrameLayout so its NestedScrollView can
+    // dispatch nested scrolling through to the Activity's outer CoordinatorLayout.
+    // Dialogue sheets are sibling overlays and preserve this panel's list state.
+    private var sheetHost: FrameLayout? = null
+    private var nestedDialogContainer: ReplySheetContainer? = null
 
     private val replyComposerLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -127,7 +123,7 @@ class VideoReplyBottomSheet : Fragment() {
         state: Bundle?,
     ): View {
         val ctx = requireContext()
-        val coordinator = CoordinatorLayout(ctx)
+        val host = FrameLayout(ctx)
         val root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(backgroundColor())
@@ -222,15 +218,15 @@ class VideoReplyBottomSheet : Fragment() {
             if (y + v.height >= contentView.height - dp(180)) loadReplies(false)
         }
         applyModeUi()
-        sheetCoordinator = coordinator
-        coordinator.addView(
+        sheetHost = host
+        host.addView(
             root,
-            CoordinatorLayout.LayoutParams(
+            FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             ),
         )
-        return coordinator
+        return host
     }
 
     private fun createSortHeader(ctx: Context, pinned: Boolean): LinearLayout {
@@ -270,13 +266,9 @@ class VideoReplyBottomSheet : Fragment() {
             viewLifecycleOwner,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
-                    val nestedBehavior = nestedDialogBehavior
-                    if (
-                        nestedDialogContainer != null &&
-                        nestedBehavior != null &&
-                        nestedBehavior.state != BottomSheetBehavior.STATE_HIDDEN
-                    ) {
-                        nestedBehavior.state = BottomSheetBehavior.STATE_HIDDEN
+                    val nested = nestedDialogContainer
+                    if (nested != null) {
+                        nested.dismissPanel()
                     } else {
                         closePanel()
                     }
@@ -289,9 +281,9 @@ class VideoReplyBottomSheet : Fragment() {
     }
 
     /**
-     * This is a persistent bottom sheet hosted by VideoDetailActivity's
-     * CoordinatorLayout, not a modal dialog. Hiding it leaves the detail page
-     * fully visible and does not dim or recreate the content underneath.
+     * This is a persistent bottom sheet hosted inside the detail body's
+     * moving FrameLayout viewport, not a modal dialog. It leaves the detail
+     * page visible underneath and shares the outer nested-scroll chain.
      */
     /**
      * PiliPlus' BottomSheet_ accepts a vertical drag only when the pointer
@@ -304,11 +296,8 @@ class VideoReplyBottomSheet : Fragment() {
         var startY = 0f
         var dragDistance = 0f
         titleLabel.setOnTouchListener { _, event ->
-            val sheetView = view?.parent as? View ?: return@setOnTouchListener false
-            val persistentHost = sheetView as? ReplySheetContainer
-            val behavior = (sheetView.layoutParams as? CoordinatorLayout.LayoutParams)
-                ?.behavior as? BottomSheetBehavior<*>
-            if (persistentHost == null && behavior == null) return@setOnTouchListener false
+            val sheetView = view?.parent as? ReplySheetContainer
+                ?: return@setOnTouchListener false
 
             when (event.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN -> {
@@ -324,19 +313,9 @@ class VideoReplyBottomSheet : Fragment() {
                 android.view.MotionEvent.ACTION_UP,
                 android.view.MotionEvent.ACTION_CANCEL -> {
                     if (dragDistance >= dp(96)) {
-                        if (persistentHost != null) {
-                            persistentHost.dismissPanel()
-                        } else {
-                            sheetView.translationY = 0f
-                            behavior?.state = BottomSheetBehavior.STATE_HIDDEN
-                        }
-                    } else if (persistentHost != null) {
-                        persistentHost.restoreAfterDrag()
+                        sheetView.dismissPanel()
                     } else {
-                        sheetView.animate()
-                            .translationY(0f)
-                            .setDuration(180L)
-                            .start()
+                        sheetView.restoreAfterDrag()
                     }
                     true
                 }
@@ -346,15 +325,9 @@ class VideoReplyBottomSheet : Fragment() {
     }
 
     private fun closePanel() {
-        val container = view?.parent as? View
-        if (container is ReplySheetContainer) {
+        val container = view?.parent as? ReplySheetContainer
+        if (container != null) {
             container.dismissPanel()
-            return
-        }
-        val behavior = (container?.layoutParams as? CoordinatorLayout.LayoutParams)
-            ?.behavior as? BottomSheetBehavior<*>
-        if (behavior != null) {
-            behavior.state = BottomSheetBehavior.STATE_HIDDEN
         } else {
             parentFragmentManager.beginTransaction()
                 .remove(this)
@@ -678,64 +651,35 @@ class VideoReplyBottomSheet : Fragment() {
      */
     private fun openDialog(targetDialogId: Long) {
         if (targetDialogId <= 0L || dialogueMode || nestedDialogContainer != null) return
-        val host = sheetCoordinator ?: return
+        val host = sheetHost ?: return
         if (!isAdded || view == null) return
 
-        val container = FrameLayout(requireContext()).apply {
+        val container = ReplySheetContainer(requireContext()).apply {
             id = View.generateViewId()
             setBackgroundColor(backgroundColor())
-            elevation = dp(8).toFloat()
+            elevation = dp(12).toFloat()
             clipToPadding = false
         }
-
-        val behavior = BottomSheetBehavior<FrameLayout>().apply {
-            isHideable = true
-            isDraggable = false
-            skipCollapsed = true
-            peekHeight = 0
-            state = BottomSheetBehavior.STATE_HIDDEN
-        }
-
         nestedDialogContainer = container
-        nestedDialogBehavior = behavior
-        nestedDialogHasExpanded = false
-
-        behavior.addBottomSheetCallback(object : BottomSheetBehavior.BottomSheetCallback() {
-            override fun onStateChanged(bottomSheet: View, newState: Int) {
-                if (newState == BottomSheetBehavior.STATE_EXPANDED) {
-                    nestedDialogHasExpanded = true
-                } else if (
-                    newState == BottomSheetBehavior.STATE_HIDDEN &&
-                    nestedDialogHasExpanded
-                ) {
-                    childFragmentManager.findFragmentByTag(NESTED_DIALOG_TAG)?.let { fragment ->
-                        childFragmentManager.beginTransaction()
-                            .remove(fragment)
-                            .commitAllowingStateLoss()
-                    }
-                    if (container.parent === host) host.removeView(container)
-                    if (nestedDialogContainer === container) {
-                        nestedDialogContainer = null
-                        nestedDialogBehavior = null
-                        nestedDialogHasExpanded = false
-                    }
-                }
+        container.onDismissRequested = {
+            childFragmentManager.findFragmentByTag(NESTED_DIALOG_TAG)?.let { fragment ->
+                childFragmentManager.beginTransaction()
+                    .remove(fragment)
+                    .commitNowAllowingStateLoss()
             }
-
-            override fun onSlide(bottomSheet: View, slideOffset: Float) = Unit
-        })
-
-        // A conversation sheet overlays the complete thread panel viewport,
-        // including its own 45dp title bar. It is not a replacement state and
-        // it does not add a dim barrier.
-        val params = CoordinatorLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT,
-        ).apply {
-            gravity = Gravity.BOTTOM
-            this.behavior = behavior
+            if (container.parent === host) host.removeView(container)
+            if (nestedDialogContainer === container) nestedDialogContainer = null
         }
-        host.addView(container, params)
+
+        // MiniScaffold.showBottomSheet() adds a sibling sheet to the panel's
+        // own body; the floor-detail Fragment and its scroll state remain alive.
+        host.addView(
+            container,
+            FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
 
         val dialogFragment = newInstance(
             aid = aid,
@@ -756,15 +700,9 @@ class VideoReplyBottomSheet : Fragment() {
             .add(container.id, dialogFragment, NESTED_DIALOG_TAG)
             .commitNow()
 
-        // Wait for the container's first real measurement so the behavior
-        // performs a bottom-up transition rather than jumping to its endpoint.
         container.doOnLayout {
-            if (
-                container.parent === host &&
-                nestedDialogContainer === container
-            ) {
-                nestedDialogHasExpanded = true
-                behavior.state = BottomSheetBehavior.STATE_EXPANDED
+            if (container.parent === host && nestedDialogContainer === container) {
+                container.showFromBottom()
             }
         }
     }
@@ -807,9 +745,7 @@ class VideoReplyBottomSheet : Fragment() {
     override fun onDestroyView() {
         loadGeneration++
         nestedDialogContainer = null
-        nestedDialogBehavior = null
-        nestedDialogHasExpanded = false
-        sheetCoordinator = null
+        sheetHost = null
         super.onDestroyView()
     }
 
