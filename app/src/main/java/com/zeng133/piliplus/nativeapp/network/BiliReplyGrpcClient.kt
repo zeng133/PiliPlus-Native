@@ -49,7 +49,7 @@ class BiliReplyGrpcClient(
         return CommentReplyPage(
             items = items,
             page = 1,
-            totalCount = root.count,
+            totalCount = root.replyCount,
             hasMore = !ended,
             targetFound = targetReplyId <= 0L || items.any { it.id == targetReplyId },
             nextOffset = nextOffset,
