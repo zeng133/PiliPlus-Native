@@ -78,6 +78,8 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   Timer? _bufferingTimeoutTimer;
   Timer? _statePublishTimer;
   Timer? _uiRefreshTimer;
+  // Keep the thin progress line alive independently from the fading controls.
+  Timer? _hiddenProgressTimer;
   int _lastHostStatePublishMs = 0;
   int _lastUiRefreshMs = 0;
   static const int _hostStatePublishIntervalMs = 250;
@@ -246,11 +248,13 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         } else {
           _showControls();
         }
+        _syncHiddenProgressRefresh();
         _publishState(force: true);
       }));
       _subscriptions.add(player.stream.buffering.listen((value) {
         _logDiagnostic('MPV_STATE buffering=$value');
         _buffering = value;
+        _syncHiddenProgressRefresh();
         if (value) {
           _armBufferingTimeout(_loadGeneration);
         } else {
@@ -416,6 +420,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         _statePublishTimer = null;
         _uiRefreshTimer?.cancel();
         _uiRefreshTimer = null;
+        _stopHiddenProgressRefresh();
         await _player?.stop();
         _playing = false;
         _buffering = false;
@@ -471,6 +476,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         _statePublishTimer = null;
         _uiRefreshTimer?.cancel();
         _uiRefreshTimer = null;
+        _stopHiddenProgressRefresh();
         final initialization = _playerInitialization;
         if (initialization != null) {
           try {
@@ -730,8 +736,56 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     }
   }
 
+  void _stopHiddenProgressRefresh() {
+    _hiddenProgressTimer?.cancel();
+    _hiddenProgressTimer = null;
+  }
+
+  // The normal playback stream updates the whole Flutter player. When the
+  // controls fade out, poll MPV's current state separately so the minimal
+  // bottom progress line is not coupled to the controls' animation/rebuilds.
+  void _syncHiddenProgressRefresh() {
+    final shouldRefresh = mounted &&
+        !_hostDisposed &&
+        !_controlsVisible &&
+        _playing &&
+        !_buffering &&
+        _player != null;
+    if (!shouldRefresh) {
+      _stopHiddenProgressRefresh();
+      return;
+    }
+    if (_hiddenProgressTimer != null) return;
+
+    _hiddenProgressTimer = Timer.periodic(
+      const Duration(milliseconds: 100),
+      (_) {
+        if (!mounted || _hostDisposed || _controlsVisible || !_playing || _buffering) {
+          _stopHiddenProgressRefresh();
+          return;
+        }
+        final state = _player?.state;
+        if (state == null) {
+          _stopHiddenProgressRefresh();
+          return;
+        }
+        final stateDuration = state.duration.inMilliseconds;
+        final nextDuration = stateDuration > 0 ? stateDuration : _durationMs;
+        final statePosition = state.position.inMilliseconds;
+        final nextPosition = statePosition < 0 ? 0 : statePosition;
+        if (nextPosition != _positionMs || nextDuration != _durationMs) {
+          setState(() {
+            if (!_seeking) _positionMs = nextPosition;
+            _durationMs = nextDuration;
+          });
+        }
+      },
+    );
+  }
+
   void _showControls() {
     _hideControlsTimer?.cancel();
+    _stopHiddenProgressRefresh();
     if (!_controlsVisible) {
       _controlsVisible = true;
       if (mounted) setState(() {});
@@ -743,6 +797,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     _hideControlsTimer = Timer(const Duration(seconds: 4), () {
       if (!mounted || !_playing) return;
       setState(() => _controlsVisible = false);
+      _syncHiddenProgressRefresh();
     });
   }
 
@@ -750,6 +805,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     if (_controlsVisible) {
       _hideControlsTimer?.cancel();
       setState(() => _controlsVisible = false);
+      _syncHiddenProgressRefresh();
     } else {
       _showControls();
       if (_playing) _hideControlsSoon();
@@ -973,6 +1029,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     _commandLoopHeartbeat = null;
     _statePublishTimer?.cancel();
     _uiRefreshTimer?.cancel();
+    _stopHiddenProgressRefresh();
     for (final subscription in _subscriptions) {
       subscription.cancel();
     }
@@ -1257,9 +1314,9 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       bottom: 0,
       child: IgnorePointer(
         child: Container(
-          height: 2,
+          height: 3,
           alignment: Alignment.centerLeft,
-          color: const Color(0x44ffffff),
+          color: const Color(0x66ffffff),
           child: FractionallySizedBox(
             alignment: Alignment.centerLeft,
             widthFactor: (_positionMs / _durationMs).clamp(0.0, 1.0),
