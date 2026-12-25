@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -307,11 +307,64 @@ jobs:
               )
           print("PASS: APK is below 30 MB.")
           PY
-      - name: Upload APK
-        if: ${{ always() && hashFiles('app/build/outputs/apk/release/*.apk') != '' }}
+      - name: Upload APK artifact
+        id: upload-apk
+        if: ${{ success() && hashFiles('app/build/outputs/apk/release/*.apk') != '' }}
         uses: actions/upload-artifact@v4
         with:
-          name: piliplus-native-release-armeabi-v7a
+          name: piliplus-native-release-armeabi-v7a-${{ github.run_number }}
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      - name: Publish APK to GitHub Releases
+        id: publish-apk
+        if: ${{ success() && github.event_name != 'pull_request' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$APK"
+          TAG="ci-build-${GITHUB_RUN_NUMBER}"
+
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" "$APK" \
+              --repo "$GITHUB_REPOSITORY" \
+              --title "PiliPlus Native build #${GITHUB_RUN_NUMBER}" \
+              --notes "Automated armeabi-v7a release APK. Commit: ${GITHUB_SHA}" \
+              --prerelease \
+              --target "$GITHUB_SHA"
+          fi
+
+          gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}" > "$RUNNER_TEMP/release.json"
+          python3 - "$RUNNER_TEMP/release.json" "$APK" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          release = json.loads(Path(sys.argv[1]).read_text())
+          apk = Path(sys.argv[2])
+          expected_size = apk.stat().st_size
+          matches = [
+              asset for asset in release.get("assets", [])
+              if asset.get("name") == apk.name
+          ]
+          if len(matches) != 1:
+              raise SystemExit(
+                  f"Release must contain exactly one {apk.name}; found {len(matches)}"
+              )
+          asset = matches[0]
+          if asset.get("state") != "uploaded":
+              raise SystemExit(f"Release APK asset is not uploaded: {asset.get('state')}")
+          if asset.get("size") != expected_size:
+              raise SystemExit(
+                  f"Release APK size mismatch: remote={asset.get('size')} local={expected_size}"
+              )
+          print(f"Verified Release APK: {asset['browser_download_url']}")
+          with open(Path.cwd() / "release-apk-url.txt", "w") as output:
+              output.write(asset["browser_download_url"] + "\\n")
+          PY
 
