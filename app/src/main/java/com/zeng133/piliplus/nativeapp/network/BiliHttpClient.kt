@@ -10,6 +10,8 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 import android.os.SystemClock
 import java.io.Closeable
 import java.io.IOException
@@ -122,6 +124,54 @@ class BiliHttpClient(private val sessions: AccountSessionStore) : Closeable {
                 "HTTP",
                 "POST failed path=$logPath elapsedMs=${SystemClock.elapsedRealtime() - startedAt}",
                 error
+            )
+            throw error
+        }
+    }
+
+    @Throws(IOException::class)
+    fun postBytes(
+        pathOrUrl: String,
+        accountId: String? = null,
+        body: ByteArray,
+        headers: Map<String, String> = emptyMap(),
+    ): Response {
+        val session = sessions.get(accountId)
+        val url = if (pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://")) {
+            pathOrUrl.toHttpUrl()
+        } else {
+            ("https://app.bilibili.com/" + pathOrUrl.trimStart('/')).toHttpUrl()
+        }
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", USER_AGENT)
+            .header("Accept", "application/grpc")
+            .header("Accept-Encoding", "identity")
+            .header("Content-Type", "application/grpc")
+            .header("TE", "trailers")
+            .header("grpc-accept-encoding", "gzip")
+            .header("Referer", "https://www.bilibili.com/")
+            .apply {
+                if (!session.accessKey.isNullOrBlank()) header("x-bili-accesskey", session.accessKey)
+                headers.forEach { (key, value) -> header(key, value) }
+            }
+            .post(body.toRequestBody("application/grpc".toMediaType()))
+            .build()
+        val startedAt = SystemClock.elapsedRealtime()
+        val logPath = "${request.url.host}${request.url.encodedPath}"
+        AppDiagnostics.log("GRPC", "POST begin path=$logPath bytes=${body.size}")
+        return try {
+            val response = slot(session.id).client.newCall(request).execute()
+            AppDiagnostics.log(
+                "GRPC",
+                "POST response path=$logPath code=${response.code} elapsedMs=${SystemClock.elapsedRealtime() - startedAt}",
+            )
+            response
+        } catch (error: Throwable) {
+            AppDiagnostics.log(
+                "GRPC",
+                "POST failed path=$logPath elapsedMs=${SystemClock.elapsedRealtime() - startedAt}",
+                error,
             )
             throw error
         }
