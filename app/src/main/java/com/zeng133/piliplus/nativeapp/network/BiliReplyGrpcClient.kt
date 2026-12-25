@@ -89,13 +89,18 @@ class BiliReplyGrpcClient(
             headers = grpcHeaders(sessions.get(accountId)),
         )
         return response.use { res ->
+            if (!res.isSuccessful) throw IOException("gRPC HTTP ${res.code}: ${res.message}")
+            val body = res.body?.bytes() ?: throw IOException("gRPC 响应体为空")
+            // OkHttp exposes HTTP/2 trailers only after the response body is consumed.
             val trailers = runCatching { res.trailers() }.getOrNull()
             val grpcStatus = trailers?.get("grpc-status") ?: res.header("grpc-status")
-            if (!res.isSuccessful) throw IOException("gRPC HTTP ${res.code}: ${res.message}")
             if (grpcStatus != null && grpcStatus != "0") {
-                throw IOException(trailers?.get("grpc-message") ?: res.header("grpc-message") ?: "gRPC status $grpcStatus")
+                throw IOException(
+                    trailers?.get("grpc-message")
+                        ?: res.header("grpc-message")
+                        ?: "gRPC status $grpcStatus",
+                )
             }
-            val body = res.body?.bytes() ?: throw IOException("gRPC 响应体为空")
             ProtoFields.parse(unframeResponse(body))
         }
     }
