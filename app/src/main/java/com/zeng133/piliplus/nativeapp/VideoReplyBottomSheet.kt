@@ -69,7 +69,9 @@ class VideoReplyBottomSheet : Fragment() {
     private var initialReplyId = 0L
     private var selectedReplyId = 0L
     private var dialogId = 0L
-    private var dialogMinFloor = 0L
+    private var nextReplyOffset: String? = null
+    private var sortMode = ReplyRepository.DEFAULT_SORT_MODE
+    private val sortTypeViews = ArrayList<TextView>()
     private var dialogueMode = false
     private var targetJumpDone = false
     private var targetParentId = 0L
@@ -245,9 +247,12 @@ class VideoReplyBottomSheet : Fragment() {
         if (pinned) stickyCountLabel = count else countLabel = count
         header.addView(count, LinearLayout.LayoutParams(0, dp(34), 1f))
         header.addView(TextView(ctx).apply {
-            text = "按时间排序"
+            text = if (sortMode == 3) "按热度排序" else "按时间排序"
             textSize = 12f
             setTextColor(secondaryColor())
+            isClickable = true
+            setOnClickListener { toggleReplySort() }
+            sortTypeViews.add(this)
         }, LinearLayout.LayoutParams(-2, dp(34)))
         return header
     }
@@ -525,28 +530,34 @@ class VideoReplyBottomSheet : Fragment() {
 
     private data class LoadedReplyPage(
         val items: List<CommentReplyItem>,
-        val page: Int,
         val totalCount: Long,
         val hasMore: Boolean,
         val targetFound: Boolean,
-        val nextMinFloor: Long,
+        val nextOffset: String,
+        val rootItem: CommentReplyItem? = null,
     )
+
+    private fun toggleReplySort() {
+        if (dialogueMode || loading) return
+        sortMode = if (sortMode == 3) 2 else 3
+        sortTypeViews.forEach { it.text = if (sortMode == 3) "按热度排序" else "按时间排序" }
+        loadReplies(true)
+    }
 
     private fun loadReplies(refresh: Boolean) {
         if (!::swipe.isInitialized || loading || (!refresh && !hasMore)) return
         loading = true
         errorMessage = null
         if (refresh) {
-            currentPage = 0
-            dialogMinFloor = 0L
+            nextReplyOffset = null
             replies.clear()
             hasMore = true
             totalCount = rootReplyCount
             targetJumpDone = false
         }
-        val page = if (refresh) 1 else currentPage + 1
-        val requestedMinFloor = if (refresh) 0L else dialogMinFloor
+        val requestedOffset = if (refresh) null else nextReplyOffset
         val requestedTargetId = if (refresh && !dialogueMode) initialReplyId else 0L
+        val requestedSortMode = sortMode
         val generation = ++loadGeneration
         swipe.isRefreshing = refresh
         if (replies.isEmpty()) {
@@ -559,37 +570,32 @@ class VideoReplyBottomSheet : Fragment() {
             val result = runCatching {
                 if (dialogueMode) {
                     val response = repository.loadDialogReplies(
-                        aid = aid,
-                        rootId = rootId,
-                        dialogId = dialogId,
-                        minFloor = requestedMinFloor,
-                        accountId = accountId,
-                        ownerMid = ownerMid,
+                        aid, rootId, dialogId, requestedOffset, accountId, ownerMid,
                     )
                     LoadedReplyPage(
                         items = response.items,
-                        page = page,
                         totalCount = response.items.size.toLong(),
                         hasMore = response.hasMore,
                         targetFound = false,
-                        nextMinFloor = response.nextMinFloor,
+                        nextOffset = response.nextOffset,
                     )
                 } else {
                     val response = repository.loadReplies(
                         aid = aid,
                         rootId = rootId,
-                        page = page,
+                        offset = requestedOffset,
                         accountId = accountId,
                         ownerMid = ownerMid,
                         targetReplyId = requestedTargetId,
+                        mode = requestedSortMode,
                     )
                     LoadedReplyPage(
                         items = response.items,
-                        page = response.page,
                         totalCount = response.totalCount,
                         hasMore = response.hasMore,
                         targetFound = response.targetFound,
-                        nextMinFloor = 0L,
+                        nextOffset = response.nextOffset,
+                        rootItem = response.rootItem,
                     )
                 }
             }
@@ -599,22 +605,23 @@ class VideoReplyBottomSheet : Fragment() {
                 swipe.isRefreshing = false
                 result.onSuccess { response ->
                     if (refresh) replies.clear()
-                    replies.addAll(response.items)
-                    currentPage = response.page
+                    val knownIds = replies.mapTo(HashSet()) { it.id }
+                    response.items.forEach { item ->
+                        if (knownIds.add(item.id)) replies.add(item)
+                    }
                     if (!dialogueMode && response.totalCount > 0L) totalCount = response.totalCount
                     hasMore = response.hasMore
-                    if (dialogueMode) {
-                        dialogMinFloor = response.nextMinFloor
-                    } else if (requestedTargetId > 0L && response.targetFound) {
+                    nextReplyOffset = response.nextOffset.takeIf { it.isNotBlank() }
+                    if (!dialogueMode && requestedTargetId > 0L && response.targetFound) {
                         selectedReplyId = requestedTargetId
                     }
-                    errorMessage = null
                     if (requestedTargetId > 0L && !response.targetFound) {
                         AppDiagnostics.log(
                             "COMMENT_THREAD",
-                            "target reply not found root=" + rootId + " target=" + requestedTargetId,
+                            "server did not return target reply root=$rootId target=$requestedTargetId",
                         )
                     }
+                    errorMessage = null
                 }.onFailure {
                     errorMessage = it.message ?: if (dialogueMode) "对话加载失败" else "回复加载失败"
                 }
