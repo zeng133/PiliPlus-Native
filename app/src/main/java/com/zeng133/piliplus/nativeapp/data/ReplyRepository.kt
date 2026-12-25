@@ -46,7 +46,7 @@ class ReplyRepository(
     private val http: BiliHttpClient,
     private val sessions: AccountSessionStore,
 ) {
-    private val grpc = BiliReplyGrpcClient(http)
+    private val grpc = BiliReplyGrpcClient(http, sessions)
     fun loadReplies(
         aid: Long,
         rootId: Long,

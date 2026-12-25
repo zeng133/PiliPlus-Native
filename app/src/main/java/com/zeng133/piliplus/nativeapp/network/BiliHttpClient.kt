@@ -149,7 +149,6 @@ class BiliHttpClient(private val sessions: AccountSessionStore) : Closeable {
             .header("Accept-Encoding", "identity")
             .header("Content-Type", "application/grpc")
             .header("TE", "trailers")
-            .header("grpc-accept-encoding", "gzip")
             .header("Referer", "https://www.bilibili.com/")
             .apply {
                 if (!session.accessKey.isNullOrBlank()) header("x-bili-accesskey", session.accessKey)

@@ -3,6 +3,9 @@ package com.zeng133.piliplus.nativeapp.network
 import com.zeng133.piliplus.nativeapp.data.CommentDialogPage
 import com.zeng133.piliplus.nativeapp.data.CommentReplyItem
 import com.zeng133.piliplus.nativeapp.data.CommentReplyPage
+import com.zeng133.piliplus.nativeapp.account.AccountSessionStore
+import android.util.Base64
+import java.util.UUID
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -14,7 +17,10 @@ import java.util.zip.GZIPOutputStream
  * It encodes only their request fields and decodes the reply fields consumed
  * by the native comment UI, without adding a large protobuf runtime.
  */
-class BiliReplyGrpcClient(private val http: BiliHttpClient) {
+class BiliReplyGrpcClient(
+    private val http: BiliHttpClient,
+    private val sessions: AccountSessionStore,
+) {
     fun detailList(
         aid: Long, rootId: Long, targetReplyId: Long, offset: String?,
         mode: Int, ownerMid: Long, accountId: String?,
@@ -76,7 +82,12 @@ class BiliReplyGrpcClient(private val http: BiliHttpClient) {
     }
 
     private fun call(path: String, protobuf: ByteArray, accountId: String?): ProtoFields {
-        val response = http.postBytes(path, accountId, frameRequest(protobuf))
+        val response = http.postBytes(
+            path,
+            accountId,
+            frameRequest(protobuf),
+            headers = grpcHeaders(sessions.get(accountId)),
+        )
         return response.use { res ->
             val trailers = runCatching { res.trailers() }.getOrNull()
             val grpcStatus = trailers?.get("grpc-status") ?: res.header("grpc-status")
@@ -112,6 +123,68 @@ class BiliReplyGrpcClient(private val http: BiliHttpClient) {
             isNote = control?.long(18) == 1L || control?.long(27) == 1L,
             replyCount = f.long(11),
         )
+    }
+
+    private fun grpcHeaders(session: AccountSessionStore.Session): Map<String, String> {
+        val buvid = session.buvid.orEmpty()
+        val localeIds = ProtoWriter().apply {
+            string(1, "zh")
+            string(2, "Hans")
+            string(3, "CN")
+        }.toByteArray()
+        val locale = ProtoWriter().apply {
+            message(1, localeIds)
+            message(2, localeIds)
+            string(4, "Asia/Shanghai")
+        }.toByteArray()
+        val network = ProtoWriter().apply { int64(1, 1L) }.toByteArray() // WIFI
+        val metadata = ProtoWriter().apply {
+            if (!session.accessKey.isNullOrBlank()) string(1, session.accessKey)
+            string(2, "android_hd")
+            string(3, "android")
+            int64(4, 2001100L)
+            string(5, "master")
+            if (buvid.isNotBlank()) string(6, buvid)
+            string(7, "android")
+        }.toByteArray()
+        val device = ProtoWriter().apply {
+            int64(1, 5L)
+            int64(2, 2001100L)
+            if (buvid.isNotBlank()) string(3, buvid)
+            string(4, "android_hd")
+            string(5, "android")
+            string(6, "android")
+            string(7, "master")
+            string(8, "android")
+            string(9, "android")
+            string(10, "15")
+            string(13, "2.0.1")
+        }.toByteArray()
+        val fawkes = ProtoWriter().apply {
+            string(1, "android_hd")
+            string(2, "prod")
+            string(3, UUID.randomUUID().toString().replace("-", "").take(8))
+        }.toByteArray()
+        val headers = linkedMapOf(
+            "User-Agent" to "Mozilla/5.0 BiliDroid/2.0.1 (bbcallen@gmail.com) os/android model/android_hd mobi_app/android_hd build/2001100 channel/master innerVer/2001100 osVer/15 network/2",
+            "grpc-encoding" to "gzip",
+            "gzip-accept-encoding" to "gzip,identity",
+            "x-bili-gaia-vtoken" to "",
+            "x-bili-aurora-zone" to "",
+            "x-bili-trace-id" to "11111111111111111111111111111111:1111111111111111:0:0",
+            "bili-http-engine" to "cronet",
+            "x-bili-network-bin" to Base64.encodeToString(network, Base64.NO_WRAP),
+            "x-bili-locale-bin" to Base64.encodeToString(locale, Base64.NO_WRAP),
+            "x-bili-exps-bin" to "",
+            "x-bili-fawkes-req-bin" to Base64.encodeToString(fawkes, Base64.NO_WRAP),
+            "x-bili-device-bin" to Base64.encodeToString(device, Base64.NO_WRAP),
+            "x-bili-metadata-bin" to Base64.encodeToString(metadata, Base64.NO_WRAP),
+        )
+        if (!session.accessKey.isNullOrBlank()) {
+            headers["authorization"] = "identify_v1 ${session.accessKey}"
+        }
+        if (buvid.isNotBlank()) headers["buvid"] = buvid
+        return headers
     }
 
     private fun normalizeUrl(value: String) = when {
