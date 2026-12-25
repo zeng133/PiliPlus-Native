@@ -21,6 +21,7 @@ data class CommentReplyItem(
     val floor: Long = 0L,
     val isNote: Boolean = false,
     val replyCount: Long = 0L,
+    val isPlaceholder: Boolean = false,
 )
 
 data class CommentReplyPage(

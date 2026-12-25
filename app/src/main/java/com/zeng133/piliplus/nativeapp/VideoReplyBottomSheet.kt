@@ -1,6 +1,7 @@
 package com.zeng133.piliplus.nativeapp
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -72,6 +73,21 @@ class VideoReplyBottomSheet : Fragment() {
     private var nextReplyOffset: String? = null
     private var sortMode = ReplyRepository.DEFAULT_SORT_MODE
     private val sortTypeViews = ArrayList<TextView>()
+    private val threadTypeViews = ArrayList<TextView>()
+    private var threadMode = false
+    private var threadLoading = false
+    private val collapsedThreadIds = LinkedHashSet<Long>()
+    private var threadRoots: List<ThreadNode> = emptyList()
+    private data class ThreadNode(
+        val item: CommentReplyItem,
+        val children: MutableList<ThreadNode> = ArrayList(),
+    )
+    private data class ThreadDisplayRow(
+        val item: CommentReplyItem,
+        val depth: Int,
+        val descendantCount: Int,
+        val collapsed: Boolean,
+    )
     private var dialogueMode = false
     private var targetJumpDone = false
     private var targetParentId = 0L
@@ -185,6 +201,8 @@ class VideoReplyBottomSheet : Fragment() {
             )
         }
         content.addView(rootHeaderBlock)
+        sortTypeViews.clear()
+        threadTypeViews.clear()
         originalSortHeader = createSortHeader(ctx, pinned = false)
         content.addView(originalSortHeader)
         status = TextView(ctx).apply {
@@ -247,6 +265,15 @@ class VideoReplyBottomSheet : Fragment() {
         if (pinned) stickyCountLabel = count else countLabel = count
         header.addView(count, LinearLayout.LayoutParams(0, dp(34), 1f))
         header.addView(TextView(ctx).apply {
+            text = if (threadMode) "普通列表" else "线程化"
+            textSize = 12f
+            setTextColor(if (threadMode) ACCENT else secondaryColor())
+            isClickable = true
+            setPadding(dp(6), 0, dp(8), 0)
+            setOnClickListener { toggleThreadMode() }
+            threadTypeViews.add(this)
+        }, LinearLayout.LayoutParams(-2, dp(34)))
+        header.addView(TextView(ctx).apply {
             text = if (sortMode == 3) "按热度排序" else "按时间排序"
             textSize = 12f
             setTextColor(secondaryColor())
@@ -263,6 +290,7 @@ class VideoReplyBottomSheet : Fragment() {
         rootHeaderBlock.visibility = if (dialogueMode) View.GONE else View.VISIBLE
         originalSortHeader.visibility = if (dialogueMode) View.GONE else View.VISIBLE
         stickySortHeader.visibility = View.GONE
+        updateThreadModeUi()
     }
 
     override fun onViewCreated(view: View, state: Bundle?) {
@@ -353,7 +381,12 @@ class VideoReplyBottomSheet : Fragment() {
         isRoot = true,
     )
 
-    private fun replyView(item: CommentReplyItem): View = commentItem(
+    private fun replyView(
+        item: CommentReplyItem,
+        depth: Int = 0,
+        descendantCount: Int = 0,
+        collapsed: Boolean = false,
+    ): View = commentItem(
         id = item.id,
         parentId = item.parentId,
         dialogId = item.dialogId,
@@ -364,6 +397,10 @@ class VideoReplyBottomSheet : Fragment() {
         likeCount = item.likeCount,
         isUp = item.isUp,
         isRoot = false,
+        depth = depth,
+        descendantCount = descendantCount,
+        collapsed = collapsed,
+        isPlaceholder = item.isPlaceholder,
     )
 
     /**
@@ -381,11 +418,15 @@ class VideoReplyBottomSheet : Fragment() {
         likeCount: Long,
         isUp: Boolean,
         isRoot: Boolean,
+        depth: Int = 0,
+        descendantCount: Int = 0,
+        collapsed: Boolean = false,
+        isPlaceholder: Boolean = false,
     ): View {
         val ctx = requireContext()
         val row = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, if (isRoot) dp(14) else dp(12), 0, dp(5))
+            setPadding(dp(depth * 14), if (isRoot) dp(14) else dp(12), 0, dp(5))
             tag = id
         }
         val header = LinearLayout(ctx).apply {
@@ -420,9 +461,9 @@ class VideoReplyBottomSheet : Fragment() {
         row.addView(TextView(ctx).apply {
             text = message
             textSize = 14f
-            setTextColor(textColor())
+            setTextColor(if (isPlaceholder) secondaryColor() else textColor())
             setLineSpacing(dp(7).toFloat(), 1f)
-            setOnClickListener { setReplyTarget(id, username) }
+            if (!isPlaceholder) setOnClickListener { setReplyTarget(id, username) }
         }, LinearLayout.LayoutParams(-1, -2).apply {
             leftMargin = dp(45)
             topMargin = dp(10)
@@ -432,14 +473,26 @@ class VideoReplyBottomSheet : Fragment() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        actions.addView(TextView(ctx).apply {
-            text = "↩  回复"
-            textSize = 12f
-            includeFontPadding = false
-            setTextColor(secondaryColor())
-            setOnClickListener { setReplyTarget(id, username) }
-        }, LinearLayout.LayoutParams(-2, dp(32)))
-        if (!isRoot && !dialogueMode && dialogId > 0L && id != dialogId) {
+        if (!isPlaceholder) {
+            actions.addView(TextView(ctx).apply {
+                text = "↩  回复"
+                textSize = 12f
+                includeFontPadding = false
+                setTextColor(secondaryColor())
+                setOnClickListener { setReplyTarget(id, username) }
+            }, LinearLayout.LayoutParams(-2, dp(32)))
+        }
+        if (!isPlaceholder && descendantCount > 0) {
+            actions.addView(TextView(ctx).apply {
+                text = if (collapsed) "展开 $descendantCount 条" else "折叠 $descendantCount 条"
+                textSize = 12f
+                includeFontPadding = false
+                setTextColor(ACCENT)
+                setPadding(dp(8), 0, dp(8), 0)
+                setOnClickListener { toggleThreadCollapse(id) }
+            }, LinearLayout.LayoutParams(-2, dp(32)))
+        }
+        if (!isPlaceholder && !isRoot && !dialogueMode && dialogId > 0L && id != dialogId) {
             actions.addView(TextView(ctx).apply {
                 text = "查看对话"
                 textSize = 12f
@@ -448,7 +501,7 @@ class VideoReplyBottomSheet : Fragment() {
                 setPadding(dp(8), 0, dp(8), 0)
                 setOnClickListener { openDialog(dialogId) }
             }, LinearLayout.LayoutParams(-2, dp(32)))
-        } else if (!isRoot && dialogueMode && parentId > 0L && parentId != rootId) {
+        } else if (!isPlaceholder && !isRoot && dialogueMode && parentId > 0L && parentId != rootId) {
             actions.addView(TextView(ctx).apply {
                 text = "跳转回复"
                 textSize = 12f
@@ -459,7 +512,7 @@ class VideoReplyBottomSheet : Fragment() {
             }, LinearLayout.LayoutParams(-2, dp(32)))
         }
         actions.addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
-        if (likeCount > 0L) {
+        if (!isPlaceholder && likeCount > 0L) {
             actions.addView(TextView(ctx).apply {
                 text = "♡  " + likeCount
                 textSize = 12f
@@ -489,8 +542,17 @@ class VideoReplyBottomSheet : Fragment() {
             stickyCountLabel.text = countText
         }
         status.visibility = View.GONE
-        replies.forEach { item ->
-            val row = replyView(item)
+        val rows = if (threadMode) threadDisplayRows() else replies.map {
+            ThreadDisplayRow(it, 0, 0, false)
+        }
+        rows.forEach { display ->
+            val item = display.item
+            val row = replyView(
+                item = item,
+                depth = display.depth,
+                descendantCount = display.descendantCount,
+                collapsed = display.collapsed,
+            )
             replyList.addView(row)
             if (item.id == selectedReplyId && !targetJumpDone) {
                 targetJumpDone = true
@@ -509,6 +571,8 @@ class VideoReplyBottomSheet : Fragment() {
                 showStatus(errorMessage!!, true) { loadReplies(true) }
             replies.isEmpty() && !loading ->
                 showStatus(if (dialogueMode) "暂无对话内容" else "还没有人回复，来抢沙发吧", false)
+            threadLoading ->
+                showStatus("正在加载完整评论列表… 已获取 ${replies.size} 条", false)
             loading ->
                 showStatus(if (dialogueMode) "正在加载更多对话…" else "正在加载更多回复…", false)
             !errorMessage.isNullOrBlank() ->
@@ -537,15 +601,233 @@ class VideoReplyBottomSheet : Fragment() {
         val rootItem: CommentReplyItem? = null,
     )
 
+    private fun updateThreadModeUi() {
+        threadTypeViews.forEach {
+            it.text = if (threadMode) "普通列表" else "线程化"
+            it.setTextColor(if (threadMode) ACCENT else secondaryColor())
+        }
+    }
+
+    private fun toggleThreadMode() {
+        if (dialogueMode || loading || threadLoading) return
+        if (threadMode) {
+            threadMode = false
+            updateThreadModeUi()
+            renderReplies()
+            return
+        }
+        if (hasMore && !nextReplyOffset.isNullOrBlank()) {
+            val remaining = (totalCount - replies.size).coerceAtLeast(0L)
+            if (remaining > 100L) {
+                AlertDialog.Builder(requireContext())
+                    .setTitle("加载完整评论")
+                    .setMessage("线程化展示需要获取全部评论，预计还需加载 $remaining 条数据，可能消耗较多流量。是否继续？")
+                    .setNegativeButton("取消", null)
+                    .setPositiveButton("继续加载") { _, _ -> loadAllRepliesForThread() }
+                    .show()
+            } else {
+                loadAllRepliesForThread()
+            }
+        } else {
+            enterThreadMode()
+        }
+    }
+
+    private fun enterThreadMode() {
+        threadRoots = buildThreadTree()
+        collapsedThreadIds.clear()
+        threadMode = true
+        updateThreadModeUi()
+        renderReplies()
+    }
+
+    private fun loadAllRepliesForThread() {
+        if (loading || threadLoading) return
+        val startOffset = nextReplyOffset
+        if (!hasMore || startOffset.isNullOrBlank()) {
+            enterThreadMode()
+            return
+        }
+        val accountId = sessions.activeAccountId()
+        val requestedMode = sortMode
+        val generation = ++loadGeneration
+        val collected = replies.toList()
+        threadLoading = true
+        loading = true
+        errorMessage = null
+        showStatus("正在加载完整评论列表… 已获取 ${collected.size} 条", false)
+        io.execute {
+            val allItems = ArrayList(collected)
+            val knownIds = allItems.mapTo(HashSet()) { it.id }
+            var offset: String? = startOffset
+            var more = true
+            var count = totalCount
+            var pages = 0
+            var failure: Throwable? = null
+            try {
+                while (more && pages < MAX_THREAD_PAGES) {
+                    val previousOffset = offset
+                    val page = repository.loadReplies(
+                        aid = aid,
+                        rootId = rootId,
+                        offset = previousOffset,
+                        accountId = accountId,
+                        ownerMid = ownerMid,
+                        targetReplyId = 0L,
+                        mode = requestedMode,
+                    )
+                    page.items.forEach { item ->
+                        if (knownIds.add(item.id)) allItems.add(item)
+                    }
+                    if (page.totalCount > 0L) count = page.totalCount
+                    offset = page.nextOffset.takeIf { it.isNotBlank() }
+                    pages++
+                    more = page.hasMore && !offset.isNullOrBlank() && offset != previousOffset
+                    if (page.items.isEmpty()) more = false
+                    val loaded = allItems.size
+                    main.post {
+                        if (isAdded && generation == loadGeneration && view != null) {
+                            showStatus("正在加载完整评论列表… 已获取 $loaded 条", false)
+                        }
+                    }
+                }
+                if (more) throw java.io.IOException("评论数量超过线程化加载安全上限（$MAX_THREAD_PAGES 页）")
+            } catch (t: Throwable) {
+                failure = t
+            }
+            main.post {
+                if (!isAdded || generation != loadGeneration || view == null) return@post
+                replies.clear()
+                replies.addAll(allItems)
+                totalCount = count
+                nextReplyOffset = offset
+                hasMore = more
+                threadLoading = false
+                loading = false
+                swipe.isRefreshing = false
+                if (failure == null) {
+                    errorMessage = null
+                    enterThreadMode()
+                } else {
+                    threadMode = false
+                    threadRoots = emptyList()
+                    errorMessage = "线程化加载未完成：${failure?.message ?: "未知错误"}"
+                    updateThreadModeUi()
+                    renderReplies()
+                }
+            }
+        }
+    }
+
+    private fun toggleThreadCollapse(replyId: Long) {
+        if (!threadMode || replyId <= 0L) return
+        if (!collapsedThreadIds.add(replyId)) collapsedThreadIds.remove(replyId)
+        val previousY = scroll.scrollY
+        renderReplies()
+        scroll.post { scroll.scrollTo(0, previousY) }
+    }
+
+    private fun buildThreadTree(): List<ThreadNode> {
+        val nodes = LinkedHashMap<Long, ThreadNode>()
+        replies.forEach { item ->
+            if (item.id > 0L && !nodes.containsKey(item.id)) {
+                nodes[item.id] = ThreadNode(item)
+            }
+        }
+        val missingParents = replies.asSequence()
+            .map { it.parentId }
+            .filter { it > 0L && it != rootId && !nodes.containsKey(it) }
+            .toSet()
+        missingParents.forEach { missingId ->
+            nodes[missingId] = ThreadNode(
+                CommentReplyItem(
+                    id = missingId,
+                    parentId = rootId,
+                    rootId = rootId,
+                    username = "已删除或不可见的回复",
+                    avatar = "",
+                    message = "此回复的上级评论暂不可见",
+                    likeCount = 0L,
+                    publishTime = 0L,
+                    mid = 0L,
+                    isUp = false,
+                    dialogId = missingId,
+                    isPlaceholder = true,
+                ),
+            )
+        }
+
+        val roots = ArrayList<ThreadNode>()
+        fun createsCycle(node: ThreadNode, parent: ThreadNode): Boolean {
+            var current: ThreadNode? = parent
+            var hops = 0
+            while (current != null && hops++ < MAX_THREAD_DEPTH) {
+                if (current === node) return true
+                current = nodes[current.item.parentId]
+            }
+            return current != null
+        }
+        nodes.values.forEach { node ->
+            val parentId = node.item.parentId
+            val parent = nodes[parentId]
+            if (parentId <= 0L || parentId == rootId || parent == null ||
+                parent === node || createsCycle(node, parent)
+            ) {
+                roots.add(node)
+            } else {
+                parent.children.add(node)
+            }
+        }
+        val order = compareBy<ThreadNode> { it.item.publishTime }.thenBy { it.item.id }
+        val sortedVisited = HashSet<Long>()
+        fun sortChildren(node: ThreadNode) {
+            if (!sortedVisited.add(node.item.id)) return
+            node.children.sortWith(order)
+            node.children.forEach(::sortChildren)
+        }
+        roots.sortWith(order)
+        roots.forEach(::sortChildren)
+        return roots
+    }
+
+    private fun threadDisplayRows(): List<ThreadDisplayRow> {
+        val rows = ArrayList<ThreadDisplayRow>()
+        val visited = HashSet<Long>()
+        fun countDescendants(node: ThreadNode, path: MutableSet<Long>): Int {
+            if (!path.add(node.item.id)) return 0
+            var count = 0
+            node.children.forEach { child ->
+                count += 1 + countDescendants(child, path)
+            }
+            path.remove(node.item.id)
+            return count
+        }
+        fun append(node: ThreadNode, depth: Int) {
+            if (!visited.add(node.item.id)) return
+            val count = countDescendants(node, HashSet())
+            val collapsed = node.item.id in collapsedThreadIds
+            rows.add(ThreadDisplayRow(node.item, depth, count, collapsed))
+            if (!collapsed && depth < MAX_THREAD_DEPTH) {
+                node.children.forEach { append(it, depth + 1) }
+            }
+        }
+        threadRoots.forEach { append(it, 0) }
+        return rows
+    }
+
     private fun toggleReplySort() {
-        if (dialogueMode || loading) return
+        if (dialogueMode || loading || threadLoading) return
         sortMode = if (sortMode == 3) 2 else 3
         sortTypeViews.forEach { it.text = if (sortMode == 3) "按热度排序" else "按时间排序" }
+        threadMode = false
+        threadRoots = emptyList()
+        collapsedThreadIds.clear()
+        updateThreadModeUi()
         loadReplies(true)
     }
 
     private fun loadReplies(refresh: Boolean) {
-        if (!::swipe.isInitialized || loading || (!refresh && !hasMore)) return
+        if (!::swipe.isInitialized || loading || threadLoading || (!refresh && !hasMore)) return
         loading = true
         errorMessage = null
         if (refresh) {
@@ -554,6 +836,10 @@ class VideoReplyBottomSheet : Fragment() {
             hasMore = true
             totalCount = rootReplyCount
             targetJumpDone = false
+            threadMode = false
+            threadRoots = emptyList()
+            collapsedThreadIds.clear()
+            updateThreadModeUi()
         }
         val requestedOffset = if (refresh) null else nextReplyOffset
         val requestedTargetId = if (refresh && !dialogueMode) initialReplyId else 0L
@@ -778,6 +1064,8 @@ class VideoReplyBottomSheet : Fragment() {
         private const val ARG_INITIAL_REPLY_ID = "initial_reply_id"
         private const val ARG_DIALOG_ID = "dialog_id"
         private const val NESTED_DIALOG_TAG = "video_reply_dialog_sheet"
+        private const val MAX_THREAD_PAGES = 200
+        private const val MAX_THREAD_DEPTH = 128
 
         fun newInstance(
             aid: Long,
