@@ -748,9 +748,8 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
 
   // Match the original player layout: the progress indicator is a sibling of
   // the control overlay, so it keeps updating after the controls fade out.
-  // Read MPV's live properties here rather than polling PlayerState, which is
-  // only a cached snapshot. The normal position stream remains the primary
-  // source while controls are visible.
+  // Sample MPV's live properties while hidden as a fallback to the normal
+  // event-driven position stream; both paths feed the same progress state.
   void _syncHiddenProgressRefresh() {
     final shouldRefresh = mounted &&
         !_hostDisposed &&
@@ -783,7 +782,17 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
           final durationText = player.getProperty('duration');
           final positionSeconds = double.tryParse(positionText);
           final durationSeconds = double.tryParse(durationText);
-          if (positionSeconds == null || !positionSeconds.isFinite) return;
+          _hiddenProgressSampleCount++;
+          final shouldLogSample = _hiddenProgressSampleCount % 20 == 0;
+          if (positionSeconds == null || !positionSeconds.isFinite) {
+            if (shouldLogSample) {
+              _logDiagnostic(
+                'HIDDEN_PROGRESS invalid MPV properties '
+                'time-pos="$positionText" duration="$durationText"'
+              );
+            }
+            return;
+          }
 
           final rawPosition = (positionSeconds * 1000).round();
           final nextPosition = rawPosition < 0 ? 0 : rawPosition;
@@ -799,8 +808,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
             });
           }
 
-          _hiddenProgressSampleCount++;
-          if (_hiddenProgressSampleCount % 20 == 0) {
+          if (shouldLogSample) {
             final fraction = nextDuration > 0
                 ? (nextPosition / nextDuration).clamp(0.0, 1.0)
                 : 0.0;
