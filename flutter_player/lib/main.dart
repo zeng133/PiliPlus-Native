@@ -246,9 +246,9 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         if (value) {
           _error = null;
           _hideControlsSoon();
-        } else {
-          _showControls();
         }
+        // The original player does not reveal controls on pause. Its hidden
+        // progress behavior depends on showControls, not on playing/paused.
         _syncHiddenProgressRefresh();
         _publishState(force: true);
       }));

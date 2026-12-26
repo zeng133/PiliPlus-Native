@@ -5,6 +5,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.media.AudioManager
+import android.view.Gravity
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -131,8 +132,14 @@ class FlutterPlaybackView @JvmOverloads constructor(
             maxLanes = playerSettings.danmakuMaxLanes,
         )
         addView(fragmentContainer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        // Keep the hidden progress strip above the Flutter texture composition.
-        addView(hiddenProgressOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        // The source player positions the indicator at the bottom edge of its
+        // video Stack (Positioned(bottom: -2.2)). Keep this as a narrow native
+        // sibling at the bottom, rather than centering a full-height overlay.
+        val progressOverlayHeight = (3f * resources.displayMetrics.density).toInt().coerceAtLeast(2)
+        addView(
+            hiddenProgressOverlay,
+            LayoutParams(LayoutParams.MATCH_PARENT, progressOverlayHeight, Gravity.BOTTOM),
+        )
     }
 
     /**
@@ -352,10 +359,12 @@ class FlutterPlaybackView @JvmOverloads constructor(
                 val controlsVisible = args["controlsVisible"] as? Boolean ?: true
                 val rate = (args["playbackRate"] as? Number)?.toFloat() ?: 1.0f
                 danmakuOverlay.setPlaybackState(position, !paused && !buffering, rate)
+                // Matches BtmProgressBehavior.alwaysShow: it is shown while
+                // controls are hidden, including while paused or buffering.
                 hiddenProgressOverlay.update(
                     positionMs = position,
                     durationMs = duration,
-                    visible = !controlsVisible && !paused && !buffering,
+                    visible = !controlsVisible,
                 )
                 listener?.onPlaybackState(paused, buffering, position, duration)
                 result.success(null)
