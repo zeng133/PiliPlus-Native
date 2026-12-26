@@ -1,7 +1,9 @@
 package com.zeng133.piliplus.nativeapp.nativeui
 
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
