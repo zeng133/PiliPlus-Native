@@ -80,6 +80,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
   Timer? _uiRefreshTimer;
   // Keep the thin progress line alive independently from the fading controls.
   Timer? _hiddenProgressTimer;
+  int _hiddenProgressSampleCount = 0;
   int _lastHostStatePublishMs = 0;
   int _lastUiRefreshMs = 0;
   static const int _hostStatePublishIntervalMs = 250;
@@ -745,9 +746,11 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     _hiddenProgressTimer = null;
   }
 
-  // The normal playback stream updates the whole Flutter player. When the
-  // controls fade out, poll MPV's current state separately so the minimal
-  // bottom progress line is not coupled to the controls' animation/rebuilds.
+  // Match the original player layout: the progress indicator is a sibling of
+  // the control overlay, so it keeps updating after the controls fade out.
+  // Read MPV's live properties here rather than polling PlayerState, which is
+  // only a cached snapshot. The normal position stream remains the primary
+  // source while controls are visible.
   void _syncHiddenProgressRefresh() {
     final shouldRefresh = mounted &&
         !_hostDisposed &&
@@ -761,27 +764,55 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     }
     if (_hiddenProgressTimer != null) return;
 
+    _hiddenProgressSampleCount = 0;
     _hiddenProgressTimer = Timer.periodic(
-      const Duration(milliseconds: 100),
+      const Duration(milliseconds: 250),
       (_) {
         if (!mounted || _hostDisposed || _controlsVisible || !_playing || _buffering) {
           _stopHiddenProgressRefresh();
           return;
         }
-        final state = _player?.state;
-        if (state == null) {
+        final player = _player;
+        if (player == null) {
           _stopHiddenProgressRefresh();
           return;
         }
-        final stateDuration = state.duration.inMilliseconds;
-        final nextDuration = stateDuration > 0 ? stateDuration : _durationMs;
-        final statePosition = state.position.inMilliseconds;
-        final nextPosition = statePosition < 0 ? 0 : statePosition;
-        if (nextPosition != _positionMs || nextDuration != _durationMs) {
-          setState(() {
-            if (!_seeking) _positionMs = nextPosition;
-            _durationMs = nextDuration;
-          });
+
+        try {
+          final positionText = player.getProperty('time-pos');
+          final durationText = player.getProperty('duration');
+          final positionSeconds = double.tryParse(positionText);
+          final durationSeconds = double.tryParse(durationText);
+          if (positionSeconds == null || !positionSeconds.isFinite) return;
+
+          final rawPosition = (positionSeconds * 1000).round();
+          final nextPosition = rawPosition < 0 ? 0 : rawPosition;
+          final rawDuration = durationSeconds == null || !durationSeconds.isFinite
+              ? 0
+              : (durationSeconds * 1000).round();
+          final nextDuration = rawDuration > 0 ? rawDuration : _durationMs;
+
+          if (nextPosition != _positionMs || nextDuration != _durationMs) {
+            setState(() {
+              if (!_seeking) _positionMs = nextPosition;
+              _durationMs = nextDuration;
+            });
+          }
+
+          _hiddenProgressSampleCount++;
+          if (_hiddenProgressSampleCount % 20 == 0) {
+            final fraction = nextDuration > 0
+                ? (nextPosition / nextDuration).clamp(0.0, 1.0)
+                : 0.0;
+            _logDiagnostic(
+              'HIDDEN_PROGRESS mpvTimePos=$positionText mpvDuration=$durationText '
+              'positionMs=$nextPosition durationMs=$nextDuration '
+              'fraction=${fraction.toStringAsFixed(4)} seeking=$_seeking'
+            );
+          }
+        } catch (error) {
+          _logDiagnostic('HIDDEN_PROGRESS property read failed: $error');
+          _stopHiddenProgressRefresh();
         }
       },
     );
