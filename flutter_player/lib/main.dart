@@ -264,7 +264,10 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         _publishState(force: true);
       }));
       _subscriptions.add(player.stream.position.listen((value) {
-        if (!_seeking) _positionMs = value.inMilliseconds;
+        if (!_seeking) _positionMs = value.inMilliseconds.clamp(0, 1 << 62);
+        // The hidden progress indicator is independent of the control overlay.
+        // Rebuild it directly from MPV's position events while controls are faded.
+        if (!_controlsVisible) _scheduleUiRefresh(force: true);
         if (value.inMilliseconds > 0 && _mpvErrorRecoveryTimer != null) {
           _logDiagnostic('MPV_ERROR recovered by playback progress positionMs=${value.inMilliseconds}');
           _mpvErrorRecoveryTimer?.cancel();
@@ -274,7 +277,8 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
         _publishState();
       }));
       _subscriptions.add(player.stream.duration.listen((value) {
-        _durationMs = value.inMilliseconds;
+        _durationMs = value.inMilliseconds.clamp(0, 1 << 62);
+        if (!_controlsVisible) _scheduleUiRefresh(force: true);
         _publishState();
       }));
       _subscriptions.add(player.stream.error.listen((error) {
@@ -1308,19 +1312,32 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
 
   Widget _buildHiddenProgress() {
     if (_durationMs <= 0) return const SizedBox.shrink();
+    final progress = (_positionMs / _durationMs).clamp(0.0, 1.0);
     return Positioned(
       left: 0,
       right: 0,
       bottom: 0,
       child: IgnorePointer(
-        child: Container(
-          height: 3,
-          alignment: Alignment.centerLeft,
-          color: const Color(0x66ffffff),
-          child: FractionallySizedBox(
-            alignment: Alignment.centerLeft,
-            widthFactor: (_positionMs / _durationMs).clamp(0.0, 1.0),
-            child: const ColoredBox(color: Color(0xff8dd5b7)),
+        child: SizedBox(
+          height: 2,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final playedWidth = constraints.maxWidth * progress;
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  const ColoredBox(color: Color(0x44ffffff)),
+                  if (playedWidth > 0)
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: SizedBox(
+                        width: playedWidth,
+                        child: const ColoredBox(color: Color(0xff8dd5b7)),
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
         ),
       ),
