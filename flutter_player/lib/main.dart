@@ -692,6 +692,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
       'buffering': _buffering,
       'positionMs': _positionMs,
       'durationMs': _durationMs,
+      'controlsVisible': _controlsVisible,
       'playbackRate': _player?.state.rate ?? _playbackRate,
     });
   }
@@ -831,7 +832,10 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     _stopHiddenProgressRefresh();
     if (!_controlsVisible) {
       _controlsVisible = true;
-      if (mounted) setState(() {});
+      if (mounted) {
+        setState(() {});
+        _publishState(force: true);
+      }
     }
   }
 
@@ -840,6 +844,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     _hideControlsTimer = Timer(const Duration(seconds: 4), () {
       if (!mounted || !_playing) return;
       setState(() => _controlsVisible = false);
+      _publishState(force: true);
       _syncHiddenProgressRefresh();
     });
   }
@@ -848,6 +853,7 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
     if (_controlsVisible) {
       _hideControlsTimer?.cancel();
       setState(() => _controlsVisible = false);
+      _publishState(force: true);
       _syncHiddenProgressRefresh();
     } else {
       _showControls();
@@ -1530,7 +1536,6 @@ class _NativePlayerAppState extends State<_NativePlayerApp> {
               ),
             _buildHeaderControls(),
             _buildBottomControls(),
-            if (!_controlsVisible) _buildHiddenProgress(),
             if (!_ready)
               const Center(child: CircularProgressIndicator(strokeWidth: 2.4)),
           ],

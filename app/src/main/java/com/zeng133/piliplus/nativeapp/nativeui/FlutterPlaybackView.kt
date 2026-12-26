@@ -81,6 +81,7 @@ class FlutterPlaybackView @JvmOverloads constructor(
         setBackgroundColor(Color.BLACK)
     }
     private val danmakuOverlay = DanmakuOverlayView(context)
+    private val hiddenProgressOverlay = HiddenProgressOverlayView(context)
     private var engine: FlutterEngine? = null
     private var channel: MethodChannel? = null
     private var commandChannel: MethodChannel? = null
@@ -128,6 +129,8 @@ class FlutterPlaybackView @JvmOverloads constructor(
             maxLanes = playerSettings.danmakuMaxLanes,
         )
         addView(fragmentContainer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        // Keep the hidden progress strip above the Flutter texture composition.
+        addView(hiddenProgressOverlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
     /**
@@ -344,8 +347,14 @@ class FlutterPlaybackView @JvmOverloads constructor(
                 val buffering = args["buffering"] as? Boolean ?: false
                 val position = (args["positionMs"] as? Number)?.toLong() ?: 0L
                 val duration = (args["durationMs"] as? Number)?.toLong() ?: 0L
+                val controlsVisible = args["controlsVisible"] as? Boolean ?: true
                 val rate = (args["playbackRate"] as? Number)?.toFloat() ?: 1.0f
                 danmakuOverlay.setPlaybackState(position, !paused && !buffering, rate)
+                hiddenProgressOverlay.update(
+                    positionMs = position,
+                    durationMs = duration,
+                    visible = !controlsVisible && !paused && !buffering,
+                )
                 listener?.onPlaybackState(paused, buffering, position, duration)
                 result.success(null)
             }
@@ -658,6 +667,43 @@ class FlutterPlaybackView @JvmOverloads constructor(
         channel = null
         fragment = null
         tracks.clear()
+    }
+
+    private class HiddenProgressOverlayView(context: Context) : View(context) {
+        private val density = resources.displayMetrics.density
+        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66ffffff }
+        private val playedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xff8dd5b7.toInt() }
+        private var positionMs = 0L
+        private var durationMs = 0L
+
+        init {
+            isClickable = false
+            isFocusable = false
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+            visibility = GONE
+        }
+
+        fun update(positionMs: Long, durationMs: Long, visible: Boolean) {
+            this.positionMs = positionMs.coerceAtLeast(0L)
+            this.durationMs = durationMs.coerceAtLeast(0L)
+            val next = if (visible && this.durationMs > 0L) VISIBLE else GONE
+            if (visibility != next) visibility = next
+            if (next == VISIBLE) invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val lineHeight = (1f * density).coerceAtLeast(1f)
+            val top = (height - lineHeight) / 2f
+            canvas.drawRect(0f, top, width.toFloat(), top + lineHeight, trackPaint)
+            val fraction = if (durationMs > 0L) {
+                (positionMs.toDouble() / durationMs.toDouble()).coerceIn(0.0, 1.0)
+            } else 0.0
+            val playedWidth = width * fraction.toFloat()
+            if (playedWidth > 0f) {
+                canvas.drawRect(0f, top, playedWidth, top + lineHeight, playedPaint)
+            }
+        }
     }
 
     companion object {
