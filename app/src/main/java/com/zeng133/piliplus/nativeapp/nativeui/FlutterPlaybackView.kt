@@ -140,6 +140,10 @@ class FlutterPlaybackView @JvmOverloads constructor(
             hiddenProgressOverlay,
             LayoutParams(LayoutParams.MATCH_PARENT, progressOverlayHeight, Gravity.BOTTOM),
         )
+        // Nudge the stroke by half a dp toward the player edge. The parent
+        // clips children, so the visible strip reaches the exact bottom pixel
+        // without painting over the tab bar below it.
+        hiddenProgressOverlay.translationY = 0.5f * resources.displayMetrics.density
     }
 
     /**
