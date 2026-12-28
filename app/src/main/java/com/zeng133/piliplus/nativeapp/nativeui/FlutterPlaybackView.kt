@@ -705,8 +705,11 @@ class FlutterPlaybackView @JvmOverloads constructor(
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             val lineHeight = (1f * density).coerceAtLeast(1f)
-            val top = (height - lineHeight) / 2f
-            canvas.drawRect(0f, top, width.toFloat(), top + lineHeight, trackPaint)
+            // The original Flutter ProgressBar is bottom-aligned in its
+            // Stack. Do not center the stroke inside this 3dp host: its lower
+            // edge must meet the player container's bottom edge.
+            val top = (height - lineHeight).coerceAtLeast(0f)
+            canvas.drawRect(0f, top, width.toFloat(), height.toFloat(), trackPaint)
             val fraction = if (durationMs > 0L) {
                 (positionMs.toDouble() / durationMs.toDouble()).coerceIn(0.0, 1.0)
             } else 0.0
