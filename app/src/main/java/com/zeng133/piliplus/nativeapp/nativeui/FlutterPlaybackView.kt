@@ -132,18 +132,17 @@ class FlutterPlaybackView @JvmOverloads constructor(
             maxLanes = playerSettings.danmakuMaxLanes,
         )
         addView(fragmentContainer, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        // The source player positions the indicator at the bottom edge of its
-        // video Stack (Positioned(bottom: -2.2)). Keep this as a narrow native
-        // sibling at the bottom, rather than centering a full-height overlay.
-        val progressOverlayHeight = (3f * resources.displayMetrics.density).toInt().coerceAtLeast(2)
+        // Match the original ProgressBar geometry:
+        // max(2 * thumbRadius, barHeight) = max(5dp, 3.5dp) = 5dp,
+        // with Positioned(bottom: -2.2) and the player Stack clipping overflow.
+        val density = resources.displayMetrics.density
+        val progressOverlayHeight = (5f * density + 0.5f).toInt().coerceAtLeast(5)
         addView(
             hiddenProgressOverlay,
-            LayoutParams(LayoutParams.MATCH_PARENT, progressOverlayHeight, Gravity.BOTTOM),
+            LayoutParams(LayoutParams.MATCH_PARENT, progressOverlayHeight, Gravity.BOTTOM).apply {
+                bottomMargin = -((2.2f * density + 0.5f).toInt())
+            },
         )
-        // Nudge the stroke by half a dp toward the player edge. The parent
-        // clips children, so the visible strip reaches the exact bottom pixel
-        // without painting over the tab bar below it.
-        hiddenProgressOverlay.translationY = 0.5f * resources.displayMetrics.density
     }
 
     /**
@@ -686,8 +685,19 @@ class FlutterPlaybackView @JvmOverloads constructor(
 
     private class HiddenProgressOverlayView(context: Context) : View(context) {
         private val density = resources.displayMetrics.density
-        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66ffffff }
-        private val playedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xff8dd5b7.toInt() }
+        private val barStrokeWidth = 3.5f * density
+        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x33ffffff
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = barStrokeWidth
+        }
+        private val playedPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xff8dd5b7.toInt()
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = barStrokeWidth
+        }
         private var positionMs = 0L
         private var durationMs = 0L
 
@@ -708,18 +718,22 @@ class FlutterPlaybackView @JvmOverloads constructor(
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            val lineHeight = (1f * density).coerceAtLeast(1f)
-            // The original Flutter ProgressBar is bottom-aligned in its
-            // Stack. Do not center the stroke inside this 3dp host: its lower
-            // edge must meet the player container's bottom edge.
-            val top = (height - lineHeight).coerceAtLeast(0f)
-            canvas.drawRect(0f, top, width.toFloat(), height.toFloat(), trackPaint)
+            // The original ProgressBar paints a 3.5dp round-capped stroke
+            // inside a 5dp-high widget. The parent clips its 2.2dp overflow,
+            // leaving the same bottom-edge alignment as Positioned(bottom:-2.2).
+            val centerY = height / 2f
+            val capRadius = barStrokeWidth / 2f
+            val startX = capRadius
+            val endX = (width - capRadius).coerceAtLeast(startX)
+            canvas.drawLine(startX, centerY, endX, centerY, trackPaint)
             val fraction = if (durationMs > 0L) {
                 (positionMs.toDouble() / durationMs.toDouble()).coerceIn(0.0, 1.0)
-            } else 0.0
-            val playedWidth = width * fraction.toFloat()
-            if (playedWidth > 0f) {
-                canvas.drawRect(0f, top, playedWidth, top + lineHeight, playedPaint)
+            } else {
+                0.0
+            }
+            val progressX = startX + (endX - startX) * fraction.toFloat()
+            if (fraction > 0.0) {
+                canvas.drawLine(startX, centerY, progressX, centerY, playedPaint)
             }
         }
     }
