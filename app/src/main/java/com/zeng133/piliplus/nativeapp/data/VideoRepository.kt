@@ -43,6 +43,23 @@ class VideoRepository(private val http: BiliHttpClient) {
         val stat = data.optJSONObject("stat") ?: JSONObject()
         val pagesJson = data.optJSONArray("pages")
         val pages = ArrayList<VideoPage>()
+        val descriptionJson = data.optJSONArray("desc_v2")
+        val descriptionSegments = buildList {
+            if (descriptionJson != null) {
+                for (index in 0 until descriptionJson.length()) {
+                    val segment = descriptionJson.optJSONObject(index) ?: continue
+                    val rawText = segment.optString("raw_text", segment.optString("rawText"))
+                    if (rawText.isEmpty()) continue
+                    add(
+                        VideoDescriptionSegment(
+                            type = segment.optInt("type", 1),
+                            rawText = rawText,
+                            bizId = segment.optLong("biz_id", segment.optLong("bizId")),
+                        )
+                    )
+                }
+            }
+        }
         if (pagesJson != null) {
             for (i in 0 until pagesJson.length()) {
                 val page = pagesJson.optJSONObject(i) ?: continue
@@ -82,6 +99,7 @@ class VideoRepository(private val http: BiliHttpClient) {
             isSteinGate = data.optJSONObject("rights")?.optInt("is_stein_gate") == 1,
             isUpowerExclusive = data.optBoolean("is_upower_exclusive"),
             noReprint = data.optJSONObject("rights")?.optInt("no_reprint") == 1,
+            descriptionSegments = descriptionSegments,
         )
     }
 

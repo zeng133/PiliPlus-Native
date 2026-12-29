@@ -32,6 +32,9 @@ import android.os.Looper
 import android.os.SystemClock
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.TextPaint
+import android.text.method.LinkMovementMethod
+import android.text.style.ClickableSpan
 import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.View
@@ -143,6 +146,10 @@ class VideoDetailActivity : FragmentActivity() {
     private var loadingStreamCid = 0L
     private var activeStreamCid = 0L
     private var introExpanded = false
+    private val descriptionLinkRegex = Regex(
+        """https?://[^\s<>]+|(?<![A-Za-z0-9])av\d+|(?<![A-Za-z0-9])BV[0-9A-Za-z]{10}|(?<!\d)(?:\d{1,2}[:：])?\d{1,2}[:：]\d{2}(?!\d)""",
+        RegexOption.IGNORE_CASE,
+    )
     private var requestGeneration = 0
     private var finishingPage = false
     private var fullscreen = false
@@ -801,7 +808,12 @@ class VideoDetailActivity : FragmentActivity() {
         ids.addView(aidText)
         detailExtras.addView(ids, margin(top = 8))
 
-        introView = label(video.description.ifBlank { "暂无简介" }, 13f, false)
+        introView = label("暂无简介", 13f, false).apply {
+            text = buildVideoDescription(video)
+            movementMethod = LinkMovementMethod.getInstance()
+            linksClickable = true
+            highlightColor = Color.TRANSPARENT
+        }
         detailExtras.addView(introView, margin(top = 7))
         tagsContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -922,6 +934,120 @@ class VideoDetailActivity : FragmentActivity() {
         renderCommentsSection(video)
         updateActionViews(video)
         if (relatedLoadedAid == video.aid && relatedVideos.isNotEmpty()) renderRelatedVideos(video)
+    }
+
+    private fun buildVideoDescription(video: VideoDetail): SpannableStringBuilder {
+        val result = SpannableStringBuilder()
+        val segments = video.descriptionSegments
+        if (segments.isEmpty()) {
+            appendLinkifiedDescription(result, video.description)
+        } else {
+            segments.forEach { segment ->
+                when (segment.type) {
+                    // desc_v2 type 2 is an @mention; bizId is the target MID.
+                    2 -> {
+                        val mention = "@${segment.rawText}"
+                        val start = result.length
+                        result.append(mention)
+                        if (segment.bizId > 0L) {
+                            result.setSpan(
+                                object : ClickableSpan() {
+                                    override fun onClick(widget: View) {
+                                        openDescriptionMember(segment.bizId)
+                                    }
+                                    override fun updateDrawState(ds: TextPaint) {
+                                        ds.color = 0xff00a1d6.toInt()
+                                        ds.isUnderlineText = false
+                                    }
+                                },
+                                start,
+                                result.length,
+                                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                            )
+                        }
+                    }
+                    else -> appendLinkifiedDescription(result, segment.rawText)
+                }
+            }
+        }
+        if (result.isEmpty()) result.append("暂无简介")
+        return result
+    }
+
+    private fun appendLinkifiedDescription(target: SpannableStringBuilder, text: String) {
+        var cursor = 0
+        for (match in descriptionLinkRegex.findAll(text)) {
+            val startInText = match.range.first
+            if (startInText < cursor) continue
+            target.append(text.substring(cursor, startInText))
+            val raw = match.value
+            val link = raw.trimEnd('.', ',', '!', '?', ';', ':', '，', '。', '！', '？', '；', '、', '）', ')', '】', ']')
+            val spanStart = target.length
+            target.append(raw)
+            val spanEnd = spanStart + link.length
+            if (spanEnd > spanStart) {
+                target.setSpan(
+                    object : ClickableSpan() {
+                        override fun onClick(widget: View) {
+                            openDescriptionLink(link)
+                        }
+                        override fun updateDrawState(ds: TextPaint) {
+                            ds.color = 0xff00a1d6.toInt()
+                            ds.isUnderlineText = false
+                        }
+                    },
+                    spanStart,
+                    spanEnd,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
+            }
+            cursor = match.range.last + 1
+        }
+        if (cursor < text.length) target.append(text.substring(cursor))
+    }
+
+    private fun openDescriptionLink(value: String) {
+        when {
+            value.startsWith("http://", true) || value.startsWith("https://", true) ->
+                openExternalDescriptionUrl(value)
+            value.startsWith("BV", true) -> {
+                runCatching {
+                    startActivity(
+                        Intent(this, VideoDetailActivity::class.java)
+                            .putExtra("bvid", value)
+                    )
+                }.onFailure { toast("无法打开视频：${it.message}") }
+            }
+            value.startsWith("av", true) ->
+                openExternalDescriptionUrl("https://www.bilibili.com/video/$value")
+            else -> parseDescriptionTimestamp(value)?.let { seconds ->
+                playerView.seekTo(seconds * 1000L)
+                toast("已跳转至 ${formatDuration(seconds.toInt())}")
+            }
+        }
+    }
+
+    private fun openDescriptionMember(mid: Long) {
+        openExternalDescriptionUrl("https://space.bilibili.com/$mid")
+    }
+
+    private fun openExternalDescriptionUrl(value: String) {
+        runCatching {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(value)))
+        }.onFailure { toast("没有可用应用打开此链接") }
+    }
+
+    private fun parseDescriptionTimestamp(value: String): Long? {
+        val parts = value.replace('：', ':').split(':')
+        if (parts.size !in 2..3) return null
+        val numbers = parts.map { it.toLongOrNull() ?: return null }
+        if (numbers.last() !in 0L..59L) return null
+        if (numbers.size == 3 && numbers[1] !in 0L..59L) return null
+        return if (numbers.size == 2) {
+            numbers[0] * 60L + numbers[1]
+        } else {
+            numbers[0] * 3600L + numbers[1] * 60L + numbers[2]
+        }
     }
 
     private fun toggleIntroExpanded() {

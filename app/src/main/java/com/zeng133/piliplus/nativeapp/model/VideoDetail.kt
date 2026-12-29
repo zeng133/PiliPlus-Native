@@ -1,5 +1,11 @@
 package com.zeng133.piliplus.nativeapp.model
 
+data class VideoDescriptionSegment(
+    val type: Int,
+    val rawText: String,
+    val bizId: Long = 0L,
+)
+
 data class VideoDetail(
     val aid: Long,
     val bvid: String,
@@ -24,6 +30,7 @@ data class VideoDetail(
     val isSteinGate: Boolean = false,
     val isUpowerExclusive: Boolean = false,
     val noReprint: Boolean = false,
+    val descriptionSegments: List<VideoDescriptionSegment> = emptyList(),
 )
 
 data class VideoPage(
