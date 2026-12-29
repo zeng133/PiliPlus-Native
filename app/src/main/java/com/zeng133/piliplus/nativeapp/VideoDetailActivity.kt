@@ -8,9 +8,11 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.doOnLayout
 import androidx.core.widget.NestedScrollView
 import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.appbar.AppBarLayout
 import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.tabs.TabLayout
 import com.google.android.material.tabs.TabLayoutMediator
 import android.app.AlertDialog
@@ -928,6 +930,19 @@ class VideoDetailActivity : FragmentActivity() {
                 })
             }
             horizontal.addView(row)
+            // Match the original PagePanel: keep the current P centered in the
+            // horizontal strip when the detail is first rendered or a P changes.
+            horizontal.post {
+                val selectedIndex = video.pages.indexOfFirst { it.cid == selectedCid }
+                val selectedView = row.getChildAt(selectedIndex)
+                if (selectedView != null && horizontal.width > 0) {
+                    val targetCenter = selectedView.left + selectedView.width / 2
+                    horizontal.smoothScrollTo(
+                        (targetCenter - horizontal.width / 2).coerceAtLeast(0),
+                        0,
+                    )
+                }
+            }
             content.addView(horizontal, margin(bottom = 7))
         }
 
@@ -1551,20 +1566,151 @@ class VideoDetailActivity : FragmentActivity() {
     }
 
     private fun showAllParts(video: VideoDetail) {
+        if (video.pages.isEmpty()) return
         val selectedIndex = video.pages.indexOfFirst { it.cid == selectedCid }.coerceAtLeast(0)
-        AlertDialog.Builder(this)
-            .setTitle("视频选集")
-            .setSingleChoiceItems(
-                video.pages.mapIndexed { index, page ->
-                    "P${page.page}  ${page.title}  ${formatDuration(page.durationSeconds)}"
-                }.toTypedArray(),
-                selectedIndex,
-            ) { dialog, which ->
-                dialog.dismiss()
-                selectPart(video, video.pages[which].cid)
+        val dialog = BottomSheetDialog(this)
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bgColor())
+            setPadding(dp(16), dp(10), dp(16), dp(12))
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        titleColumn.addView(label("视频选集", 16f, true))
+        titleColumn.addView(
+            label("共 ${video.pages.size} P · 当前 P${video.pages[selectedIndex].page}", 11f, false, secondaryColor())
+                .apply { setPadding(0, dp(3), 0, 0) }
+        )
+        header.addView(titleColumn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(label("跳至当前", 12f, false, 0xff00a1d6.toInt()).apply {
+            setPadding(dp(10), dp(8), dp(2), dp(8))
+            setOnClickListener {
+                (header.getTag() as? RecyclerView)?.smoothScrollToPosition(selectedIndex)
             }
-            .setNegativeButton("取消", null)
-            .show()
+        })
+        sheet.addView(header, LinearLayout.LayoutParams(-1, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(10)
+        })
+        val divider = View(this).apply { setBackgroundColor(if (isNight()) 0xff454545.toInt() else 0xffe5e5e5.toInt()) }
+        sheet.addView(divider, LinearLayout.LayoutParams(-1, dp(1)))
+        val list = RecyclerView(this).apply {
+            layoutManager = LinearLayoutManager(this@VideoDetailActivity)
+            overScrollMode = View.OVER_SCROLL_NEVER
+            itemAnimator = null
+            setHasFixedSize(true)
+            adapter = object : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
+                override fun getItemCount(): Int = video.pages.size
+
+                override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+                    val row = LinearLayout(parent.context).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(dp(8), dp(7), dp(8), dp(7))
+                        isClickable = true
+                        isFocusable = true
+                        background = selectableItemBackgroundBorderless()
+                    }
+                    return object : RecyclerView.ViewHolder(row) {}
+                }
+
+                override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+                    val page = video.pages[position]
+                    val selected = page.cid == selectedCid
+                    val row = holder.itemView as LinearLayout
+                    row.removeAllViews()
+                    row.background = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = dp(8).toFloat()
+                        setColor(
+                            if (selected) {
+                                if (isNight()) 0xff173b4a.toInt() else 0xffe5f7fc.toInt()
+                            } else Color.TRANSPARENT
+                        )
+                    }
+                    val coverFrame = FrameLayout(this@VideoDetailActivity).apply {
+                        background = android.graphics.drawable.GradientDrawable().apply {
+                            cornerRadius = dp(6).toFloat()
+                            setColor(cardColor())
+                        }
+                        clipToOutline = true
+                    }
+                    val cover = ImageView(this@VideoDetailActivity).apply {
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                    }
+                    coverFrame.addView(cover, FrameLayout.LayoutParams(-1, -1))
+                    if (page.firstFrame.isNotBlank()) {
+                        NativeImageLoader.get(this@VideoDetailActivity).load(page.firstFrame, cover, dp(112))
+                    }
+                    val number = TextView(this@VideoDetailActivity).apply {
+                        text = page.page.toString()
+                        textSize = 10f
+                        gravity = Gravity.CENTER
+                        setTextColor(Color.WHITE)
+                        setPadding(dp(4), dp(1), dp(4), dp(1))
+                        background = android.graphics.drawable.GradientDrawable().apply {
+                            cornerRadius = dp(4).toFloat()
+                            setColor(0xaa000000.toInt())
+                        }
+                    }
+                    coverFrame.addView(number, FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.TOP or Gravity.END,
+                    ).apply { setMargins(0, dp(4), dp(4), 0) })
+                    row.addView(coverFrame, LinearLayout.LayoutParams(dp(112), dp(68)).apply {
+                        marginEnd = dp(11)
+                    })
+                    val details = LinearLayout(this@VideoDetailActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        gravity = Gravity.CENTER_VERTICAL
+                    }
+                    details.addView(label(
+                        page.title.ifBlank { "P${page.page}" },
+                        13f,
+                        selected,
+                        if (selected) 0xff00a1d6.toInt() else textColor(),
+                    ).apply {
+                        maxLines = 2
+                        ellipsize = android.text.TextUtils.TruncateAt.END
+                    })
+                    details.addView(label(
+                        "P${page.page} · ${formatDuration(page.durationSeconds)}",
+                        11f,
+                        false,
+                        secondaryColor(),
+                    ).apply { setPadding(0, dp(5), 0, 0) })
+                    row.addView(details, LinearLayout.LayoutParams(0, dp(68), 1f))
+                    if (selected) {
+                        row.addView(label("正在播放", 10f, true, 0xff00a1d6.toInt()).apply {
+                            setPadding(dp(5), 0, 0, 0)
+                        })
+                    }
+                    row.setOnClickListener {
+                        dialog.dismiss()
+                        if (!selected) selectPart(video, page.cid)
+                    }
+                }
+            }
+        }
+        header.setTag(list)
+        sheet.addView(list, LinearLayout.LayoutParams(-1, 0, 1f).apply {
+            topMargin = dp(8)
+        })
+        dialog.setContentView(sheet)
+        dialog.setOnShowListener {
+            val maxHeight = (resources.displayMetrics.heightPixels * 0.78f).toInt()
+            dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)?.let { bottom ->
+                bottom.layoutParams = bottom.layoutParams.apply { height = maxHeight }
+            }
+            dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+            dialog.behavior.skipCollapsed = true
+            list.scrollToPosition(selectedIndex)
+        }
+        dialog.show()
     }
 
     private fun showDanmakuComposer() {
