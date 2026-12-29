@@ -930,9 +930,10 @@ class VideoDetailActivity : FragmentActivity() {
                 })
             }
             horizontal.addView(row)
-            // Match the original PagePanel: keep the current P centered in the
-            // horizontal strip when the detail is first rendered or a P changes.
-            horizontal.post {
+            content.addView(horizontal, margin(bottom = 7))
+            // Match the original PagePanel: wait until the strip has a measured
+            // viewport, then center the currently selected P in that viewport.
+            horizontal.doOnLayout {
                 val selectedIndex = video.pages.indexOfFirst { it.cid == selectedCid }
                 val selectedView = row.getChildAt(selectedIndex)
                 if (selectedView != null && horizontal.width > 0) {
@@ -943,7 +944,6 @@ class VideoDetailActivity : FragmentActivity() {
                     )
                 }
             }
-            content.addView(horizontal, margin(bottom = 7))
         }
 
         renderCommentsSection(video)
@@ -1642,8 +1642,9 @@ class VideoDetailActivity : FragmentActivity() {
                         scaleType = ImageView.ScaleType.CENTER_CROP
                     }
                     coverFrame.addView(cover, FrameLayout.LayoutParams(-1, -1))
-                    if (page.firstFrame.isNotBlank()) {
-                        NativeImageLoader.get(this@VideoDetailActivity).load(page.firstFrame, cover, dp(112))
+                    val pageCover = page.firstFrame.ifBlank { video.cover }
+                    if (pageCover.isNotBlank()) {
+                        NativeImageLoader.get(this@VideoDetailActivity).load(pageCover, cover, dp(112))
                     }
                     val number = TextView(this@VideoDetailActivity).apply {
                         text = page.page.toString()
