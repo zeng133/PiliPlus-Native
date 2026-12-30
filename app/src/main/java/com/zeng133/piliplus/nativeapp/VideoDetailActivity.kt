@@ -658,6 +658,11 @@ class VideoDetailActivity : FragmentActivity() {
                 }.onFailure {
                     setPlayerStatus("视频详情加载失败：${it.message}")
                     toast(it.message ?: "视频详情加载失败")
+                    if (resetPlayback && detail != null) {
+                        // The old detail object remains intact until the new
+                        // BV is loaded. Restore its stream if the switch fails.
+                        loadStream()
+                    }
                     AppDiagnostics.log("DETAIL", "detail load failed bvid=$bvid generation=$generation", it)
                 }
             }
@@ -1810,8 +1815,9 @@ class VideoDetailActivity : FragmentActivity() {
                     val pageScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
                     val pageRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                     episode.pages.forEach { page ->
-                        val pageSelected = currentItem &&
-                            episode.bvid.equals(video.bvid, true) && page.cid == selectedCid
+                        val sameEpisodeVideo = episode.bvid.equals(video.bvid, true) ||
+                            (episode.aid > 0L && episode.aid == video.aid)
+                        val pageSelected = currentItem && sameEpisodeVideo && page.cid == selectedCid
                         pageRow.addView(TextView(this).apply {
                             text = "P${page.page}"
                             textSize = 10f
