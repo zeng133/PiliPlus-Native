@@ -145,6 +145,7 @@ class VideoRepository(private val http: BiliHttpClient) {
                         }
                         val bvid = episode.optString("bvid").ifBlank { arc.optString("bvid") }
                         val cid = episode.optLong("cid").takeIf { it > 0L }
+                            ?: arc.optLong("cid").takeIf { it > 0L }
                             ?: episodePages.firstOrNull()?.cid
                             ?: 0L
                         val aid = episode.optLong("aid").takeIf { it > 0L }
