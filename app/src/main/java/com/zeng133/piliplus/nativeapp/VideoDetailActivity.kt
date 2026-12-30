@@ -60,6 +60,7 @@ import com.zeng133.piliplus.nativeapp.model.VideoComment
 import com.zeng133.piliplus.nativeapp.model.DanmakuItem
 import com.zeng133.piliplus.nativeapp.model.VideoDetail
 import com.zeng133.piliplus.nativeapp.model.VideoItem
+import com.zeng133.piliplus.nativeapp.model.VideoSeasonEpisode
 import com.zeng133.piliplus.nativeapp.model.VideoTag
 import com.zeng133.piliplus.nativeapp.model.VideoRelationState
 import com.zeng133.piliplus.nativeapp.model.VideoOwnerStats
@@ -153,6 +154,7 @@ class VideoDetailActivity : FragmentActivity() {
         RegexOption.IGNORE_CASE,
     )
     private var requestGeneration = 0
+    private var detailRequestGeneration = 0
     private var finishingPage = false
     private var fullscreen = false
     private var savedSystemUiVisibility = 0
@@ -595,29 +597,69 @@ class VideoDetailActivity : FragmentActivity() {
             setPlayerStatus("缺少视频 BV 号")
             return
         }
+        loadVideoDetail(bvid, selectedCid, resetPlayback = false)
+    }
+
+    private fun loadVideoDetail(
+        bvid: String,
+        requestedCid: Long,
+        resetPlayback: Boolean,
+    ) {
+        if (bvid.isBlank() || destroyed.get()) return
+        if (resetPlayback) {
+            resetPlaybackForNewRequest()
+            pendingHistoryResumeMs = 0L
+            historyResumeApplied = true
+        }
+        val generation = ++detailRequestGeneration
         setPlayerStatus("正在加载视频详情…")
         val accountId = sessions.activeAccountId()
         val detailRequestedAt = SystemClock.elapsedRealtime()
-        AppDiagnostics.log("DETAIL", "load detail submitted bvid=$bvid")
+        AppDiagnostics.log("DETAIL", "load detail submitted bvid=$bvid cid=$requestedCid generation=$generation")
         io.execute {
-            AppDiagnostics.log("DETAIL", "load detail request begin")
             val result = runCatching { repository.loadDetail(bvid, accountId) }
             AppDiagnostics.log(
                 "DETAIL",
-                "load detail finished elapsedMs=${SystemClock.elapsedRealtime() - detailRequestedAt} success=${result.isSuccess}",
+                "load detail finished elapsedMs=${SystemClock.elapsedRealtime() - detailRequestedAt} " +
+                    "success=${result.isSuccess} generation=$generation",
                 result.exceptionOrNull()
             )
             main.post {
-                if (!canUpdateUi()) return@post
+                if (!canUpdateUi() || generation != detailRequestGeneration) return@post
                 result.onSuccess { video ->
+                    val requestedPageExists = requestedCid > 0L &&
+                        (video.pages.isEmpty() || video.pages.any { it.cid == requestedCid })
+                    selectedCid = if (requestedPageExists) requestedCid
+                    else video.pages.firstOrNull()?.cid ?: requestedCid
                     detail = video
+                    intent.putExtra("bvid", video.bvid)
+                    intent.putExtra("cid", selectedCid)
                     playerView.setTitle(video.title)
-                    if (selectedCid == 0L) selectedCid = video.pages.firstOrNull()?.cid ?: 0L
+                    videoTags = emptyList()
+                    relatedVideos = emptyList()
+                    extrasLoadedAid = 0L
+                    tagsLoadedCid = 0L
+                    relatedLoadedAid = 0L
+                    ownerStats = VideoOwnerStats()
+                    ownerRelation = VideoOwnerRelation()
+                    relationState = VideoRelationState()
+                    actionBusy = false
+                    introExpanded = false
+                    commentsLoading = false
                     renderDetail(video)
                     loadStream()
                     loadDetailExtras(video)
                     loadRelatedVideos(video)
-                }.onFailure { setPlayerStatus("视频详情加载失败：${it.message}") }
+                    AppDiagnostics.log(
+                        "DETAIL",
+                        "rendered bvid=${video.bvid} aid=${video.aid} cid=$selectedCid " +
+                            "seasonSections=${video.ugcSeason?.sections?.size ?: 0}",
+                    )
+                }.onFailure {
+                    setPlayerStatus("视频详情加载失败：${it.message}")
+                    toast(it.message ?: "视频详情加载失败")
+                    AppDiagnostics.log("DETAIL", "detail load failed bvid=$bvid generation=$generation", it)
+                }
             }
         }
     }
@@ -878,6 +920,54 @@ class VideoDetailActivity : FragmentActivity() {
         }
         content.addView(actions, margin(top = 5, bottom = 6))
         updateActionViews(video)
+
+        video.ugcSeason?.let { season ->
+            val seasonCard = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                isFocusable = true
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(8).toFloat()
+                    setColor(cardColor())
+                }
+                setPadding(dp(9), dp(8), dp(10), dp(8))
+                setOnClickListener { showSeasonEpisodes(video) }
+            }
+            val seasonCover = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    cornerRadius = dp(5).toFloat()
+                    setColor(cardColor())
+                }
+                clipToOutline = true
+            }
+            seasonCard.addView(seasonCover, LinearLayout.LayoutParams(dp(54), dp(54)))
+            if (season.cover.isNotBlank()) {
+                NativeImageLoader.get(this).load(season.cover, seasonCover, dp(108))
+            }
+            val seasonText = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), 0, dp(6), 0)
+            }
+            seasonText.addView(label("合集：${season.title}", 13f, true).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            })
+            val totalEpisodes = season.sections.sumOf { it.episodes.size }
+            val current = findCurrentSeasonEpisode(video)
+            val currentText = current?.let { "正在播放：${it.third.title}" }
+                ?: "共 ${season.sections.size} 个分区 · $totalEpisodes 集"
+            seasonText.addView(label(currentText, 11f, false, secondaryColor()).apply {
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(0, dp(4), 0, 0)
+            })
+            seasonCard.addView(seasonText, LinearLayout.LayoutParams(0, dp(54), 1f))
+            seasonCard.addView(label("查看  ›", 12f, false, 0xff00a1d6.toInt()))
+            content.addView(seasonCard, margin(top = 2, bottom = 7))
+        }
 
         if (video.pages.size > 1) {
             val currentPage = video.pages.firstOrNull { it.cid == selectedCid } ?: video.pages.first()
@@ -1553,6 +1643,250 @@ class VideoDetailActivity : FragmentActivity() {
                 }
             }
             .show()
+    }
+
+    private fun findCurrentSeasonEpisode(video: VideoDetail): Triple<Int, Int, VideoSeasonEpisode>? {
+        val season = video.ugcSeason ?: return null
+        season.sections.forEachIndexed { sectionIndex, section ->
+            section.episodes.forEachIndexed { episodeIndex, episode ->
+                if (isCurrentSeasonEpisode(video, episode)) {
+                    return Triple(sectionIndex, episodeIndex, episode)
+                }
+            }
+        }
+        return null
+    }
+
+    private fun isCurrentSeasonEpisode(video: VideoDetail, episode: VideoSeasonEpisode): Boolean {
+        val sameVideo = episode.bvid.isNotBlank() && episode.bvid.equals(video.bvid, true)
+        val sameAid = episode.aid > 0L && episode.aid == video.aid
+        return (sameVideo || sameAid) &&
+            (episode.cid == selectedCid || episode.pages.any { it.cid == selectedCid })
+    }
+
+    private fun showSeasonEpisodes(video: VideoDetail) {
+        val season = video.ugcSeason ?: return
+        if (season.sections.isEmpty()) return
+        val current = findCurrentSeasonEpisode(video)
+        var selectedSection = current?.first ?: 0
+        var selectedEpisodeView: View? = null
+        val dialog = BottomSheetDialog(this)
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(bgColor())
+            setPadding(dp(16), dp(10), dp(16), dp(12))
+        }
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val heading = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        heading.addView(label("合集：${season.title}", 16f, true).apply {
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        })
+        heading.addView(label(
+            "${season.sections.size} 个分区 · ${season.sections.sumOf { it.episodes.size }} 集",
+            11f, false, secondaryColor(),
+        ).apply { setPadding(0, dp(3), 0, 0) })
+        header.addView(heading, LinearLayout.LayoutParams(0, -2, 1f))
+        val jumpCurrent = label("跳至当前", 12f, false, 0xff00a1d6.toInt()).apply {
+            setPadding(dp(10), dp(8), 0, dp(8))
+        }
+        header.addView(jumpCurrent)
+        sheet.addView(header, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+
+        val sectionScroller = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        val sectionTabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        sectionScroller.addView(sectionTabs)
+        sheet.addView(sectionScroller, LinearLayout.LayoutParams(-1, dp(42)))
+        sheet.addView(View(this).apply {
+            setBackgroundColor(if (isNight()) 0xff454545.toInt() else 0xffe5e5e5.toInt())
+        }, LinearLayout.LayoutParams(-1, dp(1)).apply { topMargin = dp(3) })
+
+        val episodeScroll = android.widget.ScrollView(this).apply {
+            isFillViewport = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+        }
+        val episodeColumn = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        episodeScroll.addView(episodeColumn, ViewGroup.LayoutParams(-1, -2))
+        sheet.addView(episodeScroll, LinearLayout.LayoutParams(-1, 0, 1f).apply { topMargin = dp(5) })
+
+        fun renderEpisodes(sectionIndex: Int, focusCurrent: Boolean) {
+            selectedSection = sectionIndex.coerceIn(season.sections.indices)
+            sectionTabs.removeAllViews()
+            season.sections.forEachIndexed { index, section ->
+                val selected = index == selectedSection
+                val tab = TextView(this).apply {
+                    text = section.title
+                    textSize = 12f
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    setPadding(dp(12), dp(7), dp(12), dp(7))
+                    setTextColor(if (selected) 0xff00a1d6.toInt() else secondaryColor())
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = dp(7).toFloat()
+                        setColor(if (selected) {
+                            if (isNight()) 0xff173b4a.toInt() else 0xffe5f7fc.toInt()
+                        } else Color.TRANSPARENT)
+                    }
+                    setOnClickListener { renderEpisodes(index, false) }
+                }
+                sectionTabs.addView(tab, LinearLayout.LayoutParams(-2, dp(36)).apply {
+                    rightMargin = dp(7)
+                })
+            }
+
+            episodeColumn.removeAllViews()
+            selectedEpisodeView = null
+            season.sections[selectedSection].episodes.forEachIndexed { episodeIndex, episode ->
+                val currentItem = isCurrentSeasonEpisode(video, episode)
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(7), dp(7), dp(7), dp(7))
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = dp(8).toFloat()
+                        setColor(if (currentItem) {
+                            if (isNight()) 0xff173b4a.toInt() else 0xffe5f7fc.toInt()
+                        } else Color.TRANSPARENT)
+                    }
+                }
+                val coverFrame = FrameLayout(this)
+                val cover = ImageView(this).apply {
+                    scaleType = ImageView.ScaleType.CENTER_CROP
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = dp(6).toFloat()
+                        setColor(cardColor())
+                    }
+                    clipToOutline = true
+                }
+                coverFrame.addView(cover, FrameLayout.LayoutParams(-1, -1))
+                val coverUrl = episode.cover.ifBlank { season.cover }
+                if (coverUrl.isNotBlank()) NativeImageLoader.get(this).load(coverUrl, cover, dp(112))
+                val number = TextView(this).apply {
+                    text = (episodeIndex + 1).toString()
+                    textSize = 10f
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.WHITE)
+                    setPadding(dp(4), dp(1), dp(4), dp(1))
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = dp(4).toFloat()
+                        setColor(0xaa000000.toInt())
+                    }
+                }
+                coverFrame.addView(number, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.END).apply {
+                    setMargins(0, dp(4), dp(4), 0)
+                })
+                row.addView(coverFrame, LinearLayout.LayoutParams(dp(108), dp(66)).apply { marginEnd = dp(10) })
+
+                val details = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                details.addView(label(
+                    episode.title, 13f, currentItem,
+                    if (currentItem) 0xff00a1d6.toInt() else textColor(),
+                ).apply {
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+                val meta = buildList {
+                    add(formatDuration(episode.durationSeconds))
+                    if (episode.viewCount > 0L) add("${compact(episode.viewCount)}播放")
+                    if (episode.danmakuCount > 0L) add("${compact(episode.danmakuCount)}弹幕")
+                    if (episode.badge.isNotBlank()) add(episode.badge)
+                    if (currentItem) add("正在播放")
+                }.joinToString(" · ")
+                details.addView(label(meta, 10f, false, secondaryColor()).apply {
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    setPadding(0, dp(4), 0, 0)
+                })
+                if (episode.pages.size > 1) {
+                    val pageScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+                    val pageRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                    episode.pages.forEach { page ->
+                        val pageSelected = currentItem &&
+                            episode.bvid.equals(video.bvid, true) && page.cid == selectedCid
+                        pageRow.addView(TextView(this).apply {
+                            text = "P${page.page}"
+                            textSize = 10f
+                            gravity = Gravity.CENTER
+                            setPadding(dp(7), dp(3), dp(7), dp(3))
+                            setTextColor(if (pageSelected) 0xff00a1d6.toInt() else secondaryColor())
+                            background = android.graphics.drawable.GradientDrawable().apply {
+                                cornerRadius = dp(5).toFloat()
+                                setColor(if (pageSelected) cardColor() else Color.TRANSPARENT)
+                            }
+                            setOnClickListener {
+                                dialog.dismiss()
+                                selectSeasonEpisode(video, episode.copy(
+                                    cid = page.cid,
+                                    title = "${episode.title} · ${page.title}",
+                                ))
+                            }
+                        }, LinearLayout.LayoutParams(-2, dp(26)).apply {
+                            rightMargin = dp(5)
+                            topMargin = dp(4)
+                        })
+                    }
+                    pageScroll.addView(pageRow)
+                    details.addView(pageScroll)
+                }
+                row.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+                row.setOnClickListener {
+                    dialog.dismiss()
+                    if (!currentItem) selectSeasonEpisode(video, episode)
+                }
+                episodeColumn.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
+                if (currentItem) selectedEpisodeView = row
+            }
+            if (focusCurrent) {
+                episodeScroll.post { selectedEpisodeView?.let { episodeScroll.smoothScrollTo(0, it.top) } }
+            } else {
+                episodeScroll.scrollTo(0, 0)
+            }
+        }
+
+        jumpCurrent.setOnClickListener {
+            val match = findCurrentSeasonEpisode(video) ?: return@setOnClickListener
+            renderEpisodes(match.first, true)
+        }
+        renderEpisodes(selectedSection, true)
+        dialog.setContentView(sheet)
+        dialog.setOnShowListener {
+            val maxHeight = (resources.displayMetrics.heightPixels * 0.82f).toInt()
+            dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)?.let { bottom ->
+                bottom.layoutParams = bottom.layoutParams.apply { height = maxHeight }
+            }
+            dialog.behavior.state = BottomSheetBehavior.STATE_EXPANDED
+            dialog.behavior.skipCollapsed = true
+        }
+        dialog.show()
+    }
+
+    private fun selectSeasonEpisode(video: VideoDetail, episode: VideoSeasonEpisode) {
+        val targetBvid = episode.bvid.ifBlank {
+            if (episode.aid == video.aid) video.bvid else ""
+        }
+        if (targetBvid.isBlank()) {
+            toast("该合集视频缺少 BV 号，暂时无法切换")
+            return
+        }
+        val targetCid = episode.cid.takeIf { it > 0L } ?: episode.pages.firstOrNull()?.cid ?: 0L
+        if (targetCid <= 0L) {
+            toast("该合集视频缺少 CID")
+            return
+        }
+        if (targetBvid.equals(video.bvid, true) && video.pages.any { it.cid == targetCid }) {
+            selectPart(video, targetCid)
+        } else {
+            loadVideoDetail(targetBvid, targetCid, resetPlayback = true)
+        }
     }
 
     private fun selectPart(video: VideoDetail, cid: Long) {
