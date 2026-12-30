@@ -6,6 +6,35 @@ data class VideoDescriptionSegment(
     val bizId: Long = 0L,
 )
 
+data class VideoUgcSeason(
+    val id: Long,
+    val title: String,
+    val cover: String,
+    val mid: Long,
+    val sections: List<VideoUgcSeasonSection>,
+)
+
+data class VideoUgcSeasonSection(
+    val id: Long,
+    val title: String,
+    val type: Int,
+    val episodes: List<VideoSeasonEpisode>,
+)
+
+data class VideoSeasonEpisode(
+    val id: Long,
+    val aid: Long,
+    val cid: Long,
+    val title: String,
+    val bvid: String,
+    val cover: String,
+    val durationSeconds: Int,
+    val viewCount: Long,
+    val danmakuCount: Long,
+    val badge: String = "",
+    val pages: List<VideoPage> = emptyList(),
+)
+
 data class VideoDetail(
     val aid: Long,
     val bvid: String,
@@ -31,6 +60,7 @@ data class VideoDetail(
     val isUpowerExclusive: Boolean = false,
     val noReprint: Boolean = false,
     val descriptionSegments: List<VideoDescriptionSegment> = emptyList(),
+    val ugcSeason: VideoUgcSeason? = null,
 )
 
 data class VideoPage(

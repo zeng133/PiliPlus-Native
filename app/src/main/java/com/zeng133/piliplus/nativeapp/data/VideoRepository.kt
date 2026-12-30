@@ -7,6 +7,9 @@ import com.zeng133.piliplus.nativeapp.model.PlayQuality
 import com.zeng133.piliplus.nativeapp.model.PlayStream
 import com.zeng133.piliplus.nativeapp.model.VideoDetail
 import com.zeng133.piliplus.nativeapp.model.VideoDescriptionSegment
+import com.zeng133.piliplus.nativeapp.model.VideoUgcSeason
+import com.zeng133.piliplus.nativeapp.model.VideoUgcSeasonSection
+import com.zeng133.piliplus.nativeapp.model.VideoSeasonEpisode
 import com.zeng133.piliplus.nativeapp.model.VideoComment
 import com.zeng133.piliplus.nativeapp.model.VideoCommentPreviewReply
 import com.zeng133.piliplus.nativeapp.model.VideoCommentPage
@@ -44,6 +47,7 @@ class VideoRepository(private val http: BiliHttpClient) {
         val stat = data.optJSONObject("stat") ?: JSONObject()
         val pagesJson = data.optJSONArray("pages")
         val pages = ArrayList<VideoPage>()
+        val ugcSeason = parseUgcSeason(data.optJSONObject("ugc_season"))
         val descriptionJson = data.optJSONArray("desc_v2")
         val descriptionSegments = buildList {
             if (descriptionJson != null) {
@@ -101,6 +105,94 @@ class VideoRepository(private val http: BiliHttpClient) {
             isUpowerExclusive = data.optBoolean("is_upower_exclusive"),
             noReprint = data.optJSONObject("rights")?.optInt("no_reprint") == 1,
             descriptionSegments = descriptionSegments,
+            ugcSeason = ugcSeason,
+        )
+    }
+
+    private fun parseUgcSeason(json: JSONObject?): VideoUgcSeason? {
+        if (json == null) return null
+        val sectionJson = json.optJSONArray("sections") ?: JSONArray()
+        val sections = buildList {
+            for (sectionIndex in 0 until sectionJson.length()) {
+                val section = sectionJson.optJSONObject(sectionIndex) ?: continue
+                val episodeJson = section.optJSONArray("episodes") ?: JSONArray()
+                val episodes = buildList {
+                    for (episodeIndex in 0 until episodeJson.length()) {
+                        val episode = episodeJson.optJSONObject(episodeIndex) ?: continue
+                        val arc = episode.optJSONObject("arc") ?: JSONObject()
+                        val stat = arc.optJSONObject("stat") ?: JSONObject()
+                        val episodePagesJson = episode.optJSONArray("pages")
+                        val episodePages = buildList {
+                            if (episodePagesJson != null) {
+                                for (pageIndex in 0 until episodePagesJson.length()) {
+                                    val page = episodePagesJson.optJSONObject(pageIndex) ?: continue
+                                    val dimension = page.optJSONObject("dimension") ?: JSONObject()
+                                    val cid = page.optLong("cid")
+                                    if (cid <= 0L) continue
+                                    add(
+                                        VideoPage(
+                                            page = page.optInt("page", pageIndex + 1),
+                                            cid = cid,
+                                            title = page.optString("part").ifBlank { "P${pageIndex + 1}" },
+                                            durationSeconds = page.optInt("duration"),
+                                            width = dimension.optInt("width"),
+                                            height = dimension.optInt("height"),
+                                            firstFrame = normalizeUrl(page.optString("first_frame")),
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        val bvid = episode.optString("bvid").ifBlank { arc.optString("bvid") }
+                        val cid = episode.optLong("cid").takeIf { it > 0L }
+                            ?: episodePages.firstOrNull()?.cid
+                            ?: 0L
+                        val aid = episode.optLong("aid").takeIf { it > 0L }
+                            ?: arc.optLong("aid")
+                        val title = episode.optString("title").ifBlank {
+                            arc.optString("title").ifBlank { "未命名视频" }
+                        }
+                        if (bvid.isBlank() && aid <= 0L && cid <= 0L) continue
+                        add(
+                            VideoSeasonEpisode(
+                                id = episode.optLong("id"),
+                                aid = aid,
+                                cid = cid,
+                                title = title,
+                                bvid = bvid,
+                                cover = normalizeUrl(
+                                    arc.optString("pic").ifBlank {
+                                        episode.optString("cover").ifBlank { json.optString("cover") }
+                                    }
+                                ),
+                                durationSeconds = arc.optInt("duration", episode.optInt("duration")),
+                                viewCount = stat.optLong("view"),
+                                danmakuCount = stat.optLong("danmaku"),
+                                badge = episode.optString("badge"),
+                                pages = episodePages,
+                            )
+                        )
+                    }
+                }
+                if (episodes.isNotEmpty()) {
+                    add(
+                        VideoUgcSeasonSection(
+                            id = section.optLong("id"),
+                            title = section.optString("title").ifBlank { "分区 ${sectionIndex + 1}" },
+                            type = section.optInt("type"),
+                            episodes = episodes,
+                        )
+                    )
+                }
+            }
+        }
+        if (sections.isEmpty()) return null
+        return VideoUgcSeason(
+            id = json.optLong("id"),
+            title = json.optString("title").ifBlank { "合集" },
+            cover = normalizeUrl(json.optString("cover")),
+            mid = json.optLong("mid"),
+            sections = sections,
         )
     }
 
